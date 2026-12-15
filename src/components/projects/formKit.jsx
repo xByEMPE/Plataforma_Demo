@@ -21,7 +21,7 @@ import {
 } from "@/lib/classes";
 
 // Piezas visuales compartidas por las páginas de gestión de proyectos
-// (Inspecciones de Palas, Inspección LPS, Captura, Portal de Reportes).
+// (Proyectos Inspección de Palas, Inspección LPS, Captura, Portal de Reportes).
 // Los tokens de clases viven en @/lib/classes (Design System); aquí se reexportan.
 export { PANEL, OVERLINE, FOCUS, INPUT, BTN, BTN_PRIMARY, BTN_SECONDARY, BTN_DANGER, FADE };
 

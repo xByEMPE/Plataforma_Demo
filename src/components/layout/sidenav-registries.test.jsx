@@ -18,10 +18,13 @@ const renderNav = (perms, path = '/centro-admin/rh') => {
     </MemoryRouter>,
   );
 };
-const adminLinks = () => {
-  const list = document.getElementById('nav-admin');
+const linksOf = (id) => {
+  const list = document.getElementById(id);
   return list && list.tagName === 'UL' ? within(list).getAllByRole('link').map((a) => a.getAttribute('href')) : [];
 };
+const adminLinks = () => linksOf('nav-admin');
+const opsLinks = () => linksOf('nav-operations');
+const ADMINISTRATIVE = ['procedimientos', 'servicios', 'proyectos', 'pe', 'fabricantes', 'componentes', 'materiales'];
 
 describe('SideNav: Centro Administrativo según my_registry_access', () => {
   it('hr: solo cliente, R.H. y vehículos, en el orden del menú', () => {
@@ -30,14 +33,11 @@ describe('SideNav: Centro Administrativo según my_registry_access', () => {
     expect(adminLinks()).toEqual(['/centro-admin/cliente', '/centro-admin/rh', '/centro-admin/vehiculos']);
   });
 
-  it('administrative: 7 registros, incluido «Componentes»', () => {
-    renderNav({
-      registries: ['procedimientos', 'servicios', 'proyectos', 'pe', 'fabricantes', 'componentes', 'materiales'],
-      isAdmin: () => true,
-    }, '/centro-admin/pe');
+  it('administrative: 6 registros, incluido «Componentes»; «Proyectos» ya no está aquí', () => {
+    renderNav({ registries: ADMINISTRATIVE, isAdmin: () => true }, '/centro-admin/pe');
     expect(adminLinks()).toEqual([
       '/centro-admin/pe', '/centro-admin/fabricantes', '/centro-admin/componentes', '/centro-admin/materiales',
-      '/centro-admin/proyectos', '/centro-admin/servicios', '/centro-admin/procedimientos',
+      '/centro-admin/servicios', '/centro-admin/procedimientos',
     ]);
     expect(screen.getByRole('link', { name: 'Componentes' })).toBeInTheDocument();
   });
@@ -59,14 +59,32 @@ describe('SideNav: Centro Administrativo según my_registry_access', () => {
     expect(screen.queryByRole('button', { name: /Centro Administrativo/ })).toBeNull();
   });
 
-  it('Centro de Operaciones: gerencia ve las tres inspecciones y el generador; technician no', () => {
+  it('Centro de Operaciones: gerencia ve las inspecciones y el generador; technician no', () => {
     const { unmount } = renderNav({ isAdmin: () => true }, '/');
-    expect(screen.getByRole('link', { name: /Inspecciones de Palas/ })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Inspecciones de Palas' })).toHaveAttribute('href', '/progress');
+    expect(screen.getByRole('link', { name: 'Proyectos Inspección de Palas' })).toHaveAttribute('href', '/projects');
     expect(screen.getByRole('link', { name: /Inspecciones LPS/ })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Generador WTG/ })).toBeInTheDocument();
     unmount();
     renderNav({ isAdmin: () => false }, '/');
-    expect(screen.queryByRole('link', { name: /Inspecciones de Palas/ })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Inspecciones de Palas' })).toHaveAttribute('href', '/progress');
+    expect(screen.queryByRole('link', { name: 'Proyectos Inspección de Palas' })).toBeNull();
     expect(screen.getByRole('link', { name: /Portal de Reportes/ })).toBeInTheDocument();
+  });
+
+  it('administrative: «Proyectos» va en Operaciones, justo después del Panel principal', () => {
+    renderNav({ registries: ADMINISTRATIVE, isAdmin: () => true }, '/');
+    expect(opsLinks()).toEqual([
+      '/', '/operaciones/proyectos', '/progress', '/reports-portal', '/projects', '/capture', '/wtg-generator',
+    ]);
+    expect(screen.getByRole('link', { name: 'Proyectos' })).toHaveAttribute('href', '/operaciones/proyectos');
+  });
+
+  it('sin el permiso «proyectos» (hr) o mientras se consulta: no aparece «Proyectos»', () => {
+    const { unmount } = renderNav({ registries: ['cliente', 'rh', 'vehiculos'], isAdmin: () => true }, '/');
+    expect(opsLinks()).not.toContain('/operaciones/proyectos');
+    unmount();
+    renderNav({ registries: ADMINISTRATIVE, registriesLoading: true, isAdmin: () => true }, '/');
+    expect(opsLinks()).not.toContain('/operaciones/proyectos');
   });
 });

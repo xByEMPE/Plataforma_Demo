@@ -56,6 +56,7 @@ const FILES = [
   'src/components/windFarms/windFarmFormat.js',
   'src/components/dashboard/ActiveProjectsMap.jsx',
   'src/pages/operations/ProjectProgressPage.jsx',
+  'src/pages/operations/OperationsProjectsPage.jsx',
   'src/pages/WindFarmsPage.jsx',
   'src/pages/DashboardPage.jsx',
   'src/components/Header.jsx',
@@ -70,7 +71,7 @@ const FROM_CONSTANTS = [
   'Desarrollador', 'Gerencia', 'Técnico', 'Cliente',
   'Administrativo', 'RH', 'Calidad',
   // Menú lateral (SideNav): bloque de operaciones y columnas de los registros
-  'Panel principal', 'Progreso General', 'Portal de Reportes', 'Inspecciones de Palas',
+  'Panel principal', 'Inspecciones de Palas', 'Portal de Reportes', 'Proyectos Inspección de Palas',
   'Inspecciones LPS', 'Generador WTG', 'Nombre', 'Estado', 'Actualizado',
   // Etiquetas de los componentes del formulario de parques
   'Palas', 'LV', 'Inspecciones',

@@ -25,6 +25,7 @@ import ProfilePage from '@/pages/ProfilePage';
 import AuditLogsPage from '@/pages/AuditLogsPage';
 import WtgGeneratorPage from '@/pages/WtgGeneratorPage';
 import ProjectProgressPage from '@/pages/operations/ProjectProgressPage';
+import OperationsProjectsPage from '@/pages/operations/OperationsProjectsPage';
 import AdminRegistryPage from '@/pages/admin/AdminRegistryPage';
 import AppShell from '@/components/layout/AppShell';
 
@@ -233,6 +234,18 @@ const App = () => {
               </RoleGuard>
             ) : <Navigate to="/login" />}
           />
+          {/* Proyectos pasó del Centro Administrativo al de Operaciones: mismo permiso `proyectos` */}
+          <Route
+            path="/operaciones/proyectos"
+            element={isAuthenticated ? (
+              <RoleGuard role={role}>
+                <RegistryGuard registryId="proyectos">
+                  <OperationsProjectsPage />
+                </RegistryGuard>
+              </RoleGuard>
+            ) : <Navigate to="/login" />}
+          />
+          <Route path="/centro-admin/proyectos" element={<Navigate to="/operaciones/proyectos" replace />} />
           <Route
             path="/centro-admin/:registryId"
             element={isAuthenticated ? (

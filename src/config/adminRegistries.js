@@ -38,7 +38,8 @@ import {
  * `filters` (claves de columna) añade selectores de filtro a la lista: en una columna 'enum' usan sus opciones y en las demás
  * los valores que haya en las filas.
  * @typedef {{ id: string, label: string, badgeCount?: boolean, filters?: Array<{ key: string }>, columns: RegistryColumn[], card?: RegistryCard, form?: RegistryForm, children?: RegistryChildren, source?: RegistrySource }} RegistrySection
- * @typedef {{ id: string, label: string, description?: string, icon: import('lucide-react').LucideIcon, columns: RegistryColumn[], card?: RegistryCard, form?: RegistryForm, readOnly?: boolean, related?: RegistrySource, children?: RegistryChildren, sections?: RegistrySection[], filters?: Array<{ key: string }>, source?: RegistrySource }} AdminRegistry
+ * `hub: 'operations'` saca el registro del Centro Administrativo y lo lleva al Centro de Operaciones, en `path`.
+ * @typedef {{ id: string, label: string, description?: string, hub?: 'operations', path?: string, icon: import('lucide-react').LucideIcon, columns: RegistryColumn[], card?: RegistryCard, form?: RegistryForm, readOnly?: boolean, related?: RegistrySource, children?: RegistryChildren, sections?: RegistrySection[], filters?: Array<{ key: string }>, source?: RegistrySource }} AdminRegistry
  */
 
 const DEFAULT_COLUMNS = [
@@ -474,7 +475,9 @@ export const ADMIN_REGISTRIES = Object.freeze([
       },
     ],
   },
-  { id: 'proyectos', label: 'Proyectos', icon: FolderKanban, columns: DEFAULT_COLUMNS },
+  // Vive en el Centro de Operaciones (no en el Administrativo): sigue en este catálogo porque su id es el permiso
+  // `proyectos` de la base (my_registry_access y la RLS de projects_backoffice).
+  { id: 'proyectos', label: 'Proyectos', icon: FolderKanban, columns: DEFAULT_COLUMNS, hub: 'operations', path: '/operaciones/proyectos' },
   {
     id: 'servicios',
     label: 'Servicios',
@@ -512,7 +515,16 @@ export const findAdminRegistry = (id) => ADMIN_REGISTRIES.find((r) => r.id === i
  * @param {ReadonlyArray<string>} allowedIds
  * @returns {AdminRegistry[]}
  */
-export const getVisibleRegistries = (allowedIds) => ADMIN_REGISTRIES.filter((r) => allowedIds?.includes(r.id));
+export const getVisibleRegistries = (allowedIds) =>
+  ADMIN_REGISTRIES.filter((r) => r.hub !== 'operations' && allowedIds?.includes(r.id));
 
-/** Primer registro permitido (donde se aterriza al perder acceso a otro), o null si no tiene ninguno. */
+/**
+ * Registros permitidos que se muestran en el Centro de Operaciones (`hub: 'operations'`), en el orden del catálogo.
+ * @param {ReadonlyArray<string>} allowedIds
+ * @returns {AdminRegistry[]}
+ */
+export const getOperationsRegistries = (allowedIds) =>
+  ADMIN_REGISTRIES.filter((r) => r.hub === 'operations' && allowedIds?.includes(r.id));
+
+/** Primer registro permitido del Centro Administrativo (donde se aterriza al perder acceso a otro), o null si no tiene ninguno. */
 export const getLandingRegistry = (allowedIds) => getVisibleRegistries(allowedIds)[0] ?? null;
