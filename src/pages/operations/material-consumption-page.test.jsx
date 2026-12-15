@@ -59,6 +59,26 @@ describe('Consumo de materiales', () => {
     expect(screen.getByRole('columnheader', { name: 'Consumo Reparacion' })).toBeInTheDocument();
   });
 
+  it('el detalle muestra fechas dd/mm/yyyy y el export recibe las filas sin formatear', async () => {
+    render(<MaterialConsumptionPage />);
+    await screen.findByText('MAT-027');
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Detalle' }), { button: 0 });
+    expect((await screen.findAllByText('01/03/2026')).length).toBeGreaterThan(0);
+    expect(screen.getAllByText('02/03/2026').length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Exportar a Excel' }));
+    await waitFor(() =>
+      expect(mocks.exportWorkbook).toHaveBeenCalledWith({ kind: 'detalle', rows: [ROW, ROW2] }),
+    );
+  });
+
+  it('etiqueta los filtros por lo que filtran', async () => {
+    render(<MaterialConsumptionPage />);
+    await screen.findByText('MAT-027');
+    expect(screen.getByLabelText('Término desde')).toBeInTheDocument();
+    expect(screen.getByLabelText('Término hasta')).toBeInTheDocument();
+    expect(screen.getByLabelText('Categoría de pala')).toBeInTheDocument();
+  });
+
   it('filtra', async () => {
     render(<MaterialConsumptionPage />);
     await screen.findByText('MAT-027');

@@ -44,9 +44,11 @@ def make_workbook(tmp_path, consumos):
     return openpyxl.load_workbook(path, data_only=True, read_only=True)
 
 
-def con_row(registro, code, qty, finish="15/03/2026", comment=None):
+def con_row(registro, code, qty, finish="15/03/2026", comment=None, unit=None):
+    if unit is None:  # por defecto, la unidad del catálogo de make_workbook
+        unit = "m" if code == "MAT-002" else "Kg"
     return [registro, "10/03/2026", finish, "Rep Uno", "Parque A", "T-01", "Grieta",
-            "INF-1", code, qty, "Kg", "desc", comment]
+            "INF-1", code, qty, unit, "desc", comment]
 
 
 def test_normalize_unit():
@@ -144,6 +146,23 @@ def test_app_json_shape(tmp_path):
     assert data[0] == {
         "id": str(ia.material_id("MAT-001")), "code": "MAT-001", "name": "Resina epóxica",
         "unit": "kg", "bladeCategory": "Resinas", "active": True}
+
+
+def test_app_json_skips_materials_without_unit_or_code():
+    good = ia.Material("MAT-001", "A", "kg", None, None, 1)
+    no_unit = ia.Material("MAT-002", "B", None, None, None, 2)
+    no_code = ia.Material("", "C", "kg", None, None, 3)
+    assert [d["code"] for d in ia.app_json([good, no_unit, no_code])] == ["MAT-001"]
+
+
+def test_row_unit_disagreeing_with_catalog_is_warned_not_rejected(tmp_path):
+    # MAT-002 es "m" en el catálogo; la fila trae "Kg"
+    wb = make_workbook(tmp_path, [con_row("1", "MAT-002", 1, unit="Kg"), con_row("2", "MAT-001", 1)])
+    consumptions, rejected = ia.read_consumptions(wb, ia.read_catalog(wb))
+    assert len(consumptions) == 2
+    assert consumptions[0].unit == "m"
+    assert [(r.row, r.imported) for r in rejected] == [(4, True)]
+    assert "unidad de la fila" in rejected[0].reason
 
 
 @pytest.mark.parametrize("raw", ["", None, "abc", "-3"])

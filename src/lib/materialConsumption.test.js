@@ -6,6 +6,7 @@ import {
   TOTAL_COLUMNS,
   exportWorkbook,
   fetchConsumptions,
+  formatIsoDate,
   totalsByMaterial,
 } from './materialConsumption'
 
@@ -70,6 +71,18 @@ describe('totalsByMaterial', () => {
     ])
   })
 
+  it('keeps separate totals per (code, unit) and orders by code then unit', () => {
+    const rows = [
+      row({ material_code: 'MAT-027', unit: 'lts', quantity: 1, report_no: 'R-1' }),
+      row({ material_code: 'MAT-027', unit: 'galones', quantity: 2, report_no: 'R-2' }),
+      row({ material_code: 'MAT-027', unit: 'lts', quantity: 0.5, report_no: 'R-3' }),
+    ]
+    expect(totalsByMaterial(rows)).toEqual([
+      { materialCode: 'MAT-027', materialName: 'Resina', unit: 'galones', total: '2', repairs: 1 },
+      { materialCode: 'MAT-027', materialName: 'Resina', unit: 'lts', total: '1.5', repairs: 2 },
+    ])
+  })
+
   it('counts a repair once and keys excel rows (null damage_code) by report/dates/site', () => {
     const rows = [
       row({ quantity: 1 }),
@@ -78,6 +91,15 @@ describe('totalsByMaterial', () => {
       row({ damage_code: null, report_no: 'X', turbine: 'T02', quantity: 1 }),
     ]
     expect(totalsByMaterial(rows)[0].repairs).toBe(3)
+  })
+})
+
+describe('formatIsoDate', () => {
+  it('formats ISO dates as dd/mm/yyyy and passes through other values', () => {
+    expect(formatIsoDate('2026-03-05')).toBe('05/03/2026')
+    expect(formatIsoDate('2026-03-05T10:00:00Z')).toBe('05/03/2026')
+    expect(formatIsoDate(null)).toBe('')
+    expect(formatIsoDate('n/a')).toBe('n/a')
   })
 })
 

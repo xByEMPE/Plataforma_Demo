@@ -8,6 +8,7 @@ import {
   TOTAL_COLUMNS,
   exportWorkbook,
   fetchConsumptions,
+  formatIsoDate,
   totalsByMaterial,
 } from '@/lib/materialConsumption';
 import PageHeader from '@/components/layout/PageHeader';
@@ -20,13 +21,13 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
 // Campo del formulario -> clave del filtro de fetchConsumptions.
 const FILTER_FIELDS = [
-  { key: 'from', label: 'Desde', type: 'date' },
-  { key: 'to', label: 'Hasta', type: 'date' },
+  { key: 'from', label: 'Término desde', type: 'date' }, // filtra finished_on
+  { key: 'to', label: 'Término hasta', type: 'date' },
   { key: 'windFarm', label: 'Parque', type: 'text' },
   { key: 'turbine', label: 'Turbina', type: 'text' },
   { key: 'repairer', label: 'Reparador', type: 'text' },
   { key: 'materialCode', label: 'Clave de material', type: 'text' },
-  { key: 'bladeCategory', label: 'Categoría', type: 'text' },
+  { key: 'bladeCategory', label: 'Categoría de pala', type: 'text' },
 ];
 
 const EMPTY_FORM = Object.fromEntries(FILTER_FIELDS.map((f) => [f.key, '']));
@@ -122,7 +123,7 @@ const MaterialConsumptionPage = () => {
 
   const totalRows = totals.map((t) => [t.materialCode, t.materialName, t.unit, t.total, t.repairs]);
   const detailRows = rows.map((r) => [
-    r.started_on, r.finished_on, r.repairer, r.wind_farm, r.turbine, r.damage_type, r.report_no,
+    formatIsoDate(r.started_on), formatIsoDate(r.finished_on), r.repairer, r.wind_farm, r.turbine, r.damage_type, r.report_no,
     r.material_code, r.quantity, r.unit, r.material_name, r.lot_serial, r.comment,
   ]);
 

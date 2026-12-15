@@ -79,9 +79,11 @@ const repairKey = (r) =>
   [r.damage_code, r.report_no, r.started_on, r.finished_on, r.wind_farm, r.turbine].join('|')
 
 export function totalsByMaterial(rows) {
+  // One totals row per (code, unit): a unit change must not merge quantities of different units.
   const byCode = new Map()
   for (const r of rows) {
-    let acc = byCode.get(r.material_code)
+    const mapKey = `${r.material_code}\u0000${r.unit ?? ''}`
+    let acc = byCode.get(mapKey)
     if (!acc) {
       acc = {
         materialCode: r.material_code,
@@ -90,13 +92,14 @@ export function totalsByMaterial(rows) {
         units: 0,
         keys: new Set(),
       }
-      byCode.set(r.material_code, acc)
+      byCode.set(mapKey, acc)
     }
     acc.units += toUnits(r.quantity)
     acc.keys.add(repairKey(r))
   }
+  const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0)
   return [...byCode.values()]
-    .sort((a, b) => (a.materialCode < b.materialCode ? -1 : a.materialCode > b.materialCode ? 1 : 0))
+    .sort((a, b) => cmp(a.materialCode, b.materialCode) || cmp(a.unit ?? '', b.unit ?? ''))
     .map(({ materialCode, materialName, unit, units, keys }) => ({
       materialCode,
       materialName,
@@ -112,6 +115,12 @@ function parseLocalDate(value) {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value))
   if (!m) return null
   return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
+}
+
+// 'YYYY-MM-DD' -> 'dd/mm/yyyy' for on-screen tables (pure string, no timezone shift). Unparseable values pass through.
+export function formatIsoDate(value) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value ?? ''))
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : (value ?? '')
 }
 
 const text = (v) => ({ value: v == null ? '' : String(v), type: String })

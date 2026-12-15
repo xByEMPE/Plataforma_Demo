@@ -161,9 +161,9 @@ DECLARE n_staff bigint; n_client bigint; v_code text;
 BEGIN
   -- Estado limpio: solo las filas de este bloque
   DELETE FROM public.repair_material_consumptions;
-  INSERT INTO public.repair_material_consumptions (id, source, damage_id, project_id, material_id, quantity, unit, recorded_at, voided) VALUES
-    ('cc000000-0000-4000-8000-0000000000e1', 'app', 'cc000000-0000-4000-8000-0000000000a1', 'cc000000-0000-4000-8000-0000000000f1', 'cc000000-0000-4000-8000-0000000000aa', 0.5, 'kg', now(), false),
-    ('cc000000-0000-4000-8000-0000000000e2', 'app', 'cc000000-0000-4000-8000-0000000000a1', 'cc000000-0000-4000-8000-0000000000f1', 'cc000000-0000-4000-8000-0000000000aa', 7,   'kg', now(), true);
+  INSERT INTO public.repair_material_consumptions (id, source, damage_id, project_id, material_id, quantity, unit, recorded_at, voided, voided_at) VALUES
+    ('cc000000-0000-4000-8000-0000000000e1', 'app', 'cc000000-0000-4000-8000-0000000000a1', 'cc000000-0000-4000-8000-0000000000f1', 'cc000000-0000-4000-8000-0000000000aa', 0.5, 'kg', now(), false, NULL),
+    ('cc000000-0000-4000-8000-0000000000e2', 'app', 'cc000000-0000-4000-8000-0000000000a1', 'cc000000-0000-4000-8000-0000000000f1', 'cc000000-0000-4000-8000-0000000000aa', 7,   'kg', now(), true, now());
 
   n_staff := pg_temp.count_as('SELECT count(*) FROM public.repair_material_consumption_v', 'cc000000-0000-4000-8000-00000000000b', 'staff.mat@example.com');
   IF n_staff <> 1 THEN
@@ -306,6 +306,51 @@ BEGIN
     RAISE EXCEPTION 'view_local_dates: dio % / % (esperaba 2026-12-01)', r.started_on, r.finished_on;
   END IF;
   RAISE NOTICE 'OK view_local_dates';
+END $$;
+
+-- ---------- 10) void_needs_timestamp ----------
+DO $$
+BEGIN
+  BEGIN
+    INSERT INTO public.repair_material_consumptions (id, source, damage_id, project_id, material_id, quantity, unit, recorded_at, voided)
+    VALUES (gen_random_uuid(), 'app', 'cc000000-0000-4000-8000-0000000000a1', 'cc000000-0000-4000-8000-0000000000f1', 'cc000000-0000-4000-8000-0000000000aa', 1, 'kg', now(), true);
+    RAISE EXCEPTION 'void_needs_timestamp: voided=true sin voided_at debía fallar';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  INSERT INTO public.repair_material_consumptions (id, source, damage_id, project_id, material_id, quantity, unit, recorded_at, voided, voided_at)
+  VALUES (gen_random_uuid(), 'app', 'cc000000-0000-4000-8000-0000000000a1', 'cc000000-0000-4000-8000-0000000000f1', 'cc000000-0000-4000-8000-0000000000aa', 1, 'kg', now(), true, now());
+  RAISE NOTICE 'OK void_needs_timestamp';
+END $$;
+
+-- ---------- 11) service_role_reads_view ----------
+DO $$
+DECLARE n bigint;
+BEGIN
+  -- En Supabase service_role tiene BYPASSRLS; la base local no lo crea así. Se iguala dentro de la transacción (ALTER ROLE se revierte).
+  ALTER ROLE service_role BYPASSRLS;
+  EXECUTE 'SET LOCAL ROLE service_role';
+  SELECT count(*) INTO n FROM public.repair_material_consumption_v;  -- falla con 42501 si falta el GRANT EXECUTE de la función
+  EXECUTE 'RESET ROLE';
+  RAISE NOTICE 'OK service_role_reads_view';
+END $$;
+
+-- ---------- 12) display_name_staff_only ----------
+DO $$
+DECLARE v_client text; v_staff text;
+BEGIN
+  -- c9 'Colaborador Reparador' lo creó el bloque 8 en esta misma transacción
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', 'cc000000-0000-4000-8000-00000000000c', 'email', 'cli.mat@example.com', 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  SELECT private.collaborator_display_name('cc000000-0000-4000-8000-0000000000c9') INTO v_client;
+  EXECUTE 'RESET ROLE';
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', 'cc000000-0000-4000-8000-00000000000b', 'email', 'staff.mat@example.com', 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  SELECT private.collaborator_display_name('cc000000-0000-4000-8000-0000000000c9') INTO v_staff;
+  EXECUTE 'RESET ROLE';
+  PERFORM set_config('request.jwt.claims', '', true);
+  IF v_client IS NOT NULL THEN RAISE EXCEPTION 'display_name_staff_only: un client debía recibir NULL y recibió %', v_client; END IF;
+  IF v_staff IS DISTINCT FROM 'Colaborador Reparador' THEN RAISE EXCEPTION 'display_name_staff_only: staff recibió %', coalesce(v_staff, 'NULL'); END IF;
+  RAISE NOTICE 'OK display_name_staff_only';
 END $$;
 
 ROLLBACK;

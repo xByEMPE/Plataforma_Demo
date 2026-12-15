@@ -12,7 +12,8 @@ here="$(cd "$(dirname "$0")" && pwd)"
 root="$here/../.."
 mig="$root/supabase/migrations"
 prop="$root/supabase/proposals"
-F5_SCHEMA="${F5_SCHEMA:-C:/Users/airsc/Documents/AVANCES/docker/salvacon/work/f5_esquema.sql}"
+# f5_esquema.sql vive en docker/salvacon/work/ del checkout principal (sin versionar): en un worktree hay que definir F5_SCHEMA.
+F5_SCHEMA="${F5_SCHEMA:-$root/docker/salvacon/work/f5_esquema.sql}"
 psqlx() { docker exec -i "$C" psql -U postgres -d "$DB" -v ON_ERROR_STOP=1 "$@"; }
 runq() { local out; out="$(psqlx -q -f - < "$1" 2>&1)" || { echo "$out" | grep -v NOTICE >&2; echo "ERROR aplicando $1" >&2; exit 1; }; }
 exists() { [[ "$(psqlx -Atq -c "SELECT to_regclass('$1') IS NOT NULL")" == "t" ]]; }
@@ -31,7 +32,7 @@ if ! exists public.repair_damages; then
     runq "$prop/prod_03_salvacon_structure.sql"
     runq "$prop/prod_04_registry_policies.sql"
   fi
-  [[ -f "$F5_SCHEMA" ]] || { echo "No se encuentra $F5_SCHEMA (defina F5_SCHEMA)" >&2; exit 1; }
+  [[ -f "$F5_SCHEMA" ]] || { echo "ERROR: no se encuentra el esquema F5 en $F5_SCHEMA. Está sin versionar en docker/salvacon/work/ del checkout principal: defina F5_SCHEMA=<ruta a f5_esquema.sql>." >&2; exit 1; }
   echo "== esquema F5 (repair_damages, ...)"; runq "$F5_SCHEMA"
 fi
 exists public.repair_damages || { echo "ERROR: public.repair_damages no existe tras aplicar F5" >&2; exit 1; }
@@ -45,10 +46,10 @@ echo "== pruebas 05"
 out05="$(mktemp)"; trap 'rm -f "$out05"' EXIT
 psqlx -q -f - < "$here/tests/05_material_consumptions.sql" 2>&1 | grep -v "^SET\|^ROLLBACK\|^BEGIN\|^CREATE\|^INSERT\|^DO$\|^DELETE\|^UPDATE" | tee "$out05"
 n_ok=$(grep -c "NOTICE:  OK " "$out05" || true)
-if grep -q "ERROR" "$out05" || [[ "$n_ok" -ne 9 ]]; then
-  echo "FALLO: se esperaban 9 bloques OK y hubo $n_ok (o hay ERROR)" >&2; exit 1
+if grep -q "ERROR" "$out05" || [[ "$n_ok" -ne 12 ]]; then
+  echo "FALLO: se esperaban 12 bloques OK y hubo $n_ok (o hay ERROR)" >&2; exit 1
 fi
-echo "== 9/9 bloques OK"
+echo "== 12/12 bloques OK"
 
 if [[ -n "$LOAD" ]]; then
   echo "== carga del histórico: $LOAD"; runq "$LOAD"

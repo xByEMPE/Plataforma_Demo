@@ -270,6 +270,14 @@ def read_consumptions(wb, catalog: list[Material]) -> tuple[list[Consumption], l
         if day is None:
             rejected.append(Rejected(number, "fecha inválida"))
             continue
+        own_unit_raw = _text(_cell(cells, index, "unidad"))
+        if own_unit_raw is not None and normalize_unit(own_unit_raw) != material.unit:
+            # Se importa con la unidad del catálogo; el aviso permite revisar la cantidad a mano.
+            rejected.append(Rejected(
+                number,
+                f"unidad de la fila ({own_unit_raw}) distinta de la del catálogo ({material.unit}); "
+                "se usó la del catálogo",
+                imported=True))
         comment = _text(_cell(cells, index, "comentarios"))
         consumptions.append(Consumption(
             registro=registro,
@@ -374,12 +382,14 @@ def render_sql(materials: list[Material], consumptions: list[Consumption]) -> st
 
 
 def app_json(materials: list[Material]) -> list[dict]:
+    # El parser del servidor ficticio exige unidad no nula: un solo material sin unidad rompería todo el catálogo.
     return [
         {
             "id": str(m.id), "code": m.code, "name": m.name, "unit": m.unit,
             "bladeCategory": m.category, "active": True,
         }
         for m in materials
+        if m.code and m.unit is not None
     ]
 
 

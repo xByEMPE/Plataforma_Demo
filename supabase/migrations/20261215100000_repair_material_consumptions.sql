@@ -54,6 +54,11 @@ CREATE TABLE IF NOT EXISTS public.repair_material_consumptions (
   updated_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT repair_material_consumptions_damage_or_excel CHECK (damage_id IS NOT NULL OR source = 'excel_almacen'));
 
+-- Una fila anulada siempre dice cuándo (idempotente: también se aplica si la tabla ya existía).
+ALTER TABLE public.repair_material_consumptions DROP CONSTRAINT IF EXISTS repair_material_consumptions_void_needs_timestamp;
+ALTER TABLE public.repair_material_consumptions ADD CONSTRAINT repair_material_consumptions_void_needs_timestamp
+  CHECK (NOT voided OR voided_at IS NOT NULL);
+
 COMMENT ON TABLE public.repair_material_consumptions IS 'Material consumido por daño de reparación de palas (app de campo) e histórico del Excel del almacén (source = excel_almacen). No se borra: se anula (voided).';
 COMMENT ON COLUMN public.repair_material_consumptions.damage_id IS 'NULL solo en filas del Excel del almacén, que identifican la reparación por parque/turbina/tipo de daño/informe (columnas legacy_*)';
 COMMENT ON COLUMN public.repair_material_consumptions.photo_id IS 'Foto opcional del consumo; vive en la propia fila, no en repair_photos';
@@ -83,11 +88,14 @@ REVOKE ALL ON FUNCTION private.can_write_consumption(uuid, uuid, text) FROM PUBL
 GRANT EXECUTE ON FUNCTION private.can_write_consumption(uuid, uuid, text) TO authenticated;
 
 -- Nombre del colaborador (solo full_name): collaborators solo la leen quienes tienen el registro de RH.
+-- Solo staff (mismo criterio que la política SELECT de la tabla): para cualquier otro llamador devuelve NULL, de modo que la
+-- función no sirve para enumerar nombres de colaboradores por id. service_role no es staff: la vista le muestra recorded_by_name.
 CREATE OR REPLACE FUNCTION private.collaborator_display_name(p_id uuid) RETURNS text
   LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO ''
-AS $$ SELECT full_name FROM public.collaborators WHERE id = p_id; $$;
+AS $$ SELECT CASE WHEN private.is_staff() THEN (SELECT full_name FROM public.collaborators WHERE id = p_id) END; $$;
 REVOKE ALL ON FUNCTION private.collaborator_display_name(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION private.collaborator_display_name(uuid) TO authenticated;
+GRANT EXECUTE ON FUNCTION private.collaborator_display_name(uuid) TO service_role;
 
 DROP POLICY IF EXISTS repair_material_consumptions_insert ON public.repair_material_consumptions;
 CREATE POLICY repair_material_consumptions_insert ON public.repair_material_consumptions FOR INSERT TO authenticated

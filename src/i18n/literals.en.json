@@ -1006,6 +1006,8 @@
   "No se pudo exportar el archivo": "Could not export the file",
   "No se pudo cargar el consumo": "Could not load consumption",
   "Sin consumos en este rango": "No consumption in this range",
+  "Término desde": "Finished from",
+  "Término hasta": "Finished to",
   "Fecha inicio": "Start date",
   "Fecha termino": "End date",
   "Parque Eólico": "Wind farm",
