@@ -4,7 +4,6 @@
 -- 3) Vista public.repair_material_consumption_v (security_invoker: respeta el RLS de la tabla).
 -- Requiere el esquema F5 (public.repair_damages, repair_damage_types) y private.can_write_project / private.is_staff.
 -- Idempotente. El CHECK de categoría de materials (incluye 'fabric' desde F5) no se toca.
-BEGIN;
 SET LOCAL search_path = public;
 
 -- ============================== 1) Catálogo de materiales ==============================
@@ -69,19 +68,34 @@ ALTER TABLE public.repair_material_consumptions ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS repair_material_consumptions_select ON public.repair_material_consumptions;
 CREATE POLICY repair_material_consumptions_select ON public.repair_material_consumptions FOR SELECT TO authenticated
   USING (private.is_staff());
+-- Regla única de escritura (SECURITY DEFINER: no depende del RLS de repair_damages, que solo lee staff; service_ai escribe sin ser staff).
+-- Solo filas de la app, con el daño existente, del mismo proyecto, no finalizado, y con permiso de escritura en el proyecto.
+-- Las filas excel_almacen las cargan postgres/service_role (saltan el RLS): authenticated nunca las escribe.
+CREATE OR REPLACE FUNCTION private.can_write_consumption(p_project_id uuid, p_damage_id uuid, p_source text) RETURNS boolean
+  LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO ''
+AS $$
+  SELECT p_source = 'app'
+    AND EXISTS (SELECT 1 FROM public.repair_damages d
+                WHERE d.id = p_damage_id AND d.project_id = p_project_id AND d.status <> 'finalizado')
+    AND private.can_write_project(p_project_id);
+$$;
+REVOKE ALL ON FUNCTION private.can_write_consumption(uuid, uuid, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION private.can_write_consumption(uuid, uuid, text) TO authenticated;
+
+-- Nombre del colaborador (solo full_name): collaborators solo la leen quienes tienen el registro de RH.
+CREATE OR REPLACE FUNCTION private.collaborator_display_name(p_id uuid) RETURNS text
+  LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO ''
+AS $$ SELECT full_name FROM public.collaborators WHERE id = p_id; $$;
+REVOKE ALL ON FUNCTION private.collaborator_display_name(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION private.collaborator_display_name(uuid) TO authenticated;
+
 DROP POLICY IF EXISTS repair_material_consumptions_insert ON public.repair_material_consumptions;
 CREATE POLICY repair_material_consumptions_insert ON public.repair_material_consumptions FOR INSERT TO authenticated
-  WITH CHECK (
-    (SELECT private.can_write_project(project_id))
-    AND NOT EXISTS (SELECT 1 FROM public.repair_damages d WHERE d.id = damage_id AND d.status = 'finalizado'));
+  WITH CHECK ((SELECT private.can_write_consumption(project_id, damage_id, source)));
 DROP POLICY IF EXISTS repair_material_consumptions_update ON public.repair_material_consumptions;
 CREATE POLICY repair_material_consumptions_update ON public.repair_material_consumptions FOR UPDATE TO authenticated
-  USING (
-    (SELECT private.can_write_project(project_id))
-    AND NOT EXISTS (SELECT 1 FROM public.repair_damages d WHERE d.id = damage_id AND d.status = 'finalizado'))
-  WITH CHECK (
-    (SELECT private.can_write_project(project_id))
-    AND NOT EXISTS (SELECT 1 FROM public.repair_damages d WHERE d.id = damage_id AND d.status = 'finalizado'));
+  USING ((SELECT private.can_write_consumption(project_id, damage_id, source)))
+  WITH CHECK ((SELECT private.can_write_consumption(project_id, damage_id, source)));
 
 REVOKE ALL ON public.repair_material_consumptions FROM anon;
 REVOKE ALL ON public.repair_material_consumptions FROM authenticated;
@@ -97,16 +111,16 @@ CREATE TRIGGER audit_capture_row_changes AFTER INSERT OR UPDATE OR DELETE ON pub
 
 -- ============================== 3) Vista ==============================
 -- Filas de la app: fechas = primer/último día con consumo del daño (sobre las filas no anuladas); parque, turbina, tipo de daño
--- e informe salen de repair_damages. Filas del Excel: columnas legacy_*. started_on/finished_on usan recorded_at::date en UTC (la sesión).
+-- e informe salen de repair_damages. Filas del Excel: columnas legacy_*. started_on/finished_on usan la fecha local (America/Mexico_City) de recorded_at.
 -- damage_code = posición de pala + nº de reparación (p. ej. "B-INF-4501"); NULL en filas del Excel.
 CREATE OR REPLACE VIEW public.repair_material_consumption_v WITH (security_invoker = true) AS
 SELECT
   c.id,
   c.source,
   c.project_id,
-  CASE WHEN c.source = 'app' THEN min(c.recorded_at::date) OVER (PARTITION BY c.damage_id) ELSE c.legacy_started_on END AS started_on,
-  CASE WHEN c.source = 'app' THEN max(c.recorded_at::date) OVER (PARTITION BY c.damage_id) ELSE c.legacy_finished_on END AS finished_on,
-  coalesce(col.full_name, c.recorded_by_name) AS repairer,
+  CASE WHEN c.source = 'app' THEN min((c.recorded_at AT TIME ZONE 'America/Mexico_City')::date) OVER (PARTITION BY c.damage_id) ELSE c.legacy_started_on END AS started_on,
+  CASE WHEN c.source = 'app' THEN max((c.recorded_at AT TIME ZONE 'America/Mexico_City')::date) OVER (PARTITION BY c.damage_id) ELSE c.legacy_finished_on END AS finished_on,
+  coalesce(private.collaborator_display_name(c.recorded_by), c.recorded_by_name) AS repairer,
   CASE WHEN c.source = 'app' THEN wf.name ELSE c.legacy_park END AS wind_farm,
   CASE WHEN c.source = 'app' THEN coalesce(wt.name, d.legacy_turbine_name) ELSE c.legacy_turbine END AS turbine,
   CASE WHEN c.source = 'app' THEN concat_ws('-', d.blade_position::text, d.repair_number) END AS damage_code,
@@ -126,7 +140,6 @@ LEFT JOIN public.repair_damages d ON d.id = c.damage_id
 LEFT JOIN public.wind_farms wf ON wf.id = d.wind_farm_id
 LEFT JOIN public.wind_turbines wt ON wt.id = d.turbine_id
 LEFT JOIN public.repair_damage_types dt ON dt.id = d.damage_type_id
-LEFT JOIN public.collaborators col ON col.id = c.recorded_by
 WHERE NOT c.voided;
 
 COMMENT ON VIEW public.repair_material_consumption_v IS 'Consumos de materiales no anulados, con parque/turbina/daño resueltos. security_invoker: aplica el RLS de las tablas al usuario que consulta.';
@@ -134,5 +147,3 @@ COMMENT ON VIEW public.repair_material_consumption_v IS 'Consumos de materiales 
 REVOKE ALL ON public.repair_material_consumption_v FROM anon;
 GRANT SELECT ON public.repair_material_consumption_v TO authenticated;
 GRANT ALL ON public.repair_material_consumption_v TO service_role;
-
-COMMIT;

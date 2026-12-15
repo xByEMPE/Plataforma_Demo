@@ -45,10 +45,10 @@ echo "== pruebas 05"
 out05="$(mktemp)"; trap 'rm -f "$out05"' EXIT
 psqlx -q -f - < "$here/tests/05_material_consumptions.sql" 2>&1 | grep -v "^SET\|^ROLLBACK\|^BEGIN\|^CREATE\|^INSERT\|^DO$\|^DELETE\|^UPDATE" | tee "$out05"
 n_ok=$(grep -c "NOTICE:  OK " "$out05" || true)
-if grep -q "ERROR" "$out05" || [[ "$n_ok" -ne 6 ]]; then
-  echo "FALLO: se esperaban 6 bloques OK y hubo $n_ok (o hay ERROR)" >&2; exit 1
+if grep -q "ERROR" "$out05" || [[ "$n_ok" -ne 9 ]]; then
+  echo "FALLO: se esperaban 9 bloques OK y hubo $n_ok (o hay ERROR)" >&2; exit 1
 fi
-echo "== 6/6 bloques OK"
+echo "== 9/9 bloques OK"
 
 if [[ -n "$LOAD" ]]; then
   echo "== carga del histórico: $LOAD"; runq "$LOAD"

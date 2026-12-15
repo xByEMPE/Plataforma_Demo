@@ -69,14 +69,13 @@ END $f$;
 
 -- ---------- 1) materials_code_unit ----------
 DO $$
-DECLARE v_state text;
 BEGIN
   -- 'kg' ya se insertó en los datos de prueba con code MAT-T00; aquí se prueba MAT-T01 explícitamente.
   INSERT INTO public.materials (category, name, code, unit) VALUES ('consumable', 'Mat T01 ok', 'MAT-T01', 'kg');
   BEGIN
     INSERT INTO public.materials (category, name, code, unit) VALUES ('consumable', 'Mat T01 mala unidad', 'MAT-T02', 'Kg');
     RAISE EXCEPTION 'materials_code_unit: unit ''Kg'' debía fallar por el CHECK';
-  EXCEPTION WHEN check_violation THEN v_state := SQLSTATE;
+  EXCEPTION WHEN check_violation THEN NULL;
   END;
   -- unit NULL permitido (material sin unidad fija todavía)
   INSERT INTO public.materials (category, name, code, unit) VALUES ('consumable', 'Mat T03 sin unidad', 'MAT-T03', NULL);
@@ -180,6 +179,10 @@ BEGIN
     RAISE EXCEPTION 'view_excludes_voided_and_respects_rls: un client debía ver 0 filas y vio % (¿falta security_invoker?)', n_client;
   END IF;
 
+  IF pg_temp.count_as('SELECT count(*) FROM public.repair_material_consumptions', 'cc000000-0000-4000-8000-00000000000c', 'cli.mat@example.com') <> 0 THEN
+    RAISE EXCEPTION 'view_excludes_voided_and_respects_rls: un client debía ver 0 filas directo en la tabla';
+  END IF;
+
   IF NOT (SELECT coalesce((reloptions @> ARRAY['security_invoker=true']), false) FROM pg_class WHERE oid = 'public.repair_material_consumption_v'::regclass) THEN
     RAISE EXCEPTION 'view_excludes_voided_and_respects_rls: la vista no tiene security_invoker=true';
   END IF;
@@ -227,6 +230,82 @@ BEGIN
     RAISE EXCEPTION 'view_dates_app_rows: la fila Excel debía usar las columnas legacy_* y recorded_by_name';
   END IF;
   RAISE NOTICE 'OK view_dates_app_rows';
+END $$;
+
+-- ---------- 7) write_guards: otro proyecto, excel_almacen y writer no staff (service_ai) ----------
+DO $$
+DECLARE v text;
+  R constant uuid := 'cc000000-0000-4000-8000-00000000000a'; S constant uuid := 'cc000000-0000-4000-8000-00000000000d';
+BEGIN
+  DELETE FROM public.repair_material_consumptions;
+  -- Otro proyecto B con su propio daño; el reparador solo escribe en el proyecto A (f1)
+  INSERT INTO public.projects (id, name) VALUES ('cc000000-0000-4000-8000-0000000000f2', 'Proyecto B consumo prueba');
+  INSERT INTO public.projects_backoffice (id, name) VALUES ('cc000000-0000-4000-8000-0000000000f2', 'Proyecto B consumo prueba');
+  INSERT INTO public.repair_damages (id, project_id, status) VALUES ('cc000000-0000-4000-8000-0000000000a3', 'cc000000-0000-4000-8000-0000000000f2', 'en_proceso');
+
+  -- (a) daño de otro proyecto con project_id propio
+  v := pg_temp.as_user($q$INSERT INTO public.repair_material_consumptions (id, source, damage_id, project_id, material_id, quantity, unit, recorded_at)
+    VALUES (gen_random_uuid(), 'app', 'cc000000-0000-4000-8000-0000000000a3', 'cc000000-0000-4000-8000-0000000000f1', 'cc000000-0000-4000-8000-0000000000aa', 1, 'kg', now())$q$,
+    R, 'rep.mat@example.com');
+  IF v IS DISTINCT FROM '42501' THEN RAISE EXCEPTION 'write_guards(a): daño de otro proyecto debía dar 42501 y dio %', coalesce(v, 'éxito'); END IF;
+
+  -- (b) excel_almacen desde authenticated
+  v := pg_temp.as_user($q$INSERT INTO public.repair_material_consumptions (id, source, damage_id, project_id, material_id, quantity, unit, recorded_at, legacy_park)
+    VALUES (gen_random_uuid(), 'excel_almacen', NULL, 'cc000000-0000-4000-8000-0000000000f1', 'cc000000-0000-4000-8000-0000000000aa', 1, 'kg', now(), 'LA MESA')$q$,
+    R, 'rep.mat@example.com');
+  IF v IS DISTINCT FROM '42501' THEN RAISE EXCEPTION 'write_guards(b): excel_almacen desde authenticated debía dar 42501 y dio %', coalesce(v, 'éxito'); END IF;
+
+  -- (c) service_ai: puede escribir el proyecto pero no es staff (no lee repair_damages por RLS)
+  INSERT INTO auth.users (instance_id, id, aud, role, email, encrypted_password, email_confirmed_at, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
+    VALUES ('00000000-0000-0000-0000-000000000000', S, 'authenticated', 'authenticated', 'ai.mat@example.com', '', now(), '{}', '{}', now(), now()) ON CONFLICT DO NOTHING;
+  INSERT INTO public.user_profiles (id, email, full_name, role, sub_role, is_active) VALUES (S, 'ai.mat@example.com', 'AI Mat', 'service_ai', NULL, true)
+    ON CONFLICT (id) DO UPDATE SET role = 'service_ai', sub_role = NULL, is_active = true;
+  INSERT INTO public.project_access (project_id, user_id, role) VALUES ('cc000000-0000-4000-8000-0000000000f1', S, 'service_ai');
+  v := pg_temp.as_user($q$INSERT INTO public.repair_material_consumptions (id, source, damage_id, project_id, material_id, quantity, unit, recorded_at)
+    VALUES (gen_random_uuid(), 'app', 'cc000000-0000-4000-8000-0000000000a2', 'cc000000-0000-4000-8000-0000000000f1', 'cc000000-0000-4000-8000-0000000000aa', 1, 'kg', now())$q$,
+    S, 'ai.mat@example.com');
+  IF v IS DISTINCT FROM '42501' THEN RAISE EXCEPTION 'write_guards(c): service_ai en daño finalizado debía dar 42501 y dio %', coalesce(v, 'éxito'); END IF;
+  v := pg_temp.as_user($q$INSERT INTO public.repair_material_consumptions (id, source, damage_id, project_id, material_id, quantity, unit, recorded_at)
+    VALUES (gen_random_uuid(), 'app', 'cc000000-0000-4000-8000-0000000000a1', 'cc000000-0000-4000-8000-0000000000f1', 'cc000000-0000-4000-8000-0000000000aa', 1, 'kg', now())$q$,
+    S, 'ai.mat@example.com');
+  IF v IS NOT NULL THEN RAISE EXCEPTION 'write_guards(c): service_ai debía poder insertar en daño en_proceso (SQLSTATE %)', v; END IF;
+  RAISE NOTICE 'OK write_guards';
+END $$;
+
+-- ---------- 8) repairer_name_without_hr ----------
+DO $$
+DECLARE v text;
+BEGIN
+  DELETE FROM public.repair_material_consumptions;
+  INSERT INTO public.collaborators (id, full_name) VALUES ('cc000000-0000-4000-8000-0000000000c9', 'Colaborador Reparador');
+  INSERT INTO public.repair_material_consumptions (id, source, damage_id, project_id, material_id, quantity, unit, recorded_at, recorded_by)
+  VALUES ('cc000000-0000-4000-8000-0000000000e6', 'app', 'cc000000-0000-4000-8000-0000000000a1', 'cc000000-0000-4000-8000-0000000000f1', 'cc000000-0000-4000-8000-0000000000aa', 1, 'kg', now(), 'cc000000-0000-4000-8000-0000000000c9');
+  -- staff 'administrative' no tiene el registro rh: no lee collaborators directo
+  IF pg_temp.count_as('SELECT count(*) FROM public.collaborators', 'cc000000-0000-4000-8000-00000000000b', 'staff.mat@example.com') <> 0 THEN
+    RAISE EXCEPTION 'repairer_name_without_hr: el staff de la prueba no debía leer collaborators directo';
+  END IF;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', 'cc000000-0000-4000-8000-00000000000b', 'email', 'staff.mat@example.com', 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  SELECT repairer INTO v FROM public.repair_material_consumption_v WHERE id = 'cc000000-0000-4000-8000-0000000000e6';
+  EXECUTE 'RESET ROLE';
+  PERFORM set_config('request.jwt.claims', '', true);
+  IF v IS DISTINCT FROM 'Colaborador Reparador' THEN RAISE EXCEPTION 'repairer_name_without_hr: repairer = %', coalesce(v, 'NULL'); END IF;
+  RAISE NOTICE 'OK repairer_name_without_hr';
+END $$;
+
+-- ---------- 9) view_local_dates ----------
+DO $$
+DECLARE r record;
+BEGIN
+  DELETE FROM public.repair_material_consumptions;
+  -- 2026-12-01 23:30 en UTC-6 = 2026-12-02 05:30 UTC: debe contar como 2026-12-01
+  INSERT INTO public.repair_material_consumptions (id, source, damage_id, project_id, material_id, quantity, unit, recorded_at)
+  VALUES ('cc000000-0000-4000-8000-0000000000e7', 'app', 'cc000000-0000-4000-8000-0000000000a1', 'cc000000-0000-4000-8000-0000000000f1', 'cc000000-0000-4000-8000-0000000000aa', 1, 'kg', '2026-12-01 23:30:00-06');
+  SELECT started_on, finished_on INTO r FROM public.repair_material_consumption_v;
+  IF r.started_on <> DATE '2026-12-01' OR r.finished_on <> DATE '2026-12-01' THEN
+    RAISE EXCEPTION 'view_local_dates: dio % / % (esperaba 2026-12-01)', r.started_on, r.finished_on;
+  END IF;
+  RAISE NOTICE 'OK view_local_dates';
 END $$;
 
 ROLLBACK;
