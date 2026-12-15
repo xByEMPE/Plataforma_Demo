@@ -5,6 +5,8 @@ Lee el libro (hojas CATALOGO y CONSUMO_REPARACION) y genera:
   * el JSON del catálogo para el servidor ficticio de la app (--app-json-out).
 
 El Excel se trata como dato no confiable: todo valor pasa por `sql_literal` antes de llegar al SQL.
+El JSON de la app es solo para el servidor ficticio de la app: los ids pueden no coincidir con la base
+para los materiales enlazados por nombre a filas ya existentes (la base conserva su id original).
 Uso: python -I tools/materials/import_almacen.py <excel> --sql-out <ruta> --app-json-out <ruta>
 """
 
@@ -28,8 +30,8 @@ NAMESPACE = uuid.UUID("6f1b6a52-3c1e-4d0b-9a57-2f0e8b7c41aa")
 TZ = ZoneInfo("America/Mexico_City")
 MAX_DECIMALS = 4
 MAX_QUANTITY = Decimal(10) ** 8
-CODE_RE = re.compile(r"^MAT-\d+$")
-LOT_RE = re.compile(r"(?:lote|serie)\s*:\s*([^\s(]+)", re.IGNORECASE)
+CODE_RE = re.compile(r"^MAT-\d+$", re.ASCII)
+LOT_RE = re.compile(r"\b(?:lote|serie)\s*:\s*([^\s(]+)", re.IGNORECASE)
 
 UNIT_ALIASES = {
     "pza": "pza", "pzas": "pza", "pz": "pza", "pieza": "pza", "piezas": "pza",
@@ -84,6 +86,7 @@ class Consumption:
 class Rejected:
     row: int
     reason: str
+    imported: bool = False  # True: aviso sobre una fila que sí se importó
 
 
 # ----------------------------------------------------------------------------- valores
@@ -129,7 +132,9 @@ def extract_lot(comment: str | None) -> str | None:
     if not comment:
         return None
     match = LOT_RE.search(str(comment))
-    return match.group(1) if match else None
+    if not match:
+        return None
+    return match.group(1).rstrip(".,;:") or None
 
 
 def parse_date(raw: object) -> date | None:
@@ -187,14 +192,24 @@ def _cell(cells, index, header: str):
 
 
 def read_catalog(wb) -> list[Material]:
+    return read_catalog_checked(wb)[0]
+
+
+def read_catalog_checked(wb) -> tuple[list[Material], list[Rejected]]:
+    """Catálogo y filas con clave MAT que se omitieron (duplicada o sin descripción)."""
     index, rows = _sheet_rows(wb, "CATALOGO")
     materials: dict[str, Material] = {}
+    skipped: list[Rejected] = []
     for number, cells in rows:
         code = (_text(_cell(cells, index, "id")) or "").upper()
-        if not CODE_RE.match(code) or code in materials:
+        if not CODE_RE.match(code):
+            continue
+        if code in materials:
+            skipped.append(Rejected(number, "clave MAT duplicada en el catálogo"))
             continue
         name = _text(_cell(cells, index, "descripcion"))
         if not name:
+            skipped.append(Rejected(number, "descripción vacía en el catálogo"))
             continue
         materials[code] = Material(
             code=code,
@@ -204,7 +219,7 @@ def read_catalog(wb) -> list[Material]:
             presentation=_text(_cell(cells, index, "presentacioncomercial")),
             row=number,
         )
-    return list(materials.values())
+    return list(materials.values()), skipped
 
 
 def read_consumptions(wb, catalog: list[Material]) -> tuple[list[Consumption], list[Rejected]]:
@@ -247,6 +262,10 @@ def read_consumptions(wb, catalog: list[Material]) -> tuple[list[Consumption], l
         if material.unit is None:
             rejected.append(Rejected(number, "unidad del catálogo inválida"))
             continue
+        raw_finish = _cell(cells, index, "fechatermino")
+        if finished is None and started is not None and _text(raw_finish) is not None:
+            rejected.append(Rejected(
+                number, "fecha de término inválida; se usó la de inicio", imported=True))
         day = finished or started
         if day is None:
             rejected.append(Rejected(number, "fecha inválida"))
@@ -299,6 +318,7 @@ def render_sql(materials: list[Material], consumptions: list[Consumption]) -> st
         "-- Generado por tools/materials/import_almacen.py. Contiene datos del Excel: NO se versiona.",
         "-- Idempotente: se puede aplicar varias veces con el mismo resultado.",
         "BEGIN;",
+        "SET LOCAL standard_conforming_strings = on;",
         "SET LOCAL search_path = public;",
         "",
         "-- Catálogo: 1) enlaza materiales existentes por nombre (solo los que aún no tienen clave),",
@@ -369,13 +389,17 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("excel", type=Path)
     parser.add_argument("--sql-out", type=Path, required=True)
-    parser.add_argument("--app-json-out", type=Path, required=True)
+    parser.add_argument(
+        "--app-json-out", type=Path, required=True,
+        help="solo para el servidor ficticio de la app; los ids pueden no coincidir con la base "
+             "para materiales enlazados por nombre")
     args = parser.parse_args(argv)
 
     wb = openpyxl.load_workbook(args.excel, data_only=True, read_only=True)
     try:
-        catalog = read_catalog(wb)
+        catalog, skipped = read_catalog_checked(wb)
         consumptions, rejected = read_consumptions(wb, catalog)
+        rejected = skipped + rejected
     finally:
         wb.close()
 
@@ -385,9 +409,12 @@ def main(argv: list[str] | None = None) -> int:
     args.app_json_out.write_text(
         json.dumps(app_json(catalog), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
-    print(f"materiales: {len(catalog)}, consumos: {len(consumptions)}, rechazados: {len(rejected)}")
+    dropped = [r for r in rejected if not r.imported]
+    print(f"materiales: {len(catalog)}, consumos: {len(consumptions)}, rechazados: {len(dropped)}")
     for r in rejected:
-        print(f"  fila {r.row}: {r.reason}")
+        print(f"  fila {r.row}: {r.reason}" + (" (fila importada)" if r.imported else ""))
+    print("aviso: el JSON de la app es solo para el servidor ficticio; sus ids pueden no coincidir con la "
+          "base para materiales enlazados por nombre a filas existentes (no se sabe sin conectar a la base).")
     no_unit = [m.code for m in catalog if m.unit is None]
     if no_unit:
         print(f"materiales sin unidad reconocida: {', '.join(no_unit)}")

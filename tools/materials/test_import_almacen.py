@@ -160,3 +160,53 @@ def test_empty_registro_uses_natural_key(tmp_path):
     assert len({c.id for c in consumptions}) == 3
     again, _ = ia.read_consumptions(wb, ia.read_catalog(wb))
     assert [c.id for c in again] == [c.id for c in consumptions]
+
+
+def test_sql_literal_escaping():
+    assert ia.sql_literal("a'b") == "'a''b'"
+    assert ia.sql_literal("a\\b") == "'a\\b'"
+    assert ia.sql_literal("a\x00b") == "'ab'"
+    attack = "x'); DROP TABLE public.materials; --"
+    lit = ia.sql_literal(attack)
+    assert lit == "'x''); DROP TABLE public.materials; --'"
+    assert lit.count("'") % 2 == 0 and lit[1:-1].replace("''", "").count("'") == 0
+
+
+def test_extract_lot_boundary_and_punctuation():
+    assert ia.extract_lot("LOTE:123, otro") == "123"
+    assert ia.extract_lot("lote:ABC.") == "ABC"
+    assert ia.extract_lot("absolute: 5") is None
+
+
+def test_render_twice_identical(tmp_path):
+    wb = make_workbook(tmp_path, [con_row("1", "MAT-001", 1, comment="LOTE:9")])
+    catalog = ia.read_catalog(wb)
+    consumptions, _ = ia.read_consumptions(wb, catalog)
+    assert ia.render_sql(catalog, consumptions) == ia.render_sql(catalog, consumptions)
+    assert "SET LOCAL standard_conforming_strings = on;" in ia.render_sql(catalog, consumptions)
+
+
+def test_catalog_skips_are_reported(tmp_path):
+    # libro con clave duplicada y descripción vacía
+    wb2 = openpyxl.Workbook()
+    ws = wb2.active
+    ws.title = "CATALOGO"
+    ws.append(CAT_HEADERS)
+    ws.append(["MAT-001", "R", "Uno", "kg", None, None, None])
+    ws.append(["MAT-001", "R", "Otro", "kg", None, None, None])
+    ws.append(["MAT-002", "R", None, "kg", None, None, None])
+    path = tmp_path / "c.xlsx"
+    wb2.save(path)
+    ro = openpyxl.load_workbook(path, data_only=True, read_only=True)
+    catalog, skipped = ia.read_catalog_checked(ro)
+    assert [m.code for m in catalog] == ["MAT-001"]
+    assert [(r.row, r.reason) for r in skipped] == [
+        (3, "clave MAT duplicada en el catálogo"), (4, "descripción vacía en el catálogo")]
+
+
+def test_bad_finish_date_falls_back_and_is_reported(tmp_path):
+    wb = make_workbook(tmp_path, [con_row("1", "MAT-001", 1, finish="basura")])
+    consumptions, rejected = ia.read_consumptions(wb, ia.read_catalog(wb))
+    assert len(consumptions) == 1 and consumptions[0].recorded_at.day == 10
+    assert [(r.row, r.reason, r.imported) for r in rejected] == [
+        (4, "fecha de término inválida; se usó la de inicio", True)]
