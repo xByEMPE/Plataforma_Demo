@@ -21,6 +21,7 @@ const ADMIN_OPERATIONAL_ROUTES = [
   '/progress',
   '/avances',
   '/centro-admin',
+  '/operaciones', // Proyectos (mantenimiento, reparación de palas…): además exige el registro `proyectos`
   '/capture',
   '/reports-portal',
   '/report-viewer',

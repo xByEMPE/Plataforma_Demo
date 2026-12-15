@@ -4,16 +4,17 @@ import { motion } from 'framer-motion';
 import { Activity, BarChart3, BookOpen, Database, ChevronDown, FolderKanban, LayoutDashboard, Shield, Sliders } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { tx } from '@/i18n/tx';
-import { getVisibleRegistries } from '@/config/adminRegistries';
+import { getOperationsRegistries, getVisibleRegistries } from '@/config/adminRegistries';
 import { useRolePermissions } from '@/hooks/useRolePermissions';
 import { FOCUS_RING } from '@/lib/classes';
 import { cn } from '@/lib/utils';
 
+// Tras «Panel principal» se insertan los registros del Centro de Operaciones permitidos (p. ej. «Proyectos»).
+const HOME_ITEM = { to: '/', label: 'Panel principal', icon: LayoutDashboard, end: true };
 const OPERATIONS_ITEMS = [
-  { to: '/', label: 'Panel principal', icon: LayoutDashboard, end: true },
-  { to: '/progress', label: 'Progreso General', icon: BarChart3 },
+  { to: '/progress', label: 'Inspecciones de Palas', icon: BarChart3 },
   { to: '/reports-portal', label: 'Portal de Reportes', icon: BookOpen },
-  { to: '/projects', label: 'Inspecciones de Palas', icon: FolderKanban, adminOnly: true },
+  { to: '/projects', label: 'Proyectos Inspección de Palas', icon: FolderKanban, adminOnly: true },
   { to: '/capture', label: 'Inspecciones LPS', icon: Shield, adminOnly: true },
   { to: '/wtg-generator', label: 'Generador WTG', icon: Sliders, adminOnly: true },
 ];
@@ -57,10 +58,16 @@ const SideNav = ({ collapsed = false }) => {
   const [adminOpen, setAdminOpen] = useState(inAdmin);
   const { isAdmin, registries, registriesLoading } = useRolePermissions();
   const isUserAdmin = isAdmin();
-  const operationsItems = OPERATIONS_ITEMS.filter((item) => !item.adminOnly || isUserAdmin);
-  // Centro Administrativo: solo los registros permitidos (my_registry_access). Sin ninguno (técnicos, clientes,
-  // o mientras se consulta) el bloque no existe: ni encabezado ni acordeón.
-  const adminRegistries = registriesLoading ? [] : getVisibleRegistries(registries);
+  // Registros permitidos (my_registry_access); mientras se consulta, ninguno (sin parpadeo).
+  const allowedRegistries = registriesLoading ? [] : registries;
+  const operationsItems = [
+    HOME_ITEM,
+    ...getOperationsRegistries(allowedRegistries).map((r) => ({ to: r.path, label: r.label, icon: r.icon })),
+    ...OPERATIONS_ITEMS.filter((item) => !item.adminOnly || isUserAdmin),
+  ];
+  // Centro Administrativo: sin ningún registro permitido (técnicos, clientes, o mientras se consulta) el bloque
+  // no existe: ni encabezado ni acordeón.
+  const adminRegistries = getVisibleRegistries(allowedRegistries);
 
   return (
     <aside

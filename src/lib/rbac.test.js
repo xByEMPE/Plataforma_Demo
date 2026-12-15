@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { ROLE_ACCESS, USER_ROLES, canAccessPath, getAllowedDashboardCards, isAdminRole } from '@/lib/utils';
-import { ADMIN_REGISTRIES, findAdminRegistry, getLandingRegistry, getVisibleRegistries } from '@/config/adminRegistries';
+import {
+  ADMIN_REGISTRIES, findAdminRegistry, getLandingRegistry, getOperationsRegistries, getVisibleRegistries,
+} from '@/config/adminRegistries';
 
 // Los 11 registros que conoce la base (private.admin_registries en rbac_02). Si se añade uno, se añade en los dos lados.
 const DB_REGISTRY_IDS = [
@@ -35,10 +37,10 @@ describe('catálogo de registros del Centro Administrativo', () => {
 
 describe('registros visibles y registro de aterrizaje por perfil', () => {
   it.each([
-    ['administrative', ['pe', 'fabricantes', 'componentes', 'materiales', 'proyectos', 'servicios', 'procedimientos'], 'pe'],
+    ['administrative', ['pe', 'fabricantes', 'componentes', 'materiales', 'servicios', 'procedimientos'], 'pe'],
     ['hr', ['cliente', 'rh', 'vehiculos'], 'cliente'],
     ['quality', ['materiales', 'procedimientos', 'indicadores'], 'materiales'],
-    ['dev', DB_REGISTRY_IDS.length ? ['pe', 'fabricantes', 'componentes', 'cliente', 'materiales', 'rh', 'proyectos', 'servicios', 'vehiculos', 'procedimientos', 'indicadores'] : [], 'pe'],
+    ['dev', DB_REGISTRY_IDS.length ? ['pe', 'fabricantes', 'componentes', 'cliente', 'materiales', 'rh', 'servicios', 'vehiculos', 'procedimientos', 'indicadores'] : [], 'pe'],
   ])('%s: orden del menú y aterrizaje', (perfil, esperado, aterrizaje) => {
     expect(getVisibleRegistries(ACCESS[perfil]).map((r) => r.id)).toEqual(esperado);
     expect(getLandingRegistry(ACCESS[perfil])?.id).toBe(aterrizaje);
@@ -48,6 +50,15 @@ describe('registros visibles y registro de aterrizaje por perfil', () => {
     expect(getVisibleRegistries([])).toEqual([]);
     expect(getLandingRegistry([])).toBeNull();
     expect(getLandingRegistry(undefined)).toBeNull();
+  });
+
+  it('«proyectos» vive en Operaciones: fuera del Centro Administrativo', () => {
+    expect(findAdminRegistry('proyectos')?.path).toBe('/operaciones/proyectos');
+    expect(getOperationsRegistries(ACCESS.administrative).map((r) => r.id)).toEqual(['proyectos']);
+    expect(getOperationsRegistries(ACCESS.hr)).toEqual([]);
+    expect(getOperationsRegistries(undefined)).toEqual([]);
+    expect(getVisibleRegistries(['proyectos'])).toEqual([]);
+    expect(getLandingRegistry(['proyectos'])).toBeNull();
   });
 
   it('ignora ids que la app no conoce (no inventa pantallas)', () => {
@@ -63,7 +74,7 @@ describe('registros visibles y registro de aterrizaje por perfil', () => {
 describe('paridad: management conserva exactamente los derechos operativos del antiguo admin', () => {
   // Rutas que tenía el rol admin antes del cambio (ADMIN_OPERATIONAL_ROUTES + SETTINGS_ROUTES).
   const RUTAS_ADMIN_ANTES = [
-    '/', '/profile', '/projects', '/progress', '/avances', '/centro-admin', '/capture', '/reports-portal',
+    '/', '/profile', '/projects', '/progress', '/avances', '/centro-admin', '/operaciones', '/capture', '/reports-portal',
     '/report-viewer', '/report-editor', '/damage-editor', '/damage-editor-test', '/image-viewer', '/wtg-generator',
     '/settings', '/admin',
   ];
