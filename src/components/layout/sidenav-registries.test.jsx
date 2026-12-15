@@ -75,16 +75,22 @@ describe('SideNav: Centro Administrativo según my_registry_access', () => {
   it('administrative: «Proyectos» va en Operaciones, justo después del Panel principal', () => {
     renderNav({ registries: ADMINISTRATIVE, isAdmin: () => true }, '/');
     expect(opsLinks()).toEqual([
-      '/', '/operaciones/proyectos', '/progress', '/reports-portal', '/projects', '/capture', '/wtg-generator',
+      '/', '/operaciones/proyectos', '/operaciones/consumo-materiales', '/progress', '/reports-portal', '/projects',
+      '/capture', '/wtg-generator',
     ]);
     expect(screen.getByRole('link', { name: 'Proyectos' })).toHaveAttribute('href', '/operaciones/proyectos');
+    expect(screen.getByRole('link', { name: 'Consumo de materiales' })).toHaveAttribute(
+      'href', '/operaciones/consumo-materiales',
+    );
   });
 
   it('sin el permiso «proyectos» (hr) o mientras se consulta: no aparece «Proyectos»', () => {
     const { unmount } = renderNav({ registries: ['cliente', 'rh', 'vehiculos'], isAdmin: () => true }, '/');
     expect(opsLinks()).not.toContain('/operaciones/proyectos');
+    expect(opsLinks()).not.toContain('/operaciones/consumo-materiales');
     unmount();
     renderNav({ registries: ADMINISTRATIVE, registriesLoading: true, isAdmin: () => true }, '/');
     expect(opsLinks()).not.toContain('/operaciones/proyectos');
+    expect(opsLinks()).not.toContain('/operaciones/consumo-materiales');
   });
 });
