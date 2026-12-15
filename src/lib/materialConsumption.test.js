@@ -40,12 +40,13 @@ const row = (over = {}) => ({
 })
 
 function fakeSupabase(pages) {
-  const calls = { eq: [], gte: [], lte: [], range: [], order: [] }
+  const calls = { eq: [], ilike: [], gte: [], lte: [], range: [], order: [] }
   let i = 0
   const q = {}
   q.select = vi.fn(() => q)
   q.order = vi.fn((...a) => { calls.order.push(a); return q })
   q.eq = vi.fn((...a) => { calls.eq.push(a); return q })
+  q.ilike = vi.fn((...a) => { calls.ilike.push(a); return q })
   q.gte = vi.fn((...a) => { calls.gte.push(a); return q })
   q.lte = vi.fn((...a) => { calls.lte.push(a); return q })
   q.range = vi.fn((...a) => {
@@ -96,12 +97,28 @@ describe('fetchConsumptions', () => {
       turbine: '', repairer: undefined, materialCode: 'MAT-1', bladeCategory: 'A',
     })
     expect(client.from).toHaveBeenCalledWith('repair_material_consumption_v')
-    expect(calls.eq).toEqual(expect.arrayContaining([
-      ['wind_farm', 'LA MESA'], ['material_code', 'MAT-1'], ['blade_category', 'A'],
+    expect(calls.eq).toHaveLength(0)
+    expect(calls.ilike).toHaveLength(3)
+    expect(calls.ilike).toEqual(expect.arrayContaining([
+      ['wind_farm', '%LA MESA%'], ['material_code', 'MAT-1'], ['blade_category', '%A%'],
     ]))
-    expect(calls.eq).toHaveLength(3)
     expect(calls.gte).toEqual([['finished_on', '2026-01-01']])
     expect(calls.lte).toEqual([['finished_on', '2026-02-01']])
+  })
+
+  it('matches turbine and material code exactly but case-insensitively, trimming values', async () => {
+    const { client, calls } = fakeSupabase([[]])
+    await fetchConsumptions(client, { turbine: '  t01 ', materialCode: 'mat-027' })
+    expect(calls.ilike).toEqual(expect.arrayContaining([['turbine', 't01'], ['material_code', 'mat-027']]))
+    expect(calls.ilike).toHaveLength(2)
+  })
+
+  it('matches partial text and escapes LIKE wildcards', async () => {
+    const { client, calls } = fakeSupabase([[]])
+    await fetchConsumptions(client, { repairer: ' 50%_x ', windFarm: 'a\\b', turbine: '1_%' })
+    expect(calls.ilike).toEqual(expect.arrayContaining([
+      ['repairer', '%50\\%\\_x%'], ['wind_farm', '%a\\\\b%'], ['turbine', '1\\_\\%'],
+    ]))
   })
 
   it('throws on a supabase error', async () => {

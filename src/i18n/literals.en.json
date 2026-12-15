@@ -1017,5 +1017,7 @@
   "Lote/Serie": "Lot/Serial",
   "Comentarios": "Comments",
   "Total consumido": "Total consumed",
-  "Reparaciones": "Repairs"
+  "Reparaciones": "Repairs",
+  "Sin consumos con estos filtros": "No consumption with these filters",
+  "Clave de material": "Material code"
 }

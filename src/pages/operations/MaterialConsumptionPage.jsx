@@ -25,7 +25,7 @@ const FILTER_FIELDS = [
   { key: 'windFarm', label: 'Parque', type: 'text' },
   { key: 'turbine', label: 'Turbina', type: 'text' },
   { key: 'repairer', label: 'Reparador', type: 'text' },
-  { key: 'materialCode', label: 'Material', type: 'text' },
+  { key: 'materialCode', label: 'Clave de material', type: 'text' },
   { key: 'bladeCategory', label: 'Categoría', type: 'text' },
 ];
 
@@ -84,6 +84,7 @@ const MaterialConsumptionPage = () => {
 
   const load = useCallback(async (filters) => {
     setStatus('loading');
+    setExportError(false);
     try {
       setRows(await fetchConsumptions(supabase, filters));
       setStatus('ready');
@@ -159,7 +160,7 @@ const MaterialConsumptionPage = () => {
       </Reveal>
       <Reveal>
         <BentoCard flat>
-          <Tabs value={tab} onValueChange={setTab}>
+          <Tabs value={tab} onValueChange={(v) => { setTab(v); setExportError(false); }}>
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
               <TabsList>
                 <TabsTrigger value="totales">{tx('Totales')}</TabsTrigger>
@@ -191,7 +192,11 @@ const MaterialConsumptionPage = () => {
                 </Button>
               </div>
             )}
-            {isEmpty && <EmptyState icon={PackageSearch}>{tx('Sin consumos en este rango')}</EmptyState>}
+            {isEmpty && (
+              <EmptyState icon={PackageSearch}>
+                {Object.keys(applied).length > 0 ? tx('Sin consumos con estos filtros') : tx('Sin consumos en este rango')}
+              </EmptyState>
+            )}
             {status === 'ready' && !isEmpty && (
               <>
                 <TabsContent value="totales">

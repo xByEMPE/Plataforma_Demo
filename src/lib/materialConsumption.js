@@ -23,22 +23,28 @@ export const DETAIL_COLUMNS = [
 
 export const TOTAL_COLUMNS = ['ID', 'Descripcion', 'Unidad', 'Total consumido', 'Reparaciones']
 
-const EQ_FILTERS = [
-  ['windFarm', 'wind_farm'],
-  ['turbine', 'turbine'],
-  ['repairer', 'repairer'],
-  ['materialCode', 'material_code'],
-  ['bladeCategory', 'blade_category'],
+// [filter key, column, partial match?]. Partial: contains; otherwise exact. Both are case-insensitive.
+const TEXT_FILTERS = [
+  ['windFarm', 'wind_farm', true],
+  ['turbine', 'turbine', false],
+  ['repairer', 'repairer', true],
+  ['materialCode', 'material_code', false],
+  ['bladeCategory', 'blade_category', true],
 ]
 
 const hasValue = (v) => v !== undefined && v !== null && v !== ''
+
+// Escape LIKE wildcards so user input is matched literally.
+const esc = (value) => value.replace(/[\\%_]/g, '\\$&')
 
 function applyFilters(query, filters) {
   let q = query
   if (hasValue(filters.from)) q = q.gte('finished_on', filters.from)
   if (hasValue(filters.to)) q = q.lte('finished_on', filters.to)
-  for (const [key, column] of EQ_FILTERS) {
-    if (hasValue(filters[key])) q = q.eq(column, filters[key])
+  for (const [key, column, partial] of TEXT_FILTERS) {
+    const value = hasValue(filters[key]) ? String(filters[key]).trim() : ''
+    if (value === '') continue
+    q = q.ilike(column, partial ? `%${esc(value)}%` : esc(value))
   }
   return q
 }

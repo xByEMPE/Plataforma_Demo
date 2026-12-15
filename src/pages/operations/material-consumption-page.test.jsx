@@ -82,6 +82,35 @@ describe('Consumo de materiales', () => {
     );
   });
 
+  it('exporta los totales en la pestaña Totales', async () => {
+    render(<MaterialConsumptionPage />);
+    await screen.findByText('MAT-027');
+    fireEvent.click(screen.getByRole('button', { name: 'Exportar a Excel' }));
+    await waitFor(() =>
+      expect(mocks.exportWorkbook).toHaveBeenCalledWith({ kind: 'totales', rows: [ROW, ROW2] }),
+    );
+  });
+
+  it('con filtros aplicados y sin filas, el vacío lo dice', async () => {
+    render(<MaterialConsumptionPage />);
+    await screen.findByText('MAT-027');
+    mocks.fetchConsumptions.mockResolvedValue([]);
+    fireEvent.change(screen.getByLabelText('Parque'), { target: { value: 'x' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Aplicar' }));
+    expect(await screen.findByText('Sin consumos con estos filtros')).toBeInTheDocument();
+  });
+
+  it('Reintentar repite la consulta con los filtros aplicados', async () => {
+    render(<MaterialConsumptionPage />);
+    await screen.findByText('MAT-027');
+    fireEvent.change(screen.getByLabelText('Parque'), { target: { value: 'La Ventosa' } });
+    mocks.fetchConsumptions.mockRejectedValueOnce(new Error('boom'));
+    fireEvent.click(screen.getByRole('button', { name: 'Aplicar' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Reintentar' }));
+    await waitFor(() => expect(mocks.fetchConsumptions).toHaveBeenCalledTimes(3));
+    expect(mocks.fetchConsumptions).toHaveBeenLastCalledWith(expect.anything(), { windFarm: 'La Ventosa' });
+  });
+
   it('vacío', async () => {
     mocks.fetchConsumptions.mockResolvedValue([]);
     render(<MaterialConsumptionPage />);
