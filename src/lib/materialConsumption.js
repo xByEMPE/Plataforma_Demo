@@ -1,0 +1,160 @@
+import writeXlsxFile from 'write-excel-file/browser'
+
+const VIEW = 'repair_material_consumption_v'
+const PAGE_SIZE = 1000
+const SCALE = 10000
+const DATE_FORMAT = 'dd/mm/yyyy'
+
+export const DETAIL_COLUMNS = [
+  'Fecha inicio',
+  'Fecha termino',
+  'Reparador',
+  'Parque Eólico',
+  'Turbina',
+  'Tipo de Daño',
+  'N° Informe',
+  'ID',
+  'Consumo Reparacion',
+  'Unidad',
+  'Descripcion',
+  'Lote/Serie',
+  'Comentarios',
+]
+
+export const TOTAL_COLUMNS = ['ID', 'Descripcion', 'Unidad', 'Total consumido', 'Reparaciones']
+
+const EQ_FILTERS = [
+  ['windFarm', 'wind_farm'],
+  ['turbine', 'turbine'],
+  ['repairer', 'repairer'],
+  ['materialCode', 'material_code'],
+  ['bladeCategory', 'blade_category'],
+]
+
+const hasValue = (v) => v !== undefined && v !== null && v !== ''
+
+function applyFilters(query, filters) {
+  let q = query
+  if (hasValue(filters.from)) q = q.gte('finished_on', filters.from)
+  if (hasValue(filters.to)) q = q.lte('finished_on', filters.to)
+  for (const [key, column] of EQ_FILTERS) {
+    if (hasValue(filters[key])) q = q.eq(column, filters[key])
+  }
+  return q
+}
+
+export async function fetchConsumptions(supabase, filters = {}) {
+  const all = []
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const query = applyFilters(supabase.from(VIEW).select('*'), filters)
+      .order('finished_on', { ascending: false })
+      .order('material_code', { ascending: true })
+      .order('id', { ascending: true })
+    const { data, error } = await query.range(from, from + PAGE_SIZE - 1)
+    if (error) throw error
+    const page = data ?? []
+    all.push(...page)
+    if (page.length < PAGE_SIZE) break
+  }
+  return all
+}
+
+const toUnits = (q) => Math.round(Number(q) * SCALE)
+
+function formatUnits(units) {
+  const sign = units < 0 ? '-' : ''
+  const abs = Math.abs(units)
+  const whole = Math.trunc(abs / SCALE)
+  const frac = String(abs % SCALE).padStart(4, '0').replace(/0+$/, '')
+  return `${sign}${whole}${frac ? `.${frac}` : ''}`
+}
+
+const repairKey = (r) =>
+  [r.damage_code, r.report_no, r.started_on, r.finished_on, r.wind_farm, r.turbine].join('|')
+
+export function totalsByMaterial(rows) {
+  const byCode = new Map()
+  for (const r of rows) {
+    let acc = byCode.get(r.material_code)
+    if (!acc) {
+      acc = {
+        materialCode: r.material_code,
+        materialName: r.material_name,
+        unit: r.unit,
+        units: 0,
+        keys: new Set(),
+      }
+      byCode.set(r.material_code, acc)
+    }
+    acc.units += toUnits(r.quantity)
+    acc.keys.add(repairKey(r))
+  }
+  return [...byCode.values()]
+    .sort((a, b) => (a.materialCode < b.materialCode ? -1 : a.materialCode > b.materialCode ? 1 : 0))
+    .map(({ materialCode, materialName, unit, units, keys }) => ({
+      materialCode,
+      materialName,
+      unit,
+      total: formatUnits(units),
+      repairs: keys.size,
+    }))
+}
+
+// 'YYYY-MM-DD' -> local-midnight Date, so the day does not shift with the timezone.
+function parseLocalDate(value) {
+  if (!value) return null
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value))
+  if (!m) return null
+  return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
+}
+
+const text = (v) => ({ value: v == null ? '' : String(v), type: String })
+const dateCell = (v) => {
+  const d = parseLocalDate(v)
+  return d ? { value: d, type: Date, format: DATE_FORMAT } : { value: '', type: String }
+}
+const numberCell = (v) => ({ value: Number(v), type: Number })
+
+function detailRow(r) {
+  return [
+    dateCell(r.started_on),
+    dateCell(r.finished_on),
+    text(r.repairer),
+    text(r.wind_farm),
+    text(r.turbine),
+    text(r.damage_type),
+    text(r.report_no),
+    text(r.material_code),
+    numberCell(r.quantity),
+    text(r.unit),
+    text(r.material_name),
+    text(r.lot_serial),
+    text(r.comment),
+  ]
+}
+
+function totalsRow(t) {
+  return [
+    text(t.materialCode),
+    text(t.materialName),
+    text(t.unit),
+    numberCell(t.total),
+    { value: t.repairs, type: Number },
+  ]
+}
+
+const pad = (n) => String(n).padStart(2, '0')
+
+function todayIso() {
+  const d = new Date()
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
+export async function exportWorkbook({ kind, rows }) {
+  const isDetail = kind === 'detalle'
+  const headers = isDetail ? DETAIL_COLUMNS : TOTAL_COLUMNS
+  const body = isDetail ? rows.map(detailRow) : totalsByMaterial(rows).map(totalsRow)
+  const data = [headers.map((value) => ({ value, type: String, fontWeight: 'bold' })), ...body]
+  const columns = headers.map(() => ({ width: 18 }))
+  await writeXlsxFile(data, { columns }).toFile(`consumo-materiales-${kind}-${todayIso()}.xlsx`)
+}
