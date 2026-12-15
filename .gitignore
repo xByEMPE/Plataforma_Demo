@@ -106,3 +106,6 @@ docker/local-db/dumps/
 *.dump.sql
 *-data-dump.sql
 *.dump
+
+# SQL generado con datos del Excel del almacén (nombres de reparadores, parques): nunca se versiona
+docker/local-db/generated/
