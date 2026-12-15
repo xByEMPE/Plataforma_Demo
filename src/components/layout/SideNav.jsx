@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { Activity, BarChart3, BookOpen, Database, ChevronDown, FolderKanban, LayoutDashboard, Shield, Sliders } from 'lucide-react';
+import { Activity, BarChart3, BookOpen, Database, ChevronDown, FolderKanban, LayoutDashboard, PackageSearch, Shield, Sliders } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { tx } from '@/i18n/tx';
 import { getOperationsRegistries, getVisibleRegistries } from '@/config/adminRegistries';
@@ -11,6 +11,10 @@ import { cn } from '@/lib/utils';
 
 // Tras «Panel principal» se insertan los registros del Centro de Operaciones permitidos (p. ej. «Proyectos»).
 const HOME_ITEM = { to: '/', label: 'Panel principal', icon: LayoutDashboard, end: true };
+// Cuelga del mismo permiso que la ruta (`proyectos`); no es un registro propio de ADMIN_REGISTRIES.
+const CONSUMPTION_ITEM = {
+  to: '/operaciones/consumo-materiales', label: 'Consumo de materiales', icon: PackageSearch,
+};
 const OPERATIONS_ITEMS = [
   { to: '/progress', label: 'Inspecciones de Palas', icon: BarChart3 },
   { to: '/reports-portal', label: 'Portal de Reportes', icon: BookOpen },
@@ -63,6 +67,7 @@ const SideNav = ({ collapsed = false }) => {
   const operationsItems = [
     HOME_ITEM,
     ...getOperationsRegistries(allowedRegistries).map((r) => ({ to: r.path, label: r.label, icon: r.icon })),
+    ...(allowedRegistries.includes('proyectos') ? [CONSUMPTION_ITEM] : []),
     ...OPERATIONS_ITEMS.filter((item) => !item.adminOnly || isUserAdmin),
   ];
   // Centro Administrativo: sin ningún registro permitido (técnicos, clientes, o mientras se consulta) el bloque

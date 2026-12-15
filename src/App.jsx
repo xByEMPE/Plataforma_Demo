@@ -26,6 +26,7 @@ import AuditLogsPage from '@/pages/AuditLogsPage';
 import WtgGeneratorPage from '@/pages/WtgGeneratorPage';
 import ProjectProgressPage from '@/pages/operations/ProjectProgressPage';
 import OperationsProjectsPage from '@/pages/operations/OperationsProjectsPage';
+import MaterialConsumptionPage from '@/pages/operations/MaterialConsumptionPage';
 import AdminRegistryPage from '@/pages/admin/AdminRegistryPage';
 import AppShell from '@/components/layout/AppShell';
 
@@ -241,6 +242,16 @@ const App = () => {
               <RoleGuard role={role}>
                 <RegistryGuard registryId="proyectos">
                   <OperationsProjectsPage />
+                </RegistryGuard>
+              </RoleGuard>
+            ) : <Navigate to="/login" />}
+          />
+          <Route
+            path="/operaciones/consumo-materiales"
+            element={isAuthenticated ? (
+              <RoleGuard role={role}>
+                <RegistryGuard registryId="proyectos">
+                  <MaterialConsumptionPage />
                 </RegistryGuard>
               </RoleGuard>
             ) : <Navigate to="/login" />}

@@ -4,7 +4,7 @@ const isEmpty = (v) => v === null || v === undefined || v === '' || (Array.isArr
 
 /** Texto visible de una celda según el tipo de columna (los datos del proyecto no pasan por tx; solo las etiquetas de enum). */
 export const cellText = (col, value) => {
-  if (isEmpty(value)) return '—';
+  if (isEmpty(value)) return col.empty ? tx(col.empty) : '—';
   if (col.type === 'tags') return [].concat(value).map((v) => (col.options?.[v] ? tx(col.options[v]) : String(v))).join(', ');
   if (col.type === 'enum') return col.options?.[value] ? tx(col.options[value]) : String(value);
   if (col.type === 'date') {

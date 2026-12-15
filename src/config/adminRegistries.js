@@ -18,7 +18,7 @@ import {
  * Registros del Centro Administrativo. Cada entrada define una vista de tabla.
  * Los registros sin `source` aún no tienen fuente de datos: sus vistas muestran el estado vacío.
  * `searchable: false` excluye la columna de la búsqueda (ids de relación).
- * @typedef {{ key: string, label: string, type?: 'text' | 'number' | 'date' | 'enum' | 'tags', options?: Record<string, string>, tones?: Record<string, string>, searchable?: boolean }} RegistryColumn
+ * @typedef {{ key: string, label: string, empty?: string, type?: 'text' | 'number' | 'date' | 'enum' | 'tags', options?: Record<string, string>, tones?: Record<string, string>, searchable?: boolean }} RegistryColumn
  * Tarjeta (vista por defecto, como Parques Eólicos): `title` y `badge` son claves de columna; `subtitle` muestra un
  * número con icono y su unidad (singular, plural); `fields` son columnas en una rejilla de 2 (span 1 o 2); `compact`
  * reduce la tarjeta a título + campos en línea (catálogos de una sola columna útil, como Servicios).
@@ -58,10 +58,13 @@ const DEFAULT_COLUMNS = [
  */
 
 /** Categorías de `materials.category` (CHECK de la base) y su etiqueta en español. */
-const MATERIAL_CATEGORIES = Object.freeze({ consumable: 'Consumible', tool: 'Herramienta', substance: 'Sustancia' });
+export const MATERIAL_CATEGORIES = Object.freeze({ consumable: 'Consumible', tool: 'Herramienta', substance: 'Sustancia', fabric: 'Tela' });
+
+/** Unidades de `materials.unit` (CHECK de la base, en minúsculas) y su etiqueta en español. */
+export const MATERIAL_UNITS = Object.freeze({ pza: 'Pieza', m: 'Metro', kg: 'Kilogramo', lts: 'Litro', galones: 'Galón', rollos: 'Rollo', caja: 'Caja' });
 
 /** Color de la píldora de cada categoría (estados de lib/status: no se inventan colores nuevos). */
-const MATERIAL_TONES = Object.freeze({ consumable: 'planning', tool: 'progress', substance: 'review' });
+const MATERIAL_TONES = Object.freeze({ consumable: 'planning', tool: 'progress', substance: 'review', fabric: 'planning' });
 
 /** Estado activo/inactivo de clientes y contactos (columna booleana `is_active`): valor -> etiqueta y color de la píldora. */
 const ACTIVE_OPTIONS = Object.freeze({ true: 'Activo', false: 'Inactivo' });
@@ -347,27 +350,44 @@ export const ADMIN_REGISTRIES = Object.freeze([
     icon: Package,
     description: 'Consulta el catálogo de consumibles, herramientas y sustancias para reparación.',
     columns: [
+      { key: 'code', label: 'Clave' },
       { key: 'category', label: 'Categoría', type: 'enum', options: MATERIAL_CATEGORIES, tones: MATERIAL_TONES },
       { key: 'name', label: 'Nombre' },
+      { key: 'unit', label: 'Unidad', type: 'enum', options: MATERIAL_UNITS, empty: 'Sin unidad' },
+      { key: 'commercial_presentation', label: 'Presentación comercial' },
+      { key: 'blade_category', label: 'Categoría de pala' },
       { key: 'description', label: 'Descripción' },
       { key: 'brands', label: 'Marcas' },
+      { key: 'active', label: 'Activo', type: 'enum', options: YES_NO_OPTIONS },
     ],
-    filters: [{ key: 'category' }],
-    card: { title: 'name', badge: 'category', fields: [{ key: 'description', span: 2 }, { key: 'brands', span: 2 }] },
+    filters: [{ key: 'category' }, { key: 'unit' }, { key: 'active' }],
+    card: {
+      title: 'name',
+      badge: 'category',
+      fields: [
+        { key: 'code' }, { key: 'unit' }, { key: 'commercial_presentation', span: 2 }, { key: 'blade_category', span: 2 },
+        { key: 'description', span: 2 }, { key: 'brands', span: 2 }, { key: 'active' },
+      ],
+    },
     form: {
       texts: {
         new: 'Nuevo material', newHint: 'Da de alta un consumible, herramienta o sustancia.', save: 'Guardar material',
         edit: 'Editar material', created: 'Material creado', updated: 'Material actualizado',
       },
-      defaults: { category: 'consumable' },
+      defaults: { category: 'consumable', active: 'true' },
       fields: [
+        { key: 'code' },
         { key: 'category', input: 'select', required: true },
         { key: 'name', required: true },
+        { key: 'unit', input: 'select' },
+        { key: 'commercial_presentation' },
+        { key: 'blade_category' },
         { key: 'description', input: 'textarea' },
         { key: 'brands' },
+        { key: 'active', input: 'boolean', required: true },
       ],
     },
-    source: { table: 'materials', select: 'id, category, name, description, brands', order: 'name' },
+    source: { table: 'materials', select: 'id, code, category, name, unit, commercial_presentation, blade_category, description, brands, active', order: 'code' },
   },
   {
     id: 'rh',

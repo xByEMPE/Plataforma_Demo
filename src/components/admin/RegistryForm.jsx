@@ -42,6 +42,7 @@ const RegistryForm = ({ idPrefix, form, columns, values, onChange, relations = {
         return (
           <Field key={key} id={id} label={label} required={required} className={span}>
             <select id={id} value={values[key] ?? ''} onChange={set} required={required} className={INPUT}>
+              {!required && col.empty && <option value="">{tx(col.empty)}</option>}
               {Object.entries(col.options ?? {}).map(([value, text]) => (
                 <option key={value} value={value}>
                   {tx(text)}

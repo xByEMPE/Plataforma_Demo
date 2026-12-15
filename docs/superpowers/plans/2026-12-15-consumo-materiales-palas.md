@@ -496,3 +496,19 @@
 - **Pendiente para P2b:**
   - la traducción del payload de `repair_material_consumptions` al servidor real;
   - el rol de reparador en RLS.
+
+### Compuertas obligatorias para P2b
+
+Ninguna de las dos se puede saltar: sin ellas el consumo capturado en la app puede rebotar en silencio o mezclar ids.
+
+- **P2b-1. Daño cerrado: app vs. servidor.**
+  - La app decide si un daño está cerrado con los `process_runs` locales; el servidor lo decide con `repair_damages.status = 'finalizado'` (política de escritura de `repair_material_consumptions`).
+  - Los daños de Salvacon llegan `finalizado` y sin runs: la app los vería editables y el servidor rechazaría cada alta.
+  - Descargar el estado del daño en PALAS y exigir `status != 'finalizado'` en `canEdit`.
+  - La pasarela de P2b debe traducir los rechazos de RLS, 403 y FK a un estado terminal REJECTED que no bloquee el resto de la bandeja de salida ni el cierre de sesión (SES-PEND-01) y que muestre un error con código.
+  - Acordar con el usuario quién pone `finalizado` y cuándo.
+- **P2b-2. IDs del catálogo demo.**
+  - El JSON demo de P2a usa `uuid5(code)`; los materiales enlazados por nombre en la base conservan su id original.
+  - Room no tiene índice único sobre `materials.code`.
+  - Antes de servir el catálogo real: o se limpian los datos demo de P2a al actualizar, o se vuelven a indexar por `code`; y se añade un índice único sobre `code` en la siguiente migración de Room.
+  - Además: `photoSha256`, `photoCapturedAt` y `photoWatermarkText` no tienen columna en el servidor; decidir si se añade `photo_captured_at`.

@@ -188,13 +188,13 @@ describe('AdminRegistryPage: alta', () => {
     expect(screen.queryByRole('button', { name: 'Guardar fabricante' })).toBeNull(); // el panel se cierra
   });
 
-  it('materiales: la categoría arranca en «Consumible» y es un select con las tres opciones', async () => {
+  it('materiales: la categoría arranca en «Consumible» y es un select con las cuatro opciones', async () => {
     renderAt('materiales');
     await screen.findByText('No hay registros para mostrar');
     fireEvent.click(screen.getByRole('button', { name: /Nuevo material/ }));
     const select = field('Categoría');
     expect(select).toHaveValue('consumable');
-    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['Consumible', 'Herramienta', 'Sustancia']);
+    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['Consumible', 'Herramienta', 'Sustancia', 'Tela']);
   });
 
   it('exige los campos obligatorios y no escribe en la base', async () => {
