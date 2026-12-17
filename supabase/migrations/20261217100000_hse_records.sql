@@ -87,6 +87,9 @@ CREATE TABLE IF NOT EXISTS public.hse_form_templates (
   CONSTRAINT hse_form_templates_due_day_monthly CHECK ((frequency = 'MONTHLY') = (due_day IS NOT NULL) AND (due_day IS NULL OR due_day BETWEEN 1 AND 28)));
 -- Hora local de corte de los formatos diarios y por torre (17:00 en la zona del proyecto); NULL en los demás.
 ALTER TABLE public.hse_form_templates ADD COLUMN IF NOT EXISTS due_time time;
+-- Bases que ya tenían la versión anterior (sin due_time y con plazo al día 5): se completan antes de la restricción.
+UPDATE public.hse_form_templates SET due_time = '17:00' WHERE frequency IN ('DAILY', 'PER_TOWER') AND due_time IS NULL;
+UPDATE public.hse_form_templates SET due_day = 6 WHERE frequency = 'MONTHLY' AND due_day = 5;
 ALTER TABLE public.hse_form_templates DROP CONSTRAINT IF EXISTS hse_form_templates_due_time_daily;
 ALTER TABLE public.hse_form_templates ADD CONSTRAINT hse_form_templates_due_time_daily
   CHECK ((frequency IN ('DAILY', 'PER_TOWER')) = (due_time IS NOT NULL));
