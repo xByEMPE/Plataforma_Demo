@@ -196,8 +196,10 @@ BEGIN
   END IF;
 
   -- Demotion interna (ENTREGADA -> DUPLICADA) hecha por este mismo trigger sobre la entrega anterior (bandera local a la transacción).
+  -- La bandera la puede fijar cualquiera con set_config; por eso se exige además pg_trigger_depth() > 1: un UPDATE de usuario corre
+  -- a profundidad 1 y solo el UPDATE anidado de este trigger llega a 2.
   -- Solo cambia status: cualquier otra columna que alguien intentara cambiar con la bandera puesta se descarta.
-  IF TG_OP = 'UPDATE' AND coalesce(current_setting('hse.demoting', true), '') = 'on'
+  IF TG_OP = 'UPDATE' AND pg_trigger_depth() > 1 AND coalesce(current_setting('hse.demoting', true), '') = 'on'
      AND OLD.status = 'ENTREGADA' AND NEW.status = 'DUPLICADA' THEN
     NEW := OLD;
     NEW.status := 'DUPLICADA';

@@ -15,7 +15,7 @@ runq() { local out; out="$(psqlx -q -f - < "$1" 2>&1)" || { echo "$out" | grep -
 exists() { [[ "$(psqlx -Atq -c "SELECT to_regclass('$1') IS NOT NULL")" == "t" ]]; }
 
 # Bloques OK que debe imprimir cada archivo de pruebas.
-declare -A EXPECTED=( [06]=14 [07]=6 [08]=5 )
+declare -A EXPECTED=( [06]=15 [07]=6 [08]=5 )
 
 echo "== base prodlike (rehearsal.sh)"; bash "$here/rehearsal.sh" | tail -3
 

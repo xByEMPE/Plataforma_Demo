@@ -439,4 +439,22 @@ BEGIN
   RAISE NOTICE 'OK hse_asset_insert_solo_equipo';
 END $$;
 
+-- ---------- 15) hse_flag_forjado ----------
+DO $$
+DECLARE v text; r uuid; s text;
+BEGIN
+  r := pg_temp.ins('ee000000-0000-4000-8000-0000000000e3', 'ee000000-0000-4000-8000-0000000000f1', '2026-12-16 10:00-06',
+                   'ee000000-0000-4000-8000-0000000000a1', NULL, NULL, NULL, '2026-12-16');
+  -- Un técnico fija la bandera interna a mano y baja su propia entrega a DUPLICADA: no debe poder.
+  v := pg_temp.as_user(format($q$SELECT set_config('hse.demoting', 'on', true);
+        UPDATE public.hse_submissions SET status = 'DUPLICADA', comments = 'x', voided = true WHERE id = %L$q$, r),
+        'ee000000-0000-4000-8000-00000000000a', 'tec.a.hse@example.com');
+  PERFORM set_config('hse.demoting', 'off', true);
+  SELECT status INTO s FROM public.hse_submissions WHERE id = r;
+  IF v IS DISTINCT FROM '42501' OR s IS DISTINCT FROM 'ENTREGADA' THEN
+    RAISE EXCEPTION 'hse_flag_forjado: bandera forjada debía dar 42501 y dejar ENTREGADA; dio % y status %', coalesce(v, 'éxito'), s;
+  END IF;
+  RAISE NOTICE 'OK hse_flag_forjado';
+END $$;
+
 ROLLBACK;
