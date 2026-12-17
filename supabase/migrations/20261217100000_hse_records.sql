@@ -85,6 +85,11 @@ CREATE TABLE IF NOT EXISTS public.hse_form_templates (
   updated_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT hse_form_templates_code_version_key UNIQUE (code, version),
   CONSTRAINT hse_form_templates_due_day_monthly CHECK ((frequency = 'MONTHLY') = (due_day IS NOT NULL) AND (due_day IS NULL OR due_day BETWEEN 1 AND 28)));
+-- Hora local de corte de los formatos diarios y por torre (17:00 en la zona del proyecto); NULL en los demás.
+ALTER TABLE public.hse_form_templates ADD COLUMN IF NOT EXISTS due_time time;
+ALTER TABLE public.hse_form_templates DROP CONSTRAINT IF EXISTS hse_form_templates_due_time_daily;
+ALTER TABLE public.hse_form_templates ADD CONSTRAINT hse_form_templates_due_time_daily
+  CHECK ((frequency IN ('DAILY', 'PER_TOWER')) = (due_time IS NOT NULL));
 -- Solo una versión activa por formato.
 CREATE UNIQUE INDEX IF NOT EXISTS hse_form_templates_one_active_per_code ON public.hse_form_templates (code) WHERE active;
 COMMENT ON TABLE public.hse_form_templates IS 'Catálogo de formatos HSE, un renglón por formato y versión. Solo escribe service_role.';
@@ -228,7 +233,7 @@ COMMENT ON COLUMN public.hse_submissions.report_date IS 'Día del registro diari
 COMMENT ON COLUMN public.hse_submissions.period IS 'Primer día del mes (formatos mensuales)';
 COMMENT ON COLUMN public.hse_submissions.submitted_by IS 'auth.users.id de quien la llenó (sin FK: el teléfono lo manda tal cual)';
 COMMENT ON COLUMN public.hse_submissions.captured_at IS 'Hora del teléfono al guardar: base del retardo (no la de llegada al servidor)';
-COMMENT ON COLUMN public.hse_submissions.is_late IS 'Lo escribe el trigger: captura posterior a due_day del periodo, en la zona del proyecto (solo mensuales)';
+COMMENT ON COLUMN public.hse_submissions.is_late IS 'Lo escribe el trigger, en la zona del proyecto y con captured_at (no la llegada al servidor). Mensuales: fecha local de captura posterior al día due_day del periodo (en INGRESO, al mayor entre ese día y la fecha de arranque en project_technicians, si es del mismo mes). Diarios y por torre: captura posterior a due_time de report_date. Bajo demanda: nunca';
 COMMENT ON COLUMN public.hse_submissions.clock_suspect IS 'Reloj del teléfono dudoso: captured_at en el futuro; fecha local de captura (zona del proyecto) antes de period o más de 31 días después del fin de su mes (mensuales); a más de 1 día de report_date (diarios y por torre); o marcado por la app (capture_elapsed_ms / capture_boot_count). HSE lo revisa; no se rechaza, pero una sospechosa nunca desplaza a una no sospechosa';
 COMMENT ON COLUMN public.hse_submissions.dedupe_key IS 'Llave de cierre (la calcula el trigger): una sola ENTREGADA por llave. NULL en EXTRAORDINARIA (solo mensuales) y ON_DEMAND. EPP: P|proyecto|colaborador|plantilla|periodo';
 COMMENT ON COLUMN public.hse_submissions.reason IS 'Motivo de la inspección; solo en formatos mensuales (23514 en los demás)';
@@ -256,6 +261,8 @@ DECLARE
   t record;
   v_tz text;
   v_local date;
+  v_deadline date;
+  v_start date;
   v_uid uuid := auth.uid();
   v_may_verify boolean;
   v_exist record;
@@ -351,8 +358,31 @@ BEGIN
     ELSE 'P|' || NEW.project_id::text || '|' || NEW.collaborator_id::text || '|' || NEW.template_id::text || '|' || NEW.period::text
   END;
 
-  -- 4) Retardo: solo mensuales, con la fecha local de captura en la zona del proyecto
-  NEW.is_late := t.frequency = 'MONTHLY' AND v_local > NEW.period + (t.due_day - 1);
+  -- 4) Retardo, todo en la zona del proyecto y con la captura (captured_at), no la llegada al servidor:
+  --  * Mensuales: tarde si la fecha local de captura pasa del plazo = period + (due_day - 1). En INGRESO el plazo es el mayor entre ese
+  --    día y la fecha de arranque (project_technicians.start_date: la del colaborador si es PERSON, la más temprana del equipo si es TEAM),
+  --    solo si el arranque es del mismo mes que period.
+  --  * Diarios y por torre: tarde si captured_at pasa de la hora local due_time (17:00) de report_date.
+  --  * Bajo demanda: nunca.
+  NEW.is_late := false;
+  IF t.frequency = 'MONTHLY' THEN
+    v_deadline := NEW.period + (t.due_day - 1);
+    IF NEW.reason = 'INGRESO' THEN
+      IF t.scope = 'PERSON' THEN
+        SELECT min(pt.start_date) INTO v_start FROM public.project_technicians pt
+         WHERE pt.project_id = NEW.project_id AND pt.collaborator_id = NEW.collaborator_id;
+      ELSE
+        SELECT min(pt.start_date) INTO v_start FROM public.project_technicians pt
+         WHERE pt.project_id = NEW.project_id AND pt.team_id = NEW.team_id;
+      END IF;
+      IF v_start IS NOT NULL AND date_trunc('month', v_start)::date = NEW.period THEN
+        v_deadline := greatest(v_deadline, v_start);
+      END IF;
+    END IF;
+    NEW.is_late := v_local > v_deadline;
+  ELSIF t.frequency IN ('DAILY', 'PER_TOWER') THEN
+    NEW.is_late := NEW.captured_at > ((NEW.report_date + t.due_time) AT TIME ZONE v_tz);
+  END IF;
 
   -- 5) Reloj sospechoso (la app también puede marcarlo): captura en el futuro, o fecha local de captura lejos de la del registro
   -- (mensuales: antes de period o más de 31 días después del último día de su mes; diarios y por torre: a más de 1 día de report_date).

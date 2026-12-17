@@ -16,23 +16,23 @@ AS $$
 DECLARE
   ns constant uuid := '0b1f3a00-feca-4360-8d1e-7a5e0b1f3a36';
 BEGIN
-  INSERT INTO public.hse_form_templates (id, code, version, official_code, title, frequency, scope, due_day, active)
-  SELECT private.uuid_v5(ns, 'hse-template|' || v.code || '|' || v.version), v.code, v.version, v.official_code, v.title, v.frequency, v.scope, v.due_day, true
+  INSERT INTO public.hse_form_templates (id, code, version, official_code, title, frequency, scope, due_day, due_time, active)
+  SELECT private.uuid_v5(ns, 'hse-template|' || v.code || '|' || v.version), v.code, v.version, v.official_code, v.title, v.frequency, v.scope, v.due_day, v.due_time, true
   FROM (VALUES
-    ('SIGNOS_VITALES', '00', 'VND-F11-PLN-SST-02', 'Control de signos vitales',                           'DAILY',     'TEAM',   NULL::smallint),
-    ('PLATICA',        '01', 'VND-F04-PLN-SST-02', 'Registro de plática',                                 'DAILY',     'TEAM',   NULL),
-    ('CABECERA',       '01', 'VND-F09-PLN-SST-02', 'Lista de verificación de instalación de cabeceras',   'PER_TOWER', 'TEAM',   NULL),
-    ('VEHICULO',       '00', NULL,                 'Revisión de vehículo',                                'MONTHLY',   'TEAM',   5),
-    ('EPP',            '03', 'VND-F03-PLN-SST-02', 'Revisión de equipos',                                 'MONTHLY',   'PERSON', 5),
-    ('EXTINTOR',       '02', 'GS-F16-PLN-SST-02',  'Programa de revisión de los equipos contra incendios', 'MONTHLY',   'TEAM',   5),
-    ('BOTIQUIN',       '05', 'VND-F07-PLN-SST-02', 'Revisión botiquín completo',                          'MONTHLY',   'TEAM',   5),
-    ('CUERDA',         '00', 'VND-F19-PLN-SST-02', 'Inspección de cuerda',                                'MONTHLY',   'TEAM',   5),
-    ('REEMPLAZO_EPP',  '00', NULL,                 'Reemplazo de EPP',                                    'ON_DEMAND', 'PERSON', NULL)
-  ) AS v(code, version, official_code, title, frequency, scope, due_day)
+    ('SIGNOS_VITALES', '00', 'VND-F11-PLN-SST-02', 'Control de signos vitales',                           'DAILY',     'TEAM',   NULL::smallint, '17:00'::time),
+    ('PLATICA',        '01', 'VND-F04-PLN-SST-02', 'Plática de seguridad (RS)',                           'DAILY',     'TEAM',   NULL,           '17:00'),
+    ('CABECERA',       '01', 'VND-F09-PLN-SST-02', 'Lista de verificación de instalación de cabeceras',   'PER_TOWER', 'TEAM',   NULL,           '17:00'),
+    ('VEHICULO',       '00', NULL,                 'Revisión de vehículo',                                'MONTHLY',   'TEAM',   6,              NULL),
+    ('EPP',            '03', 'VND-F03-PLN-SST-02', 'Revisión de equipos',                                 'MONTHLY',   'PERSON', 6,              NULL),
+    ('EXTINTOR',       '02', 'GS-F16-PLN-SST-02',  'Programa de revisión de los equipos contra incendios', 'MONTHLY',   'TEAM',   6,              NULL),
+    ('BOTIQUIN',       '05', 'VND-F07-PLN-SST-02', 'Revisión botiquín completo',                          'MONTHLY',   'TEAM',   6,              NULL),
+    ('CUERDA',         '00', 'VND-F19-PLN-SST-02', 'Inspección de cuerda',                                'MONTHLY',   'TEAM',   6,              NULL),
+    ('REEMPLAZO_EPP',  '00', NULL,                 'Reemplazo de EPP',                                    'ON_DEMAND', 'PERSON', NULL,           NULL)
+  ) AS v(code, version, official_code, title, frequency, scope, due_day, due_time)
   -- active no se toca en un conflicto: si el portal desactivó un formato, reaplicar la siembra no lo reactiva.
   ON CONFLICT (id) DO UPDATE SET
     official_code = EXCLUDED.official_code, title = EXCLUDED.title, frequency = EXCLUDED.frequency,
-    scope = EXCLUDED.scope, due_day = EXCLUDED.due_day, updated_at = now();
+    scope = EXCLUDED.scope, due_day = EXCLUDED.due_day, due_time = EXCLUDED.due_time, updated_at = now();
 
   INSERT INTO public.hse_checklist_items
     (id, template_id, section, position, item_code, label, answer_kind, options,

@@ -40,9 +40,9 @@ INSERT INTO public.project_teams (id, project_id, name) VALUES
   ('ee000000-0000-4000-8000-0000000000a1', 'ee000000-0000-4000-8000-0000000000f1', 'Equipo 1');
 INSERT INTO public.vehicles (id, license_plate) VALUES ('ee000000-0000-4000-8000-0000000000d1', 'ABC-123');
 
-INSERT INTO public.hse_form_templates (id, code, version, title, frequency, scope, due_day, active) VALUES
-  ('ee000000-0000-4000-8000-0000000000e1', 'VEHICULO',        'TEST', 'T_MENSUAL_EQ',  'MONTHLY',   'TEAM',   5,    false),
-  ('ee000000-0000-4000-8000-0000000000e3', 'SIGNOS_VITALES',  'TEST', 'T_DIARIO',      'DAILY',     'TEAM',   NULL, false);
+INSERT INTO public.hse_form_templates (id, code, version, title, frequency, scope, due_day, due_time, active) VALUES
+  ('ee000000-0000-4000-8000-0000000000e1', 'VEHICULO',        'TEST', 'T_MENSUAL_EQ',  'MONTHLY',   'TEAM',   6,    NULL,    false),
+  ('ee000000-0000-4000-8000-0000000000e3', 'SIGNOS_VITALES',  'TEST', 'T_DIARIO',      'DAILY',     'TEAM',   NULL, '17:00', false);
 
 -- Preguntas de una plantilla de prueba, una por tipo de respuesta
 INSERT INTO public.hse_checklist_items (id, template_id, position, item_code, label, answer_kind) VALUES

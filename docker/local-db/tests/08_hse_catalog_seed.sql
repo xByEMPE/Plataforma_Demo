@@ -13,22 +13,24 @@ BEGIN
 
   SELECT string_agg(e.code, ',') INTO bad
   FROM (VALUES
-    ('SIGNOS_VITALES', '00', 'VND-F11-PLN-SST-02', 'DAILY',     'TEAM',   NULL::smallint),
-    ('PLATICA',        '01', 'VND-F04-PLN-SST-02', 'DAILY',     'TEAM',   NULL),
-    ('CABECERA',       '01', 'VND-F09-PLN-SST-02', 'PER_TOWER', 'TEAM',   NULL),
-    ('VEHICULO',       '00', NULL,                 'MONTHLY',   'TEAM',   5),
-    ('EPP',            '03', 'VND-F03-PLN-SST-02', 'MONTHLY',   'PERSON', 5),
-    ('EXTINTOR',       '02', 'GS-F16-PLN-SST-02',  'MONTHLY',   'TEAM',   5),
-    ('BOTIQUIN',       '05', 'VND-F07-PLN-SST-02', 'MONTHLY',   'TEAM',   5),
-    ('CUERDA',         '00', 'VND-F19-PLN-SST-02', 'MONTHLY',   'TEAM',   5),
-    ('REEMPLAZO_EPP',  '00', NULL,                 'ON_DEMAND', 'PERSON', NULL)
-  ) AS e(code, version, official_code, frequency, scope, due_day)
+    ('SIGNOS_VITALES', '00', 'VND-F11-PLN-SST-02', 'DAILY',     'TEAM',   NULL::smallint, '17:00'::time, 'Control de signos vitales'),
+    ('PLATICA',        '01', 'VND-F04-PLN-SST-02', 'DAILY',     'TEAM',   NULL,           '17:00',       'Plática de seguridad (RS)'),
+    ('CABECERA',       '01', 'VND-F09-PLN-SST-02', 'PER_TOWER', 'TEAM',   NULL,           '17:00',       'Lista de verificación de instalación de cabeceras'),
+    ('VEHICULO',       '00', NULL,                 'MONTHLY',   'TEAM',   6,              NULL,          'Revisión de vehículo'),
+    ('EPP',            '03', 'VND-F03-PLN-SST-02', 'MONTHLY',   'PERSON', 6,              NULL,          'Revisión de equipos'),
+    ('EXTINTOR',       '02', 'GS-F16-PLN-SST-02',  'MONTHLY',   'TEAM',   6,              NULL,          'Programa de revisión de los equipos contra incendios'),
+    ('BOTIQUIN',       '05', 'VND-F07-PLN-SST-02', 'MONTHLY',   'TEAM',   6,              NULL,          'Revisión botiquín completo'),
+    ('CUERDA',         '00', 'VND-F19-PLN-SST-02', 'MONTHLY',   'TEAM',   6,              NULL,          'Inspección de cuerda'),
+    ('REEMPLAZO_EPP',  '00', NULL,                 'ON_DEMAND', 'PERSON', NULL,           NULL,          'Reemplazo de EPP')
+  ) AS e(code, version, official_code, frequency, scope, due_day, due_time, title)
   WHERE NOT EXISTS (
     SELECT 1 FROM public.hse_form_templates t
     WHERE t.code = e.code AND t.version = e.version AND t.active
       AND t.official_code IS NOT DISTINCT FROM e.official_code
       AND t.frequency = e.frequency AND t.scope = e.scope
-      AND t.due_day IS NOT DISTINCT FROM e.due_day);
+      AND t.due_day IS NOT DISTINCT FROM e.due_day
+      AND t.due_time IS NOT DISTINCT FROM e.due_time
+      AND t.title = e.title);
   IF bad IS NOT NULL THEN RAISE EXCEPTION 'hse_seed_plantillas: valores distintos en %', bad; END IF;
   RAISE NOTICE 'OK hse_seed_plantillas';
 END $$;

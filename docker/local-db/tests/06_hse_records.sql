@@ -54,12 +54,12 @@ INSERT INTO public.collaborators (id, full_name) VALUES
 INSERT INTO public.vehicles (id, license_plate) VALUES ('ee000000-0000-4000-8000-0000000000d1', 'ABC-123');
 
 -- Plantillas de prueba: inactivas y con versión 'TEST' para no chocar con el catálogo real (Task 3).
-INSERT INTO public.hse_form_templates (id, code, version, title, frequency, scope, due_day, active) VALUES
-  ('ee000000-0000-4000-8000-0000000000e1', 'VEHICULO',        'TEST', 'T_MENSUAL_EQ',  'MONTHLY',   'TEAM',   5,    false),
-  ('ee000000-0000-4000-8000-0000000000e2', 'EPP',             'TEST', 'T_MENSUAL_PER', 'MONTHLY',   'PERSON', 5,    false),
-  ('ee000000-0000-4000-8000-0000000000e3', 'SIGNOS_VITALES',  'TEST', 'T_DIARIO',      'DAILY',     'TEAM',   NULL, false),
-  ('ee000000-0000-4000-8000-0000000000e4', 'CABECERA',        'TEST', 'T_TORRE',       'PER_TOWER', 'TEAM',   NULL, false),
-  ('ee000000-0000-4000-8000-0000000000e5', 'REEMPLAZO_EPP',   'TEST', 'T_DEMANDA',     'ON_DEMAND', 'PERSON', NULL, false);
+INSERT INTO public.hse_form_templates (id, code, version, title, frequency, scope, due_day, due_time, active) VALUES
+  ('ee000000-0000-4000-8000-0000000000e1', 'VEHICULO',        'TEST', 'T_MENSUAL_EQ',  'MONTHLY',   'TEAM',   6,    NULL,    false),
+  ('ee000000-0000-4000-8000-0000000000e2', 'EPP',             'TEST', 'T_MENSUAL_PER', 'MONTHLY',   'PERSON', 6,    NULL,    false),
+  ('ee000000-0000-4000-8000-0000000000e3', 'SIGNOS_VITALES',  'TEST', 'T_DIARIO',      'DAILY',     'TEAM',   NULL, '17:00', false),
+  ('ee000000-0000-4000-8000-0000000000e4', 'CABECERA',        'TEST', 'T_TORRE',       'PER_TOWER', 'TEAM',   NULL, '17:00', false),
+  ('ee000000-0000-4000-8000-0000000000e5', 'REEMPLAZO_EPP',   'TEST', 'T_DEMANDA',     'ON_DEMAND', 'PERSON', NULL, NULL,    false);
 
 -- Id de un artículo según el contrato de hse_assets: UUIDv5(ns, 'hse-asset|' || kind || '|' || code normalizado).
 -- SECURITY DEFINER: authenticated no tiene USAGE en el esquema extensions (digest) y la usan bloques que corren como técnico.
@@ -180,15 +180,15 @@ END $$;
 DO $$
 DECLARE v_id uuid; v boolean;
 BEGIN
-  v_id := pg_temp.ins('ee000000-0000-4000-8000-0000000000e1', 'ee000000-0000-4000-8000-0000000000f1', '2026-12-05 23:00-06',
+  v_id := pg_temp.ins('ee000000-0000-4000-8000-0000000000e1', 'ee000000-0000-4000-8000-0000000000f1', '2026-12-06 23:00-06',
                       'ee000000-0000-4000-8000-0000000000a1', '2026-12-01', pg_temp.aid('EXT-001'));
   SELECT is_late INTO v FROM public.hse_submissions WHERE id = v_id;
-  IF v IS DISTINCT FROM false THEN RAISE EXCEPTION 'hse_late_due_day: 5-dic 23:00 México debía ser a tiempo (is_late=%)', v; END IF;
+  IF v IS DISTINCT FROM false THEN RAISE EXCEPTION 'hse_late_due_day: 6-dic 23:00 México debía ser a tiempo (is_late=%)', v; END IF;
 
-  v_id := pg_temp.ins('ee000000-0000-4000-8000-0000000000e1', 'ee000000-0000-4000-8000-0000000000f1', '2026-12-06 00:10-06',
+  v_id := pg_temp.ins('ee000000-0000-4000-8000-0000000000e1', 'ee000000-0000-4000-8000-0000000000f1', '2026-12-07 00:10-06',
                       'ee000000-0000-4000-8000-0000000000a1', '2026-12-01', pg_temp.aid('EXT-002'));
   SELECT is_late INTO v FROM public.hse_submissions WHERE id = v_id;
-  IF v IS DISTINCT FROM true THEN RAISE EXCEPTION 'hse_late_due_day: 6-dic 00:10 México debía ser retardo (is_late=%)', v; END IF;
+  IF v IS DISTINCT FROM true THEN RAISE EXCEPTION 'hse_late_due_day: 7-dic 00:10 México debía ser retardo (is_late=%)', v; END IF;
   RAISE NOTICE 'OK hse_late_due_day';
 END $$;
 
@@ -196,8 +196,8 @@ END $$;
 DO $$
 DECLARE v_id uuid; v boolean;
 BEGIN
-  -- 2026-12-06 07:30Z = 5-dic 23:30 en Tijuana (UTC-8): a tiempo aunque en UTC ya sea día 6.
-  v_id := pg_temp.ins('ee000000-0000-4000-8000-0000000000e1', 'ee000000-0000-4000-8000-0000000000f3', '2026-12-06 07:30Z',
+  -- 2026-12-07 07:30Z = 6-dic 23:30 en Tijuana (UTC-8): a tiempo aunque en UTC ya sea día 7.
+  v_id := pg_temp.ins('ee000000-0000-4000-8000-0000000000e1', 'ee000000-0000-4000-8000-0000000000f3', '2026-12-07 07:30Z',
                       'ee000000-0000-4000-8000-0000000000a3', '2026-12-01', pg_temp.aid('EXT-001'));
   SELECT is_late INTO v FROM public.hse_submissions WHERE id = v_id;
   IF v IS DISTINCT FROM false THEN RAISE EXCEPTION 'hse_late_uses_project_zone: debía contar la zona del proyecto (is_late=%)', v; END IF;
@@ -209,15 +209,128 @@ BEGIN
   RAISE NOTICE 'OK hse_late_uses_project_zone';
 END $$;
 
--- ---------- 6) hse_late_solo_mensual ----------
+-- ---------- 6) hse_late_solo_mensual (ahora: corte diario 17:00 local; bajo demanda nunca) ----------
 DO $$
 DECLARE v_id uuid; v boolean;
 BEGIN
-  v_id := pg_temp.ins('ee000000-0000-4000-8000-0000000000e3', 'ee000000-0000-4000-8000-0000000000f1', '2026-12-20 10:00-06',
+  -- México (UTC-6): mismo report_date, 16:59 local a tiempo, 17:01 local retardo.
+  v_id := pg_temp.ins('ee000000-0000-4000-8000-0000000000e3', 'ee000000-0000-4000-8000-0000000000f1', '2026-12-20 16:59-06',
                       'ee000000-0000-4000-8000-0000000000a1', NULL, NULL, NULL, '2026-12-20');
   SELECT is_late INTO v FROM public.hse_submissions WHERE id = v_id;
-  IF v IS DISTINCT FROM false THEN RAISE EXCEPTION 'hse_late_solo_mensual: un diario nunca tiene retardo (is_late=%)', v; END IF;
+  IF v IS DISTINCT FROM false THEN RAISE EXCEPTION 'hse_late_solo_mensual: diario capturado 16:59 local debía ser a tiempo (is_late=%)', v; END IF;
+
+  v_id := pg_temp.ins('ee000000-0000-4000-8000-0000000000e3', 'ee000000-0000-4000-8000-0000000000f1', '2026-12-20 17:01-06',
+                      'ee000000-0000-4000-8000-0000000000a2', NULL, NULL, NULL, '2026-12-20');
+  SELECT is_late INTO v FROM public.hse_submissions WHERE id = v_id;
+  IF v IS DISTINCT FROM true THEN RAISE EXCEPTION 'hse_late_solo_mensual: diario capturado 17:01 local debía ser retardo (is_late=%)', v; END IF;
+
+  -- Tijuana (UTC-8): 2026-12-21 00:30Z = 20-dic 16:30 local (a tiempo, aunque en UTC ya pasó de las 17:00 del día 20);
+  -- 2026-12-21 01:30Z = 20-dic 17:30 local (retardo).
+  v_id := pg_temp.ins('ee000000-0000-4000-8000-0000000000e3', 'ee000000-0000-4000-8000-0000000000f3', '2026-12-21 00:30Z',
+                      'ee000000-0000-4000-8000-0000000000a3', NULL, NULL, NULL, '2026-12-20');
+  SELECT is_late INTO v FROM public.hse_submissions WHERE id = v_id;
+  IF v IS DISTINCT FROM false THEN RAISE EXCEPTION 'hse_late_solo_mensual: Tijuana 16:30 local debía ser a tiempo (is_late=%)', v; END IF;
+
+  v_id := pg_temp.ins('ee000000-0000-4000-8000-0000000000e3', 'ee000000-0000-4000-8000-0000000000f3', '2026-12-21 01:30Z',
+                      'ee000000-0000-4000-8000-0000000000a3', NULL, NULL, NULL, '2026-12-21');
+  SELECT is_late INTO v FROM public.hse_submissions WHERE id = v_id;
+  IF v IS DISTINCT FROM false THEN RAISE EXCEPTION 'hse_late_solo_mensual: Tijuana, otro report_date, debía calcularse contra su propio día (is_late=%)', v; END IF;
+
+  v_id := pg_temp.ins('ee000000-0000-4000-8000-0000000000e3', 'ee000000-0000-4000-8000-0000000000f3', '2026-12-21 01:30Z',
+                      'ee000000-0000-4000-8000-0000000000a3', NULL, NULL, NULL, '2026-12-20', NULL);
+  SELECT is_late INTO v FROM public.hse_submissions WHERE id = v_id;
+  IF v IS DISTINCT FROM true THEN RAISE EXCEPTION 'hse_late_solo_mensual: Tijuana 17:30 local debía ser retardo (is_late=%)', v; END IF;
+
+  -- Por torre usa el mismo corte
+  v_id := pg_temp.ins('ee000000-0000-4000-8000-0000000000e4', 'ee000000-0000-4000-8000-0000000000f1', '2026-12-20 18:00-06',
+                      'ee000000-0000-4000-8000-0000000000a1', NULL, NULL, NULL, '2026-12-20', gen_random_uuid());
+  SELECT is_late INTO v FROM public.hse_submissions WHERE id = v_id;
+  IF v IS DISTINCT FROM true THEN RAISE EXCEPTION 'hse_late_solo_mensual: por torre 18:00 local debía ser retardo (is_late=%)', v; END IF;
+
+  -- Bajo demanda: nunca
+  v_id := pg_temp.ins('ee000000-0000-4000-8000-0000000000e5', 'ee000000-0000-4000-8000-0000000000f1', '2026-12-20 23:00-06',
+                      NULL, NULL, NULL, NULL, NULL, NULL, 'ee000000-0000-4000-8000-0000000000c1');
+  SELECT is_late INTO v FROM public.hse_submissions WHERE id = v_id;
+  IF v IS DISTINCT FROM false THEN RAISE EXCEPTION 'hse_late_solo_mensual: bajo demanda nunca tiene retardo (is_late=%)', v; END IF;
   RAISE NOTICE 'OK hse_late_solo_mensual';
+END $$;
+
+-- ---------- 6b) hse_late_ingreso ----------
+DO $$
+DECLARE
+  v_id uuid; v boolean;
+  c_p1 constant uuid := 'ee000000-0000-4000-8000-0000000000f1';
+  c_tm constant uuid := 'ee000000-0000-4000-8000-0000000000e1';
+  c_ep constant uuid := 'ee000000-0000-4000-8000-0000000000e2';
+  t15 constant uuid := 'ee000000-0000-4000-8000-0000000000a5';
+  t03 constant uuid := 'ee000000-0000-4000-8000-0000000000a6';
+  tno constant uuid := 'ee000000-0000-4000-8000-0000000000a7';
+  tpe constant uuid := 'ee000000-0000-4000-8000-0000000000a8';
+  k1 constant uuid := 'ee000000-0000-4000-8000-0000000000c1';
+  k2 constant uuid := 'ee000000-0000-4000-8000-0000000000c2';
+  k3 constant uuid := 'ee000000-0000-4000-8000-0000000000c3';
+  k4 constant uuid := 'ee000000-0000-4000-8000-0000000000c4';
+  k5 constant uuid := 'ee000000-0000-4000-8000-0000000000c5';
+BEGIN
+  -- project_technicians tiene una sola fila por (proyecto, colaborador): un colaborador por caso
+  INSERT INTO public.collaborators (id, full_name) VALUES (k3, 'Colaborador Tres HSE'), (k4, 'Colaborador Cuatro HSE'), (k5, 'Colaborador Cinco HSE');
+  INSERT INTO public.project_teams (id, project_id, name) VALUES
+    (t15, c_p1, 'Equipo ingreso 15'), (t03, c_p1, 'Equipo ingreso 03'), (tno, c_p1, 'Equipo sin arranque'), (tpe, c_p1, 'Equipo persona');
+  -- Equipo t15: el más temprano es el 15-dic (el otro miembro entró el 20)
+  INSERT INTO public.project_technicians (project_id, collaborator_id, team_id, start_date) VALUES
+    (c_p1, k1, t15, '2026-12-15'), (c_p1, k3, t15, '2026-12-20'),
+    (c_p1, k4, t03, '2026-12-03'),
+    (c_p1, k5, tno, NULL),
+    (c_p1, k2, tpe, '2026-12-03');
+
+  -- TEAM con arranque el 15: captura el 15 a tiempo, el 16 retardo
+  v_id := pg_temp.ins(c_tm, c_p1, '2026-12-15 10:00-06', t15, '2026-12-01', pg_temp.aid('EXT-005'), 'INGRESO');
+  SELECT is_late INTO v FROM public.hse_submissions WHERE id = v_id;
+  IF v IS DISTINCT FROM false THEN RAISE EXCEPTION 'hse_late_ingreso: equipo con arranque 15, captura 15 debía ser a tiempo (is_late=%)', v; END IF;
+  v_id := pg_temp.ins(c_tm, c_p1, '2026-12-16 10:00-06', t15, '2026-12-01', pg_temp.aid('EXT-006'), 'INGRESO');
+  SELECT is_late INTO v FROM public.hse_submissions WHERE id = v_id;
+  IF v IS DISTINCT FROM true THEN RAISE EXCEPTION 'hse_late_ingreso: equipo con arranque 15, captura 16 debía ser retardo (is_late=%)', v; END IF;
+
+  -- El arranque solo amplía el plazo con reason INGRESO: la misma captura del 15 como RUTINARIA es retardo
+  v_id := pg_temp.ins(c_tm, c_p1, '2026-12-15 10:00-06', t15, '2026-12-01', pg_temp.aid('EXT-007'), 'RUTINARIA');
+  SELECT is_late INTO v FROM public.hse_submissions WHERE id = v_id;
+  IF v IS DISTINCT FROM true THEN RAISE EXCEPTION 'hse_late_ingreso: RUTINARIA no usa el arranque (is_late=%)', v; END IF;
+
+  -- Arranque el 3: rige el día 6 (el 6 a tiempo, el 7 retardo)
+  v_id := pg_temp.ins(c_tm, c_p1, '2026-12-06 20:00-06', t03, '2026-12-01', pg_temp.aid('EXT-005'), 'INGRESO');
+  SELECT is_late INTO v FROM public.hse_submissions WHERE id = v_id;
+  IF v IS DISTINCT FROM false THEN RAISE EXCEPTION 'hse_late_ingreso: arranque 3, captura 6 debía ser a tiempo (is_late=%)', v; END IF;
+  v_id := pg_temp.ins(c_tm, c_p1, '2026-12-07 09:00-06', t03, '2026-12-01', pg_temp.aid('EXT-006'), 'INGRESO');
+  SELECT is_late INTO v FROM public.hse_submissions WHERE id = v_id;
+  IF v IS DISTINCT FROM true THEN RAISE EXCEPTION 'hse_late_ingreso: arranque 3, captura 7 debía ser retardo (is_late=%)', v; END IF;
+
+  -- Sin fecha de arranque: día 6
+  v_id := pg_temp.ins(c_tm, c_p1, '2026-12-06 20:00-06', tno, '2026-12-01', pg_temp.aid('EXT-005'), 'INGRESO');
+  SELECT is_late INTO v FROM public.hse_submissions WHERE id = v_id;
+  IF v IS DISTINCT FROM false THEN RAISE EXCEPTION 'hse_late_ingreso: sin arranque, captura 6 debía ser a tiempo (is_late=%)', v; END IF;
+  v_id := pg_temp.ins(c_tm, c_p1, '2026-12-07 09:00-06', tno, '2026-12-01', pg_temp.aid('EXT-006'), 'INGRESO');
+  SELECT is_late INTO v FROM public.hse_submissions WHERE id = v_id;
+  IF v IS DISTINCT FROM true THEN RAISE EXCEPTION 'hse_late_ingreso: sin arranque, captura 7 debía ser retardo (is_late=%)', v; END IF;
+
+  -- Arranque de otro mes (noviembre): no cuenta, rige el día 6
+  UPDATE public.project_technicians SET start_date = '2026-11-20' WHERE team_id = t03;
+  v_id := pg_temp.ins(c_tm, c_p1, '2026-12-16 09:00-06', t03, '2026-12-01', pg_temp.aid('EXT-007'), 'INGRESO');
+  SELECT is_late INTO v FROM public.hse_submissions WHERE id = v_id;
+  IF v IS DISTINCT FROM true THEN RAISE EXCEPTION 'hse_late_ingreso: arranque de otro mes no amplía el plazo (is_late=%)', v; END IF;
+
+  -- PERSON (EPP): usa el start_date del propio colaborador en el proyecto, no el del equipo.
+  -- k1 (arranque 15): captura 15 a tiempo, 16 retardo (la segunda queda DUPLICADA, pero is_late se calcula igual)
+  v_id := pg_temp.ins(c_ep, c_p1, '2026-12-15 10:00-06', t15, '2026-12-01', NULL, 'INGRESO', NULL, NULL, k1);
+  SELECT is_late INTO v FROM public.hse_submissions WHERE id = v_id;
+  IF v IS DISTINCT FROM false THEN RAISE EXCEPTION 'hse_late_ingreso: persona con arranque 15, captura 15 debía ser a tiempo (is_late=%)', v; END IF;
+  v_id := pg_temp.ins(c_ep, c_p1, '2026-12-16 10:00-06', t15, '2026-12-01', NULL, 'INGRESO', NULL, NULL, k1);
+  SELECT is_late INTO v FROM public.hse_submissions WHERE id = v_id;
+  IF v IS DISTINCT FROM true THEN RAISE EXCEPTION 'hse_late_ingreso: persona con arranque 15, captura 16 debía ser retardo (is_late=%)', v; END IF;
+  -- k2 (arranque 3): día 6
+  v_id := pg_temp.ins(c_ep, c_p1, '2026-12-07 10:00-06', tpe, '2026-12-01', NULL, 'INGRESO', NULL, NULL, k2);
+  SELECT is_late INTO v FROM public.hse_submissions WHERE id = v_id;
+  IF v IS DISTINCT FROM true THEN RAISE EXCEPTION 'hse_late_ingreso: persona con arranque 3, captura 7 debía ser retardo (is_late=%)', v; END IF;
+  RAISE NOTICE 'OK hse_late_ingreso';
 END $$;
 
 -- ---------- 7) hse_duplicate_earliest_wins ----------
