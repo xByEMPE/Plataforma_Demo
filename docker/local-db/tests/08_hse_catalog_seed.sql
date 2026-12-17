@@ -4,24 +4,27 @@
 -- Cada bloque DO imprime "OK <caso>" o lanza RAISE EXCEPTION.
 BEGIN;
 
--- ---------- 1) Nueve plantillas activas con sus valores ----------
+-- ---------- 1) Doce plantillas activas con sus valores ----------
 DO $$
 DECLARE n int; bad text;
 BEGIN
   SELECT count(*) INTO n FROM public.hse_form_templates WHERE active;
-  IF n <> 9 THEN RAISE EXCEPTION 'hse_seed_plantillas: se esperaban 9 plantillas activas y hay %', n; END IF;
+  IF n <> 12 THEN RAISE EXCEPTION 'hse_seed_plantillas: se esperaban 12 plantillas activas y hay %', n; END IF;
 
   SELECT string_agg(e.code, ',') INTO bad
   FROM (VALUES
-    ('SIGNOS_VITALES', '00', 'VND-F11-PLN-SST-02', 'DAILY',     'TEAM',   NULL::smallint, '17:00'::time, 'Control de signos vitales'),
-    ('PLATICA',        '01', 'VND-F04-PLN-SST-02', 'DAILY',     'TEAM',   NULL,           '17:00',       'Plática de seguridad (RS)'),
-    ('CABECERA',       '01', 'VND-F09-PLN-SST-02', 'PER_TOWER', 'TEAM',   NULL,           '17:00',       'Lista de verificación de instalación de cabeceras'),
+    ('SIGNOS_VITALES', '00', 'VND-F11-PLN-SST-02', 'DAILY',     'TEAM',   NULL::smallint, '20:00'::time, 'Control de signos vitales'),
+    ('PLATICA',        '01', 'VND-F04-PLN-SST-02', 'DAILY',     'TEAM',   NULL,           '20:00',       'Plática de seguridad (RS)'),
+    ('CABECERA',       '01', 'VND-F09-PLN-SST-02', 'PER_TOWER', 'TEAM',   NULL,           '20:00',       'Lista de verificación de instalación de cabeceras'),
     ('VEHICULO',       '00', NULL,                 'MONTHLY',   'TEAM',   6,              NULL,          'Revisión de vehículo'),
     ('EPP',            '03', 'VND-F03-PLN-SST-02', 'MONTHLY',   'PERSON', 6,              NULL,          'Revisión de equipos'),
     ('EXTINTOR',       '02', 'GS-F16-PLN-SST-02',  'MONTHLY',   'TEAM',   6,              NULL,          'Programa de revisión de los equipos contra incendios'),
     ('BOTIQUIN',       '05', 'VND-F07-PLN-SST-02', 'MONTHLY',   'TEAM',   6,              NULL,          'Revisión botiquín completo'),
     ('CUERDA',         '00', 'VND-F19-PLN-SST-02', 'MONTHLY',   'TEAM',   6,              NULL,          'Inspección de cuerda'),
-    ('REEMPLAZO_EPP',  '00', NULL,                 'ON_DEMAND', 'PERSON', NULL,           NULL,          'Reemplazo de EPP')
+    ('REEMPLAZO_EPP',  '00', NULL,                 'ON_DEMAND', 'PERSON', NULL,           NULL,          'Reemplazo de EPP'),
+    ('PT',             '00', NULL,                 'DAILY',     'TEAM',   NULL,           '20:00',       'Permiso de trabajo (PT)'),
+    ('JSA_AST',        '00', NULL,                 'DAILY',     'TEAM',   NULL,           '20:00',       'JSA / AST'),
+    ('LOTO',           '00', NULL,                 'PER_TOWER', 'TEAM',   NULL,           '20:00',       'LOTO (bloqueo y etiquetado)')
   ) AS e(code, version, official_code, frequency, scope, due_day, due_time, title)
   WHERE NOT EXISTS (
     SELECT 1 FROM public.hse_form_templates t
@@ -42,7 +45,7 @@ BEGIN
   SELECT string_agg(e.code || '=' || coalesce(c.n, 0), ', ') INTO bad
   FROM (VALUES
     ('VEHICULO', 51), ('EPP', 36), ('BOTIQUIN', 34), ('CUERDA', 6), ('CABECERA', 15), ('EXTINTOR', 8),
-    ('SIGNOS_VITALES', 0), ('PLATICA', 0), ('REEMPLAZO_EPP', 0)
+    ('SIGNOS_VITALES', 0), ('PLATICA', 0), ('REEMPLAZO_EPP', 0), ('PT', 0), ('JSA_AST', 0), ('LOTO', 0)
   ) AS e(code, n)
   LEFT JOIN (SELECT t.code, count(i.id) AS n
              FROM public.hse_form_templates t JOIN public.hse_checklist_items i ON i.template_id = t.id

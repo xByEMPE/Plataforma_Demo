@@ -73,7 +73,7 @@ GRANT EXECUTE ON FUNCTION private.hse_is_hse_staff() TO authenticated, service_r
 -- ============================== 2) Catálogo de formatos ==============================
 CREATE TABLE IF NOT EXISTS public.hse_form_templates (
   id uuid PRIMARY KEY,
-  code text NOT NULL CHECK (code IN ('SIGNOS_VITALES', 'PLATICA', 'CABECERA', 'VEHICULO', 'EPP', 'EXTINTOR', 'BOTIQUIN', 'CUERDA', 'REEMPLAZO_EPP')),
+  code text NOT NULL,
   version text NOT NULL,
   official_code text,
   title text NOT NULL,
@@ -85,10 +85,14 @@ CREATE TABLE IF NOT EXISTS public.hse_form_templates (
   updated_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT hse_form_templates_code_version_key UNIQUE (code, version),
   CONSTRAINT hse_form_templates_due_day_monthly CHECK ((frequency = 'MONTHLY') = (due_day IS NOT NULL) AND (due_day IS NULL OR due_day BETWEEN 1 AND 28)));
--- Hora local de corte de los formatos diarios y por torre (17:00 en la zona del proyecto); NULL en los demás.
+-- Códigos válidos (PT, JSA_AST y LOTO: formatos solo con foto). Restricción con nombre para poder reaplicarla en bases anteriores.
+ALTER TABLE public.hse_form_templates DROP CONSTRAINT IF EXISTS hse_form_templates_code_check;
+ALTER TABLE public.hse_form_templates ADD CONSTRAINT hse_form_templates_code_check
+  CHECK (code IN ('SIGNOS_VITALES', 'PLATICA', 'CABECERA', 'VEHICULO', 'EPP', 'EXTINTOR', 'BOTIQUIN', 'CUERDA', 'REEMPLAZO_EPP', 'PT', 'JSA_AST', 'LOTO'));
+-- Hora local de corte de los formatos diarios y por torre (20:00 en la zona del proyecto); NULL en los demás.
 ALTER TABLE public.hse_form_templates ADD COLUMN IF NOT EXISTS due_time time;
--- Bases que ya tenían la versión anterior (sin due_time y con plazo al día 5): se completan antes de la restricción.
-UPDATE public.hse_form_templates SET due_time = '17:00' WHERE frequency IN ('DAILY', 'PER_TOWER') AND due_time IS NULL;
+-- Bases que ya tenían la versión anterior (sin due_time, o con corte 17:00, y con plazo al día 5): se completan antes de la restricción.
+UPDATE public.hse_form_templates SET due_time = '20:00' WHERE frequency IN ('DAILY', 'PER_TOWER') AND (due_time IS NULL OR due_time = '17:00');
 UPDATE public.hse_form_templates SET due_day = 6 WHERE frequency = 'MONTHLY' AND due_day = 5;
 ALTER TABLE public.hse_form_templates DROP CONSTRAINT IF EXISTS hse_form_templates_due_time_daily;
 ALTER TABLE public.hse_form_templates ADD CONSTRAINT hse_form_templates_due_time_daily
@@ -209,6 +213,8 @@ CREATE TABLE IF NOT EXISTS public.hse_submissions (
   comments text,
   verdict text CHECK (verdict IS NULL OR verdict IN ('APTO', 'NO_APTO')),
   not_applicable boolean NOT NULL DEFAULT false,
+  coverage text,
+  valid_until date,
   submitted_by uuid NOT NULL,
   signer_name text NOT NULL,
   signature_path text,
@@ -228,6 +234,11 @@ CREATE TABLE IF NOT EXISTS public.hse_submissions (
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT hse_submissions_void_needs_timestamp CHECK (NOT voided OR voided_at IS NOT NULL));
+-- Permiso de trabajo (PT): cubre un día o una semana. Bases anteriores: se agregan las columnas.
+ALTER TABLE public.hse_submissions ADD COLUMN IF NOT EXISTS coverage text;
+ALTER TABLE public.hse_submissions ADD COLUMN IF NOT EXISTS valid_until date;
+ALTER TABLE public.hse_submissions DROP CONSTRAINT IF EXISTS hse_submissions_coverage_check;
+ALTER TABLE public.hse_submissions ADD CONSTRAINT hse_submissions_coverage_check CHECK (coverage IS NULL OR coverage IN ('DIARIO', 'SEMANAL'));
 
 COMMENT ON TABLE public.hse_submissions IS 'Entrega de un formato HSE desde la app de campo. Las reglas (campos por frecuencia, retardo, duplicados, aprobación) las aplica el trigger private.hse_submission_rules. No se borra: se anula (voided).';
 COMMENT ON COLUMN public.hse_submissions.report_id IS 'Reporte diario de la app (daily_reports.id; tabla del lado de la app, sin FK en esta base). Se llena cuando el teléfono lo conoce';
@@ -239,6 +250,8 @@ COMMENT ON COLUMN public.hse_submissions.captured_at IS 'Hora del teléfono al g
 COMMENT ON COLUMN public.hse_submissions.is_late IS 'Lo escribe el trigger, en la zona del proyecto y con captured_at (no la llegada al servidor). Mensuales: fecha local de captura posterior al día due_day del periodo (en INGRESO, al mayor entre ese día y la fecha de arranque en project_technicians, si es del mismo mes). Diarios y por torre: captura posterior a due_time de report_date. Bajo demanda: nunca';
 COMMENT ON COLUMN public.hse_submissions.clock_suspect IS 'Reloj del teléfono dudoso: captured_at en el futuro; fecha local de captura (zona del proyecto) antes de period o más de 31 días después del fin de su mes (mensuales); a más de 1 día de report_date (diarios y por torre); o marcado por la app (capture_elapsed_ms / capture_boot_count). HSE lo revisa; no se rechaza, pero una sospechosa nunca desplaza a una no sospechosa';
 COMMENT ON COLUMN public.hse_submissions.dedupe_key IS 'Llave de cierre (la calcula el trigger): una sola ENTREGADA por llave. NULL en EXTRAORDINARIA (solo mensuales) y ON_DEMAND. EPP: P|proyecto|colaborador|plantilla|periodo';
+COMMENT ON COLUMN public.hse_submissions.coverage IS 'Solo en el permiso de trabajo (PT, obligatorio): DIARIO o SEMANAL. NULL en los demás formatos (23514)';
+COMMENT ON COLUMN public.hse_submissions.valid_until IS 'Solo en el PT: último día que cubre. DIARIO = report_date; SEMANAL = por omisión report_date + 6 y entre report_date y report_date + 6. El retardo se juzga solo con report_date';
 COMMENT ON COLUMN public.hse_submissions.reason IS 'Motivo de la inspección; solo en formatos mensuales (23514 en los demás)';
 COMMENT ON COLUMN public.hse_submissions.created_by IS 'Usuario autenticado que insertó la fila (la fija el trigger). Solo él corrige las columnas editables, mientras no esté anulada, aprobada ni rechazada';
 COMMENT ON COLUMN public.hse_submissions.created_at IS 'Hora del servidor al insertar (la fija el trigger; no la del teléfono)';
@@ -344,6 +357,22 @@ BEGIN
   IF v_missing IS NOT NULL THEN
     RAISE EXCEPTION 'hse_submissions: el formato % (%/%) exige %', t.code, t.frequency, t.scope, v_missing USING ERRCODE = '23514';
   END IF;
+  -- Cobertura del permiso de trabajo (PT): obligatoria ahí y prohibida en los demás formatos.
+  IF t.code = 'PT' THEN
+    IF NEW.coverage IS NULL THEN
+      RAISE EXCEPTION 'hse_submissions: el PT exige coverage (DIARIO o SEMANAL)' USING ERRCODE = '23514';
+    ELSIF NEW.coverage = 'DIARIO' THEN
+      NEW.valid_until := NEW.report_date;
+    ELSE
+      NEW.valid_until := coalesce(NEW.valid_until, NEW.report_date + 6);
+      IF NEW.valid_until < NEW.report_date OR NEW.valid_until > NEW.report_date + 6 THEN
+        RAISE EXCEPTION 'hse_submissions: valid_until % debe estar entre report_date % y report_date + 6', NEW.valid_until, NEW.report_date
+          USING ERRCODE = '23514';
+      END IF;
+    END IF;
+  ELSIF NEW.coverage IS NOT NULL OR NEW.valid_until IS NOT NULL THEN
+    RAISE EXCEPTION 'hse_submissions: coverage y valid_until solo aplican al PT (% no los lleva)', t.code USING ERRCODE = '23514';
+  END IF;
   IF NEW.period IS NOT NULL AND NEW.period <> date_trunc('month', NEW.period)::date THEN
     RAISE EXCEPTION 'hse_submissions: period % debe ser el primer día del mes', NEW.period USING ERRCODE = '23514';
   END IF;
@@ -356,7 +385,7 @@ BEGIN
   NEW.dedupe_key := CASE
     WHEN t.frequency = 'ON_DEMAND' OR (t.frequency = 'MONTHLY' AND NEW.reason = 'EXTRAORDINARIA') THEN NULL
     WHEN t.frequency = 'DAILY' THEN 'D|' || NEW.team_id::text || '|' || NEW.report_date::text || '|' || NEW.template_id::text
-    WHEN t.frequency = 'PER_TOWER' THEN 'T|' || NEW.team_id::text || '|' || NEW.report_date::text || '|' || NEW.turbine_id::text
+    WHEN t.frequency = 'PER_TOWER' THEN 'T|' || NEW.team_id::text || '|' || NEW.report_date::text || '|' || NEW.turbine_id::text || '|' || NEW.template_id::text
     WHEN t.scope = 'TEAM' THEN 'M|' || NEW.team_id::text || '|' || NEW.template_id::text || '|' || NEW.period::text || '|' || NEW.asset_id::text
     ELSE 'P|' || NEW.project_id::text || '|' || NEW.collaborator_id::text || '|' || NEW.template_id::text || '|' || NEW.period::text
   END;
@@ -365,7 +394,7 @@ BEGIN
   --  * Mensuales: tarde si la fecha local de captura pasa del plazo = period + (due_day - 1). En INGRESO el plazo es el mayor entre ese
   --    día y la fecha de arranque (project_technicians.start_date: la del colaborador si es PERSON, la más temprana del equipo si es TEAM),
   --    solo si el arranque es del mismo mes que period.
-  --  * Diarios y por torre: tarde si captured_at pasa de la hora local due_time (17:00) de report_date.
+  --  * Diarios y por torre: tarde si captured_at pasa de la hora local due_time (20:00) de report_date.
   --  * Bajo demanda: nunca.
   NEW.is_late := false;
   IF t.frequency = 'MONTHLY' THEN

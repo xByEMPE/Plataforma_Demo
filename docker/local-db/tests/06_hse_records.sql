@@ -57,9 +57,11 @@ INSERT INTO public.vehicles (id, license_plate) VALUES ('ee000000-0000-4000-8000
 INSERT INTO public.hse_form_templates (id, code, version, title, frequency, scope, due_day, due_time, active) VALUES
   ('ee000000-0000-4000-8000-0000000000e1', 'VEHICULO',        'TEST', 'T_MENSUAL_EQ',  'MONTHLY',   'TEAM',   6,    NULL,    false),
   ('ee000000-0000-4000-8000-0000000000e2', 'EPP',             'TEST', 'T_MENSUAL_PER', 'MONTHLY',   'PERSON', 6,    NULL,    false),
-  ('ee000000-0000-4000-8000-0000000000e3', 'SIGNOS_VITALES',  'TEST', 'T_DIARIO',      'DAILY',     'TEAM',   NULL, '17:00', false),
-  ('ee000000-0000-4000-8000-0000000000e4', 'CABECERA',        'TEST', 'T_TORRE',       'PER_TOWER', 'TEAM',   NULL, '17:00', false),
-  ('ee000000-0000-4000-8000-0000000000e5', 'REEMPLAZO_EPP',   'TEST', 'T_DEMANDA',     'ON_DEMAND', 'PERSON', NULL, NULL,    false);
+  ('ee000000-0000-4000-8000-0000000000e3', 'SIGNOS_VITALES',  'TEST', 'T_DIARIO',      'DAILY',     'TEAM',   NULL, '20:00', false),
+  ('ee000000-0000-4000-8000-0000000000e4', 'CABECERA',        'TEST', 'T_TORRE',       'PER_TOWER', 'TEAM',   NULL, '20:00', false),
+  ('ee000000-0000-4000-8000-0000000000e5', 'REEMPLAZO_EPP',   'TEST', 'T_DEMANDA',     'ON_DEMAND', 'PERSON', NULL, NULL,    false),
+  ('ee000000-0000-4000-8000-0000000000e6', 'PT',              'TEST', 'T_PT',          'DAILY',     'TEAM',   NULL, '20:00', false),
+  ('ee000000-0000-4000-8000-0000000000e7', 'LOTO',            'TEST', 'T_LOTO',        'PER_TOWER', 'TEAM',   NULL, '20:00', false);
 
 -- Id de un artículo según el contrato de hse_assets: UUIDv5(ns, 'hse-asset|' || kind || '|' || code normalizado).
 -- SECURITY DEFINER: authenticated no tiene USAGE en el esquema extensions (digest) y la usan bloques que corren como técnico.
@@ -209,43 +211,43 @@ BEGIN
   RAISE NOTICE 'OK hse_late_uses_project_zone';
 END $$;
 
--- ---------- 6) hse_late_solo_mensual (ahora: corte diario 17:00 local; bajo demanda nunca) ----------
+-- ---------- 6) hse_late_solo_mensual (ahora: corte diario 20:00 local; bajo demanda nunca) ----------
 DO $$
 DECLARE v_id uuid; v boolean;
 BEGIN
-  -- México (UTC-6): mismo report_date, 16:59 local a tiempo, 17:01 local retardo.
-  v_id := pg_temp.ins('ee000000-0000-4000-8000-0000000000e3', 'ee000000-0000-4000-8000-0000000000f1', '2026-12-20 16:59-06',
+  -- México (UTC-6): mismo report_date, 19:59 local a tiempo, 20:01 local retardo.
+  v_id := pg_temp.ins('ee000000-0000-4000-8000-0000000000e3', 'ee000000-0000-4000-8000-0000000000f1', '2026-12-20 19:59-06',
                       'ee000000-0000-4000-8000-0000000000a1', NULL, NULL, NULL, '2026-12-20');
   SELECT is_late INTO v FROM public.hse_submissions WHERE id = v_id;
-  IF v IS DISTINCT FROM false THEN RAISE EXCEPTION 'hse_late_solo_mensual: diario capturado 16:59 local debía ser a tiempo (is_late=%)', v; END IF;
+  IF v IS DISTINCT FROM false THEN RAISE EXCEPTION 'hse_late_solo_mensual: diario capturado 19:59 local debía ser a tiempo (is_late=%)', v; END IF;
 
-  v_id := pg_temp.ins('ee000000-0000-4000-8000-0000000000e3', 'ee000000-0000-4000-8000-0000000000f1', '2026-12-20 17:01-06',
+  v_id := pg_temp.ins('ee000000-0000-4000-8000-0000000000e3', 'ee000000-0000-4000-8000-0000000000f1', '2026-12-20 20:01-06',
                       'ee000000-0000-4000-8000-0000000000a2', NULL, NULL, NULL, '2026-12-20');
   SELECT is_late INTO v FROM public.hse_submissions WHERE id = v_id;
-  IF v IS DISTINCT FROM true THEN RAISE EXCEPTION 'hse_late_solo_mensual: diario capturado 17:01 local debía ser retardo (is_late=%)', v; END IF;
+  IF v IS DISTINCT FROM true THEN RAISE EXCEPTION 'hse_late_solo_mensual: diario capturado 20:01 local debía ser retardo (is_late=%)', v; END IF;
 
-  -- Tijuana (UTC-8): 2026-12-21 00:30Z = 20-dic 16:30 local (a tiempo, aunque en UTC ya pasó de las 17:00 del día 20);
-  -- 2026-12-21 01:30Z = 20-dic 17:30 local (retardo).
-  v_id := pg_temp.ins('ee000000-0000-4000-8000-0000000000e3', 'ee000000-0000-4000-8000-0000000000f3', '2026-12-21 00:30Z',
+  -- Tijuana (UTC-8): 2026-12-21 03:30Z = 20-dic 19:30 local (a tiempo, aunque en UTC ya es el día 21);
+  -- 2026-12-21 04:30Z = 20-dic 20:30 local (retardo).
+  v_id := pg_temp.ins('ee000000-0000-4000-8000-0000000000e3', 'ee000000-0000-4000-8000-0000000000f3', '2026-12-21 03:30Z',
                       'ee000000-0000-4000-8000-0000000000a3', NULL, NULL, NULL, '2026-12-20');
   SELECT is_late INTO v FROM public.hse_submissions WHERE id = v_id;
-  IF v IS DISTINCT FROM false THEN RAISE EXCEPTION 'hse_late_solo_mensual: Tijuana 16:30 local debía ser a tiempo (is_late=%)', v; END IF;
+  IF v IS DISTINCT FROM false THEN RAISE EXCEPTION 'hse_late_solo_mensual: Tijuana 19:30 local debía ser a tiempo (is_late=%)', v; END IF;
 
   v_id := pg_temp.ins('ee000000-0000-4000-8000-0000000000e3', 'ee000000-0000-4000-8000-0000000000f3', '2026-12-21 01:30Z',
                       'ee000000-0000-4000-8000-0000000000a3', NULL, NULL, NULL, '2026-12-21');
   SELECT is_late INTO v FROM public.hse_submissions WHERE id = v_id;
   IF v IS DISTINCT FROM false THEN RAISE EXCEPTION 'hse_late_solo_mensual: Tijuana, otro report_date, debía calcularse contra su propio día (is_late=%)', v; END IF;
 
-  v_id := pg_temp.ins('ee000000-0000-4000-8000-0000000000e3', 'ee000000-0000-4000-8000-0000000000f3', '2026-12-21 01:30Z',
+  v_id := pg_temp.ins('ee000000-0000-4000-8000-0000000000e3', 'ee000000-0000-4000-8000-0000000000f3', '2026-12-21 04:30Z',
                       'ee000000-0000-4000-8000-0000000000a3', NULL, NULL, NULL, '2026-12-20', NULL);
   SELECT is_late INTO v FROM public.hse_submissions WHERE id = v_id;
-  IF v IS DISTINCT FROM true THEN RAISE EXCEPTION 'hse_late_solo_mensual: Tijuana 17:30 local debía ser retardo (is_late=%)', v; END IF;
+  IF v IS DISTINCT FROM true THEN RAISE EXCEPTION 'hse_late_solo_mensual: Tijuana 20:30 local debía ser retardo (is_late=%)', v; END IF;
 
   -- Por torre usa el mismo corte
-  v_id := pg_temp.ins('ee000000-0000-4000-8000-0000000000e4', 'ee000000-0000-4000-8000-0000000000f1', '2026-12-20 18:00-06',
+  v_id := pg_temp.ins('ee000000-0000-4000-8000-0000000000e4', 'ee000000-0000-4000-8000-0000000000f1', '2026-12-20 20:30-06',
                       'ee000000-0000-4000-8000-0000000000a1', NULL, NULL, NULL, '2026-12-20', gen_random_uuid());
   SELECT is_late INTO v FROM public.hse_submissions WHERE id = v_id;
-  IF v IS DISTINCT FROM true THEN RAISE EXCEPTION 'hse_late_solo_mensual: por torre 18:00 local debía ser retardo (is_late=%)', v; END IF;
+  IF v IS DISTINCT FROM true THEN RAISE EXCEPTION 'hse_late_solo_mensual: por torre 20:30 local debía ser retardo (is_late=%)', v; END IF;
 
   -- Bajo demanda: nunca
   v_id := pg_temp.ins('ee000000-0000-4000-8000-0000000000e5', 'ee000000-0000-4000-8000-0000000000f1', '2026-12-20 23:00-06',
@@ -891,6 +893,102 @@ BEGIN
     RAISE EXCEPTION 'hse_duplicado_entre_usuarios: A=% (DUPLICADA, creada por A) C=% (ENTREGADA, creada por C)', ra, rc;
   END IF;
   RAISE NOTICE 'OK hse_duplicado_entre_usuarios';
+END $$;
+
+-- ---------- 28) hse_pt_coverage ----------
+CREATE FUNCTION pg_temp.ins_pt(p_tpl uuid, p_date date, p_coverage text, p_valid_until date, p_team uuid DEFAULT 'ee000000-0000-4000-8000-0000000000a1')
+RETURNS uuid LANGUAGE plpgsql AS $f$
+DECLARE v_id uuid := gen_random_uuid();
+BEGIN
+  INSERT INTO public.hse_submissions (id, template_id, project_id, team_id, report_date, coverage, valid_until,
+                                      submitted_by, signer_name, captured_at, capture_elapsed_ms, capture_boot_count)
+  VALUES (v_id, p_tpl, 'ee000000-0000-4000-8000-0000000000f1', p_team, p_date, p_coverage, p_valid_until,
+          'ee000000-0000-4000-8000-00000000000a', 'Firmante', (p_date + time '09:00') AT TIME ZONE 'America/Mexico_City', 1000, 1);
+  RETURN v_id;
+END $f$;
+
+DO $$
+DECLARE
+  c_pt constant uuid := 'ee000000-0000-4000-8000-0000000000e6';
+  v_id uuid; vu date; st text;
+BEGIN
+  v_id := pg_temp.ins_pt(c_pt, '2026-12-21', 'DIARIO', NULL);
+  SELECT valid_until INTO vu FROM public.hse_submissions WHERE id = v_id;
+  IF vu IS DISTINCT FROM DATE '2026-12-21' THEN RAISE EXCEPTION 'hse_pt_coverage: DIARIO debía dar valid_until = report_date (%)', vu; END IF;
+
+  v_id := pg_temp.ins_pt(c_pt, '2026-12-22', 'SEMANAL', NULL);
+  SELECT valid_until INTO vu FROM public.hse_submissions WHERE id = v_id;
+  IF vu IS DISTINCT FROM DATE '2026-12-28' THEN RAISE EXCEPTION 'hse_pt_coverage: SEMANAL sin valid_until debía dar report_date + 6 (%)', vu; END IF;
+
+  v_id := pg_temp.ins_pt(c_pt, '2026-12-23', 'SEMANAL', '2026-12-25');
+  SELECT valid_until INTO vu FROM public.hse_submissions WHERE id = v_id;
+  IF vu IS DISTINCT FROM DATE '2026-12-25' THEN RAISE EXCEPTION 'hse_pt_coverage: SEMANAL con valid_until válido debía conservarse (%)', vu; END IF;
+
+  BEGIN
+    PERFORM pg_temp.ins_pt(c_pt, '2026-12-24', 'SEMANAL', '2026-12-31');
+    RAISE EXCEPTION 'hse_pt_coverage: SEMANAL con report_date + 7 debía fallar';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    PERFORM pg_temp.ins_pt(c_pt, '2026-12-24', 'SEMANAL', '2026-12-23');
+    RAISE EXCEPTION 'hse_pt_coverage: SEMANAL con valid_until anterior a report_date debía fallar';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    PERFORM pg_temp.ins_pt(c_pt, '2026-12-24', NULL, NULL);
+    RAISE EXCEPTION 'hse_pt_coverage: PT sin coverage debía fallar';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    PERFORM pg_temp.ins_pt('ee000000-0000-4000-8000-0000000000e3', '2026-12-24', 'DIARIO', NULL);
+    RAISE EXCEPTION 'hse_pt_coverage: un formato distinto de PT con coverage debía fallar';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN
+    PERFORM pg_temp.ins_pt('ee000000-0000-4000-8000-0000000000e3', '2026-12-24', NULL, '2026-12-24');
+    RAISE EXCEPTION 'hse_pt_coverage: un formato distinto de PT con valid_until debía fallar';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+
+  -- Retardo del PT semanal: solo contra su report_date (captura 20:30 local del día 22 = retardo; 19:30 = a tiempo)
+  v_id := pg_temp.ins_pt(c_pt, '2026-12-29', 'SEMANAL', NULL, 'ee000000-0000-4000-8000-0000000000a2');
+  IF (SELECT is_late FROM public.hse_submissions WHERE id = v_id) IS DISTINCT FROM false THEN
+    RAISE EXCEPTION 'hse_pt_coverage: PT semanal capturado 09:00 de su report_date no debía ser retardo';
+  END IF;
+  RAISE NOTICE 'OK hse_pt_coverage';
+END $$;
+
+-- ---------- 29) hse_loto_per_tower ----------
+DO $$
+DECLARE
+  c_cab constant uuid := 'ee000000-0000-4000-8000-0000000000e4';
+  c_lot constant uuid := 'ee000000-0000-4000-8000-0000000000e7';
+  p1 constant uuid := 'ee000000-0000-4000-8000-0000000000f1';
+  a2 constant uuid := 'ee000000-0000-4000-8000-0000000000a2';
+  tw uuid := gen_random_uuid();
+  cab uuid; l1 uuid; l2 uuid; l3 uuid; s1 text; s2 text; s3 text; s4 text;
+BEGIN
+  cab := pg_temp.ins(c_cab, p1, '2026-12-22 10:00-06', a2, NULL, NULL, NULL, '2026-12-22', tw);
+  l1  := pg_temp.ins(c_lot, p1, '2026-12-22 10:05-06', a2, NULL, NULL, NULL, '2026-12-22', tw);
+  SELECT status INTO s1 FROM public.hse_submissions WHERE id = cab;
+  SELECT status INTO s2 FROM public.hse_submissions WHERE id = l1;
+  IF s1 IS DISTINCT FROM 'ENTREGADA' OR s2 IS DISTINCT FROM 'ENTREGADA' THEN
+    RAISE EXCEPTION 'hse_loto_per_tower: CABECERA y LOTO de la misma torre y día debían quedar ENTREGADA (cabecera=%, loto=%)', s1, s2;
+  END IF;
+
+  -- Segundo LOTO, más tarde: queda DUPLICADA; el primero sigue ENTREGADA
+  l2 := pg_temp.ins(c_lot, p1, '2026-12-22 11:00-06', a2, NULL, NULL, NULL, '2026-12-22', tw);
+  SELECT status INTO s3 FROM public.hse_submissions WHERE id = l2;
+  SELECT status INTO s4 FROM public.hse_submissions WHERE id = l1;
+  IF s3 IS DISTINCT FROM 'DUPLICADA' OR s4 IS DISTINCT FROM 'ENTREGADA' THEN
+    RAISE EXCEPTION 'hse_loto_per_tower: el segundo LOTO debía ser DUPLICADA (%) y el primero seguir ENTREGADA (%)', s3, s4;
+  END IF;
+
+  -- LOTO "no aplica en esta torre" aceptado
+  l3 := gen_random_uuid();
+  INSERT INTO public.hse_submissions (id, template_id, project_id, team_id, report_date, turbine_id, not_applicable,
+                                      submitted_by, signer_name, captured_at, capture_elapsed_ms, capture_boot_count)
+  VALUES (l3, c_lot, p1, a2, '2026-12-22', gen_random_uuid(), true,
+          'ee000000-0000-4000-8000-00000000000a', 'Firmante', '2026-12-22 12:00-06', 1000, 1);
+  IF NOT (SELECT not_applicable FROM public.hse_submissions WHERE id = l3) THEN
+    RAISE EXCEPTION 'hse_loto_per_tower: LOTO con not_applicable debía aceptarse';
+  END IF;
+  RAISE NOTICE 'OK hse_loto_per_tower';
 END $$;
 
 ROLLBACK;

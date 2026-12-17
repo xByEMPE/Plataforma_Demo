@@ -1,4 +1,4 @@
--- Registros HSE (Task 3): catálogo inicial de los nueve formatos y sus preguntas. Diseño: docs/superpowers/specs/2026-12-16-registros-hse-design.md (§2, §6.1).
+-- Registros HSE (Task 3): catálogo inicial de los doce formatos (PT, JSA/AST y LOTO sin preguntas: solo fotos) y sus preguntas. Diseño: docs/superpowers/specs/2026-12-16-registros-hse-design.md (§2, §6.1).
 -- Ids deterministas UUIDv5 con el namespace de la app (ReportIds.NAMESPACE de vind-campo-android), para que el teléfono los calcule igual:
 --   plantilla: uuid_v5(ns, 'hse-template|' || code || '|' || version)
 --   pregunta:  uuid_v5(ns, 'hse-item|' || code || '|' || version || '|' || item_code)   (item_code = <PREFIJO>-<NN>, en el orden del formato)
@@ -19,15 +19,18 @@ BEGIN
   INSERT INTO public.hse_form_templates (id, code, version, official_code, title, frequency, scope, due_day, due_time, active)
   SELECT private.uuid_v5(ns, 'hse-template|' || v.code || '|' || v.version), v.code, v.version, v.official_code, v.title, v.frequency, v.scope, v.due_day, v.due_time, true
   FROM (VALUES
-    ('SIGNOS_VITALES', '00', 'VND-F11-PLN-SST-02', 'Control de signos vitales',                           'DAILY',     'TEAM',   NULL::smallint, '17:00'::time),
-    ('PLATICA',        '01', 'VND-F04-PLN-SST-02', 'Plática de seguridad (RS)',                           'DAILY',     'TEAM',   NULL,           '17:00'),
-    ('CABECERA',       '01', 'VND-F09-PLN-SST-02', 'Lista de verificación de instalación de cabeceras',   'PER_TOWER', 'TEAM',   NULL,           '17:00'),
+    ('SIGNOS_VITALES', '00', 'VND-F11-PLN-SST-02', 'Control de signos vitales',                           'DAILY',     'TEAM',   NULL::smallint, '20:00'::time),
+    ('PLATICA',        '01', 'VND-F04-PLN-SST-02', 'Plática de seguridad (RS)',                           'DAILY',     'TEAM',   NULL,           '20:00'),
+    ('CABECERA',       '01', 'VND-F09-PLN-SST-02', 'Lista de verificación de instalación de cabeceras',   'PER_TOWER', 'TEAM',   NULL,           '20:00'),
     ('VEHICULO',       '00', NULL,                 'Revisión de vehículo',                                'MONTHLY',   'TEAM',   6,              NULL),
     ('EPP',            '03', 'VND-F03-PLN-SST-02', 'Revisión de equipos',                                 'MONTHLY',   'PERSON', 6,              NULL),
     ('EXTINTOR',       '02', 'GS-F16-PLN-SST-02',  'Programa de revisión de los equipos contra incendios', 'MONTHLY',   'TEAM',   6,              NULL),
     ('BOTIQUIN',       '05', 'VND-F07-PLN-SST-02', 'Revisión botiquín completo',                          'MONTHLY',   'TEAM',   6,              NULL),
     ('CUERDA',         '00', 'VND-F19-PLN-SST-02', 'Inspección de cuerda',                                'MONTHLY',   'TEAM',   6,              NULL),
-    ('REEMPLAZO_EPP',  '00', NULL,                 'Reemplazo de EPP',                                    'ON_DEMAND', 'PERSON', NULL,           NULL)
+    ('REEMPLAZO_EPP',  '00', NULL,                 'Reemplazo de EPP',                                    'ON_DEMAND', 'PERSON', NULL,           NULL),
+    ('PT',             '00', NULL,                 'Permiso de trabajo (PT)',                             'DAILY',     'TEAM',   NULL,           '20:00'),
+    ('JSA_AST',        '00', NULL,                 'JSA / AST',                                           'DAILY',     'TEAM',   NULL,           '20:00'),
+    ('LOTO',           '00', NULL,                 'LOTO (bloqueo y etiquetado)',                         'PER_TOWER', 'TEAM',   NULL,           '20:00')
   ) AS v(code, version, official_code, title, frequency, scope, due_day, due_time)
   -- active no se toca en un conflicto: si el portal desactivó un formato, reaplicar la siembra no lo reactiva.
   ON CONFLICT (id) DO UPDATE SET
