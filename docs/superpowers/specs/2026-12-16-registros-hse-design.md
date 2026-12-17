@@ -6,8 +6,8 @@ Fecha: 2026-12-16 · App: `vind-campo-android` · Base: la que normaliza el cole
 
 Hoy los técnicos llenan en papel nueve formatos de seguridad (HSE). Se quieren capturar en la app de campo:
 
-- **Diarios, en la jornada:** Control de signos vitales, Registro de plática y Lista de verificación de cabecera. Se piden antes de empezar a trabajar en la torre, **pero no bloquean el avance**.
-- **Mensuales, en una sección aparte "Control HSE"** (sin relación con la jornada): Checklist de vehículo, Revisión de equipos (EPP), Revisión de extintor, Revisión de botiquín e Inspección de cuerda. La app recuerda a los técnicos en los **primeros 5 días del mes**; lo que se entregue después queda como **retardo**.
+- **Diarios, en la jornada:** Control de signos vitales, Plática de seguridad (RS) y Lista de verificación de cabecera. Además, tres **evidencias con foto** de documentos del cliente: Permiso de trabajo (PT, diario o semanal), JSA/AST (diario) y LOTO (por torre). Se piden antes de empezar a trabajar en la torre, **pero no bloquean el avance**. Lo capturado después de las **20:00**, hora local del parque, queda como **retardo**.
+- **Mensuales, en una sección aparte "Control HSE"** (sin relación con la jornada): Checklist de vehículo, Revisión de equipos (EPP), Revisión de extintor, Revisión de botiquín e Inspección de cuerda. La app recuerda a los técnicos **del día 1 al 6 del mes**; lo que se entregue después queda como **retardo**.
 - **Bajo demanda:** Reemplazo de EPP, solo cuando se pide un cambio de equipo. Sin fecha ni retardo.
 
 El entregable inmediato es **el esquema de base** para el colega que normaliza la base; con él se implementa después la app. El panel HSE del portal (calendario SST, "SV") podrá leer estos registros más adelante.
@@ -16,26 +16,33 @@ El entregable inmediato es **el esquema de base** para el colega que normaliza l
 
 | Formato | Código | Versión | Frecuencia | Quién entrega | Retardo |
 |---|---|---|---|---|---|
-| Control de signos vitales | VND-F11-PLN-SST-02 | 00 | diario (por equipo) | un integrante por todo el equipo, un renglón y una firma por persona | no |
-| Registro de plática | VND-F04-PLN-SST-02 | 01 | diario (por equipo) | un integrante por todo el equipo, cada asistente firma | no |
-| Lista de verificación de cabeceras | VND-F09-PLN-SST-02 | 01 | por torre y día | un integrante por todo el equipo | no |
+| Control de signos vitales | VND-F11-PLN-SST-02 | 00 | diario (por equipo) | un integrante por todo el equipo, un renglón y una firma por persona | sí, después de las 20:00, al equipo |
+| Plática de seguridad (RS) | VND-F04-PLN-SST-02 | 01 | diario (por equipo) | un integrante por todo el equipo, cada asistente firma | sí, después de las 20:00, al equipo |
+| Lista de verificación de cabeceras | VND-F09-PLN-SST-02 | 01 | por torre y día | un integrante por todo el equipo | sí, después de las 20:00, al equipo |
 | Checklist de vehículo | (Vehiculo.docx, sin código) | — | mensual, por vehículo | cualquiera del equipo | sí, al equipo |
 | Revisión de equipos (EPP) | VND-F03-PLN-SST-02 | 03 | mensual | cada técnico, el suyo | sí, al técnico |
 | Programa de revisión de extintores | GS-F16-PLN-SST-02 | 02 | mensual, por extintor | cualquiera del equipo | sí, al equipo |
 | Revisión botiquín completo | VND-F07-PLN-SST-02 | 05 | mensual, por botiquín | cualquiera del equipo | sí, al equipo |
 | Inspección de cuerda | VND-F19-PLN-SST-02 | 00 | mensual, por cuerda (equipo colectivo) | el equipo, de preferencia el Técnico de verticales III | sí, al equipo |
 | Reemplazo de EPP | (Reemplazo EPP.docx, sin código) | — | bajo demanda | el técnico que lo pide | no |
+| Permiso de trabajo (PT) | documento del cliente, solo foto | — | diario o semanal, por equipo | un integrante por todo el equipo | sí, después de las 20:00 del día en que se captura, al equipo |
+| JSA / AST | documento del cliente, solo foto | — | diario (por equipo) | un integrante por todo el equipo | sí, después de las 20:00, al equipo |
+| LOTO | documento del cliente, solo foto | — | por torre y día | un integrante por todo el equipo | sí, después de las 20:00, al equipo |
+
+PT, JSA/AST y LOTO no tienen formato propio de VND: el cliente los entrega en papel y la app solo guarda su foto (decisión del usuario, 17-dic-2026).
 
 ## 3. Metas, no-metas y anti-metas
 
 **Metas**
 - Capturar los nueve formatos con los mismos datos que el papel, sin red y con firma.
-- Regla de entrega mensual uniforme: recordatorio del día 1 al 5, retardo después, cierre para el resto del equipo cuando uno lo entrega.
+- Regla de entrega mensual uniforme: recordatorio del día 1 al 6, retardo después, cierre para el resto del equipo cuando uno lo entrega.
+- Regla diaria uniforme: recordatorio a las 16:00 si falta algo, retardo después de las 20:00, hora local del parque.
 - Esquema que el colega pueda normalizar y que soporte nuevas versiones de los formatos sin cambiar columnas.
 
 **No-metas (por ahora)**
 - Pantallas del portal (panel HSE, asignación de vehículos y equipo a cada equipo: "se adecua después").
 - Exportar el formato oficial en PDF.
+- Transcribir PT, JSA/AST o LOTO: son documentos del cliente y solo se guarda su foto.
 - Avisos enviados desde el servidor: los recordatorios son locales del teléfono.
 
 **Anti-metas (sería un fracaso aunque funcione)**
@@ -57,6 +64,9 @@ El entregable inmediato es **el esquema de base** para el colega que normaliza l
   - **Signos vitales y plática:** desde *Llegada a parque*. Una entrega de cada uno por reporte diario.
   - **Cabecera:** al registrar *Llegada a torre*, para esa torre. Una entrega por torre y reporte. *(Decisión del diseñador: incluye la opción "No se instaló cabecera en esta torre", para torres donde no se trabaja con cuerdas.)*
 - **Nunca bloquean.** Si faltan, la tarjeta los muestra como pendientes y el resumen de cierre del día los lista como "No registrado". No hay error que impida avanzar.
+- **Retardo diario (decisión del 17-dic-2026):** un registro diario capturado después de las 20:00, hora local del parque, del día al que corresponde (`report_date`) queda como **retardo**, marcado al equipo. Se usa la hora de captura en el teléfono, no la de llegada al servidor (anti-meta 2). Cuenta para SEG-06.
+- **Recordatorio diario:** a las 16:00, hora local del parque, notificación local si al equipo le falta algún registro diario del día. Si la jornada ya se cerró, no se envía.
+- **Plática de seguridad (RS):** el Registro de plática es la RS que pide el cliente; en la app se llama "Plática de seguridad (RS)".
 - **Quién los llena:** cualquier integrante del equipo tiene la opción en su teléfono (Principal o Ayudante). El equipo se pone de acuerdo y **uno solo** lo registra por todos. El registro es **por equipo y por día**. El proyecto y el equipo son los de la tarjeta de *Mis proyectos* desde la que se abrió la jornada.
 - **Firma de cada persona (decisión del usuario):** a quien inicia el registro de signos vitales se le habilita la sección donde **cada integrante firma su renglón** en ese mismo teléfono. Lo mismo en la plática: cada asistente firma. Al final se recaba todo por equipo. La firma de quien registra cierra la entrega.
 - **Si dos lo registran:** cuando uno ya lo entregó y el teléfono del otro lo sabe, a los demás les aparece "Registrado por Juan" en solo lectura. Si dos lo registran sin red, aplica la regla de duplicados de §5.5.
@@ -65,11 +75,24 @@ El entregable inmediato es **el esquema de base** para el colega que normaliza l
 - **Plática:** instructor, tema, tipo de evento (Difusión, Campaña, Atención NC, Plática de rutina), centro de trabajo, duración, observaciones, asistentes (la cuadrilla viene marcada; se pueden agregar externos con nombre, puesto y empresa) y firma del instructor.
 - **Cabecera:** cliente, proyecto y actividad, aerogenerador, altura, técnico vertical, cuerdas y mosquetones (modelo, serie, año), las 15 verificaciones, veredicto **Apto / No apto** y firma.
 
+#### Evidencias con foto: PT, JSA/AST y LOTO
+
+- **Qué se captura:** una o varias fotos del documento del cliente, observaciones opcionales y la firma de quien lo registra. Sin preguntas. Sin al menos una foto no se puede guardar, salvo LOTO "No aplica".
+- **JSA/AST:** uno por equipo y por día, desde *Llegada a parque*, como la plática.
+- **LOTO:** uno por torre y por día, al registrar *Llegada a torre*, como la cabecera. Incluye la opción **"No aplica en esta torre"** (sin foto), para torres donde no hay bloqueo de energía.
+- **PT, diario o semanal (decisión del usuario):** uno por equipo, desde *Llegada a parque*. Al capturarlo, el técnico marca a cuál corresponde:
+  - **Diario:** vale solo para ese día.
+  - **Semanal:** vale desde ese día hasta la fecha de vencimiento del permiso, que el técnico captura (por defecto, 6 días después; nunca más de 6 días después). Mientras esté vigente, la app no vuelve a pedir PT al equipo y esos días cuentan como entregados.
+  - Si el cliente da un permiso nuevo antes de que venza el semanal, se puede registrar otro; el último registrado manda desde su día.
+- **Retardo:** el mismo de los diarios (después de las 20:00 del día en que se captura). Un PT semanal solo se mide el día en que se captura.
+
 ### 5.2 Mensuales ("Control HSE")
 
 - Sección aparte, entrando desde la tarjeta del proyecto en *Mis proyectos*. Muestra el **mes en curso** y el anterior, con un estado por formato y por equipo/artículo: **Pendiente**, **Entregado**, **Entregado con retardo**, **No entregado** (mes cerrado sin entrega).
 - **Periodo:** el mes calendario en la zona horaria del proyecto. La entrega de diciembre corresponde a la revisión hecha en diciembre.
-- **Ventana:** del día 1 al 5 del mes. **Retardo** = la fecha de captura (hora del teléfono al guardar, en la zona del proyecto) es posterior al día 5. Se usa la hora de captura, no la de llegada al servidor (anti-meta 2).
+- **Ventana:** del día 1 al 6 del mes (decisión del 17-dic-2026). **Retardo** = la fecha de captura (hora del teléfono al guardar, en la zona del proyecto) es posterior al día 6. Se usa la hora de captura, no la de llegada al servidor (anti-meta 2).
+- **Checklist de arranque (motivo `INGRESO`):** cuando un equipo empieza en un proyecto a mitad de mes, el plazo es su primer día de trabajo en el proyecto si cae después del día 6: queda en tiempo si se captura a más tardar ese día. El primer día sale de `project_technicians.start_date`: el del técnico en EPP, y el más temprano de los integrantes del equipo en los formatos de equipo. Si no hay fecha, o cae en otro mes, se usa la regla del día 6. *(Decisión del diseñador: un ingreso del día 1 al 6 conserva el plazo del día 6.)*
+- **Cuerda:** la Inspección de cuerda cuenta como un checklist esperado más en SEG-01.
 - **A quién se marca:**
   - formatos de equipo (vehículo, extintor, botiquín, cuerda): **al equipo completo**;
   - EPP: **al técnico**.
@@ -82,10 +105,10 @@ El entregable inmediato es **el esquema de base** para el colega que normaliza l
 - **Qué artículos se esperan:** los que el portal asigne al equipo (tabla `hse_team_assets`, §6.4). *(Decisión del diseñador: mientras el portal no asigne nada, se espera uno de cada tipo —un vehículo, un extintor, un botiquín, una cuerda— y el técnico identifica el artículo al llenarlo: placas, código del extintor o botiquín, serie de la cuerda.)*
 - **Inspección de cuerda:** la puede entregar cualquiera del equipo; la app la sugiere de preferencia al **Técnico de verticales III**, que se identifica por el campo **Trabajos verticales** del colaborador (nivel III) en la base del colega.
 - **Recordatorios:**
-  - Notificación local del teléfono cada día del 1 al 5, a las 8:00, mientras falte algún formato de ese técnico o de su equipo.
-  - Es de mejor esfuerzo (WorkManager): el ahorro de batería de algunos teléfonos puede retrasarla. Por eso, del 1 al 5, al abrir la app también aparece un aviso "Control HSE: te faltan N".
+  - Notificación local del teléfono cada día del 1 al 6, a las 8:00, mientras falte algún formato de ese técnico o de su equipo.
+  - Es de mejor esfuerzo (WorkManager): el ahorro de batería de algunos teléfonos puede retrasarla. Por eso, del 1 al 6, al abrir la app también aparece un aviso "Control HSE: te faltan N".
   - Sin red, "faltante" se calcula con el último estado del equipo que se descargó.
-  - El día 6 deja de recordar y la sección muestra los retardos.
+  - El día 7 deja de recordar y la sección muestra los retardos.
 - **Motivo:** los formatos que lo traen (EPP, botiquín, cuerda, vehículo) guardan *Ingreso / Inspección rutinaria / Inspección extraordinaria*. Una inspección extraordinaria **no** cierra ni sustituye la mensual. *(Decisión del diseñador.)*
 
 ### 5.3 Reemplazo de EPP
@@ -121,13 +144,14 @@ Convenciones: `snake_case`, llaves `uuid` generadas en el teléfono (los reenví
 | Columna | Tipo | Nota |
 |---|---|---|
 | id | uuid | |
-| code | text | `SIGNOS_VITALES`, `PLATICA`, `CABECERA`, `VEHICULO`, `EPP`, `EXTINTOR`, `BOTIQUIN`, `CUERDA`, `REEMPLAZO_EPP` |
+| code | text | `SIGNOS_VITALES`, `PLATICA`, `CABECERA`, `VEHICULO`, `EPP`, `EXTINTOR`, `BOTIQUIN`, `CUERDA`, `REEMPLAZO_EPP`, `PT`, `JSA_AST`, `LOTO` |
 | version | text | versión del formato oficial |
 | official_code | text | p. ej. `VND-F07-PLN-SST-02`; nulo si no tiene |
 | title | text | |
 | frequency | text | `DAILY`, `PER_TOWER`, `MONTHLY`, `ON_DEMAND` |
 | scope | text | `TEAM` o `PERSON` (quién responde y a quién se marca el retardo) |
-| due_day | smallint | 5 para los mensuales; nulo en los demás |
+| due_day | smallint | 6 para los mensuales; nulo en los demás |
+| due_time | time | 20:00 para los diarios y por torre (hora local del parque); nulo en los demás |
 | active | boolean | solo una versión activa por `code` |
 
 Único: (`code`, `version`).
@@ -166,20 +190,22 @@ Convenciones: `snake_case`, llaves `uuid` generadas en el teléfono (los reenví
 | reason | text | Sí | `INGRESO`, `RUTINARIA`, `EXTRAORDINARIA` |
 | comments | text | Sí | observaciones del formato |
 | verdict | text | Sí | `APTO` / `NO_APTO` (cabecera, cuerda) |
-| not_applicable | boolean | No | cabecera "no se instaló" |
+| not_applicable | boolean | No | cabecera "no se instaló"; LOTO "no aplica en esta torre" |
+| coverage | text | Sí | solo PT: `DIARIO` o `SEMANAL`; nulo en los demás |
+| valid_until | date | Sí | solo PT: último día que cubre (`DIARIO` = `report_date`; `SEMANAL` = de `report_date` a `report_date` + 6); nulo en los demás |
 | submitted_by | uuid | No | quien la llenó |
 | signer_name | text | No | |
 | signature_path | text | Sí | Storage |
 | captured_at | timestamptz | No | hora del teléfono al guardar: base del retardo |
 | capture_elapsed_ms, capture_boot_count | bigint, integer | No | como las fotos, para detectar reloj manipulado |
-| is_late | boolean | No | captura posterior a `due_day` del periodo, en la zona del proyecto |
+| is_late | boolean | No | mensuales: captura posterior a `due_day` del periodo (con `INGRESO`, posterior al mayor entre ese día y el primer día de trabajo, §5.2); diarios: captura posterior a `due_time` de `report_date`; todo en la zona del proyecto |
 | status | text | No | `ENTREGADA`, `DUPLICADA`; Reemplazo EPP: `PENDIENTE`, `APROBADA`, `RECHAZADA` |
 | verified_by, verified_at | uuid, timestamptz | Sí | verificación HSE en el portal |
 | voided, voided_at, voided_by | boolean, timestamptz, uuid | | anulación |
 | created_at, updated_at | timestamptz | No | |
 
 Índices únicos parciales (sobre `status = 'ENTREGADA' AND NOT voided`):
-- diarios: (`team_id`, `report_date`, `template_id`) para signos vitales y plática; (`team_id`, `report_date`, `turbine_id`) para cabecera. Se usa la fecha del día y no `report_id` porque el teléfono del Ayudante puede no tener el reporte del equipo. `report_id` se llena cuando el teléfono lo conoce;
+- diarios: (`team_id`, `report_date`, `template_id`) para signos vitales, plática, PT y JSA/AST; (`team_id`, `report_date`, `turbine_id`, `template_id`) para cabecera y LOTO. Se usa la fecha del día y no `report_id` porque el teléfono del Ayudante puede no tener el reporte del equipo. `report_id` se llena cuando el teléfono lo conoce;
 - mensuales de equipo: (`team_id`, `template_id`, `period`, `asset_id`) con `reason <> 'EXTRAORDINARIA'`;
 - EPP: (`collaborator_id`, `template_id`, `period`) con `reason <> 'EXTRAORDINARIA'`.
 
@@ -262,7 +288,7 @@ Mientras `hse_team_assets` esté vacía aplica la regla de §5.2 y la app crea e
 - Room: tablas espejo de §6 con columnas solo locales (rutas de foto y firma); migración nueva; catálogo de formatos y preguntas descargado con la sincronización (y un catálogo de respaldo incluido en la app para el primer uso sin red).
 - Bandeja: entidades nuevas por tabla, dependientes de `hse_submissions`; las diarias, además, de `daily_reports`.
 - Pantallas: tarjeta "Antes de trabajar" en el día; "Control HSE" desde *Mis proyectos*; un motor de lista de verificación que dibuja las preguntas del catálogo; formularios propios para signos vitales, plática, extintor y reemplazo.
-- Recordatorios con WorkManager (días 1–5, 8:00).
+- Recordatorios con WorkManager: mensuales del día 1 al 6 a las 8:00; diarios a las 16:00 si falta algún registro del día.
 - Errores nuevos en `errors.xml` con el esquema de códigos de la app (p. ej. `HSE-VIT-01` dato fuera de rango, `HSE-DUP-01` ya entregado por otro integrante).
 
 ## 8. Preguntas abiertas para el usuario
