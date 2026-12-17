@@ -60,6 +60,14 @@ INSERT INTO public.hse_submissions (id, template_id, project_id, team_id, report
   ('ee000000-0000-4000-8000-0000000002a2', 'ee000000-0000-4000-8000-0000000000e3', 'ee000000-0000-4000-8000-0000000000f1',
    'ee000000-0000-4000-8000-0000000000a1', '2026-12-11', 'ee000000-0000-4000-8000-00000000000a', 'Firmante', now(), 1000, 1);
 
+-- Entregas de la plantilla VEHICULO (para las respuestas de sus preguntas). EXTRAORDINARIA: sin llave de duplicado.
+INSERT INTO public.hse_assets (id, kind, code) VALUES ('ee000000-0000-4000-8000-0000000000b1', 'EXTINTOR', 'EXT-001');
+INSERT INTO public.hse_submissions (id, template_id, project_id, team_id, period, asset_id, reason, submitted_by, signer_name, captured_at, capture_elapsed_ms, capture_boot_count) VALUES
+  ('ee000000-0000-4000-8000-0000000002b1', 'ee000000-0000-4000-8000-0000000000e1', 'ee000000-0000-4000-8000-0000000000f1',
+   'ee000000-0000-4000-8000-0000000000a1', '2026-12-01', 'ee000000-0000-4000-8000-0000000000b1', 'EXTRAORDINARIA', 'ee000000-0000-4000-8000-00000000000a', 'Firmante', now(), 1000, 1),
+  ('ee000000-0000-4000-8000-0000000002b2', 'ee000000-0000-4000-8000-0000000000e1', 'ee000000-0000-4000-8000-0000000000f1',
+   'ee000000-0000-4000-8000-0000000000a1', '2026-12-01', 'ee000000-0000-4000-8000-0000000000b1', 'EXTRAORDINARIA', 'ee000000-0000-4000-8000-00000000000a', 'Firmante', now(), 1000, 1);
+
 -- ---------- Ayudantes ----------
 CREATE FUNCTION pg_temp.as_user(p_sql text, p_sub uuid, p_email text) RETURNS text
 LANGUAGE plpgsql AS $f$
@@ -112,14 +120,14 @@ DO $$
 DECLARE v text;
 BEGIN
   INSERT INTO public.hse_checklist_answers (id, submission_id, item_id, state)
-  VALUES (gen_random_uuid(), 'ee000000-0000-4000-8000-0000000002a1', 'ee000000-0000-4000-8000-0000000001a1', 'OK');
+  VALUES (gen_random_uuid(), 'ee000000-0000-4000-8000-0000000002b1', 'ee000000-0000-4000-8000-0000000001a1', 'OK');
   v := pg_temp.state_of($q$INSERT INTO public.hse_checklist_answers (id, submission_id, item_id, state)
-        VALUES (gen_random_uuid(), 'ee000000-0000-4000-8000-0000000002a1', 'ee000000-0000-4000-8000-0000000001a1', 'NO_OK')$q$);
+        VALUES (gen_random_uuid(), 'ee000000-0000-4000-8000-0000000002b1', 'ee000000-0000-4000-8000-0000000001a1', 'NO_OK')$q$);
   IF v IS DISTINCT FROM '23505' THEN
     RAISE EXCEPTION 'hse_answers_unica: la segunda respuesta al mismo item debía dar 23505 y dio %', coalesce(v, 'éxito');
   END IF;
   v := pg_temp.state_of($q$INSERT INTO public.hse_checklist_answers (id, submission_id, item_id, state)
-        VALUES (gen_random_uuid(), 'ee000000-0000-4000-8000-0000000002a1', 'ee000000-0000-4000-8000-0000000001a3', 'X')$q$);
+        VALUES (gen_random_uuid(), 'ee000000-0000-4000-8000-0000000002b1', 'ee000000-0000-4000-8000-0000000001a3', 'X')$q$);
   IF v IS DISTINCT FROM '23514' THEN
     RAISE EXCEPTION 'hse_answers_unica: state X debía dar 23514 y dio %', coalesce(v, 'éxito');
   END IF;
@@ -130,7 +138,7 @@ END $$;
 DO $$
 DECLARE
   v text; s text; r uuid;
-  c_sub constant text := 'ee000000-0000-4000-8000-0000000002a2';
+  c_sub constant text := 'ee000000-0000-4000-8000-0000000002b2';
 BEGIN
   -- OK_NOK_NA: acepta OK, NO_OK, NA; rechaza B
   r := gen_random_uuid();
@@ -269,7 +277,7 @@ BEGIN
     IF v IS NOT NULL THEN RAISE EXCEPTION 'hse_detalle_reenvio: reenvío % de signos vitales dio %', i, v; END IF;
     -- Item sin respuesta previa en esa entrega (el bloque 2 contestó a1..a3 y a4..a6 solo con texto; a1 de 02a1 es del bloque 1)
     v := pg_temp.as_user(format($q$INSERT INTO public.hse_checklist_answers (id, submission_id, item_id, state) VALUES (%L, %L, 'ee000000-0000-4000-8000-0000000001a2', 'B')
-          ON CONFLICT (id) DO NOTHING$q$, v_ca, 'ee000000-0000-4000-8000-0000000002a1'), c_a, 'tec.a.hse@example.com');
+          ON CONFLICT (id) DO NOTHING$q$, v_ca, 'ee000000-0000-4000-8000-0000000002b1'), c_a, 'tec.a.hse@example.com');
     IF v IS NOT NULL THEN RAISE EXCEPTION 'hse_detalle_reenvio: reenvío % de respuestas dio %', i, v; END IF;
   END LOOP;
   SELECT count(*) INTO n_vs FROM public.hse_vital_signs WHERE id = v_vs;
@@ -295,6 +303,40 @@ BEGIN
     IF v IS DISTINCT FROM '42501' THEN RAISE EXCEPTION 'hse_detalle_sin_delete: DELETE de staff en % debía dar 42501 y dio %', t, coalesce(v, 'éxito'); END IF;
   END LOOP;
   RAISE NOTICE 'OK hse_detalle_sin_delete';
+END $$;
+
+-- ---------- 7) hse_answers_plantilla ----------
+DO $$
+DECLARE v text;
+BEGIN
+  -- Pregunta de VEHICULO (a1) en una entrega de SIGNOS_VITALES (02a1): 23514.
+  v := pg_temp.state_of($q$INSERT INTO public.hse_checklist_answers (id, submission_id, item_id, state)
+        VALUES (gen_random_uuid(), 'ee000000-0000-4000-8000-0000000002a1', 'ee000000-0000-4000-8000-0000000001a4', NULL)$q$);
+  IF v IS DISTINCT FROM '23514' THEN
+    RAISE EXCEPTION 'hse_answers_plantilla: pregunta de otro formato debía dar 23514 y dio %', coalesce(v, 'éxito');
+  END IF;
+  RAISE NOTICE 'OK hse_answers_plantilla';
+END $$;
+
+-- ---------- 8) hse_vital_signs_reenvio_ajeno ----------
+DO $$
+DECLARE
+  c_a constant uuid := 'ee000000-0000-4000-8000-00000000000a';
+  c_b constant uuid := 'ee000000-0000-4000-8000-00000000000b';
+  v_id uuid := gen_random_uuid();
+  v text;
+BEGIN
+  v := pg_temp.as_user(format($q$INSERT INTO public.hse_vital_signs (id, submission_id, person_name) VALUES (%L, 'ee000000-0000-4000-8000-0000000002a1', 'A')$q$, v_id),
+                       c_a, 'tec.a.hse@example.com');
+  IF v IS NOT NULL THEN RAISE EXCEPTION 'hse_vital_signs_reenvio_ajeno: el insert de A dio %', v; END IF;
+  -- B (otro proyecto) con el mismo id y la misma entrega, o con una entrega al azar: 42501, sin sondear si el id existe.
+  v := pg_temp.as_user(format($q$INSERT INTO public.hse_vital_signs (id, submission_id, person_name) VALUES (%L, 'ee000000-0000-4000-8000-0000000002a1', 'B')$q$, v_id),
+                       c_b, 'tec.b.hse@example.com');
+  IF v IS DISTINCT FROM '42501' THEN RAISE EXCEPTION 'hse_vital_signs_reenvio_ajeno: B con id existente debía dar 42501 y dio %', coalesce(v, 'éxito'); END IF;
+  v := pg_temp.as_user(format($q$INSERT INTO public.hse_vital_signs (id, submission_id, person_name) VALUES (%L, gen_random_uuid(), 'B')$q$, v_id),
+                       c_b, 'tec.b.hse@example.com');
+  IF v IS NOT DISTINCT FROM NULL THEN RAISE EXCEPTION 'hse_vital_signs_reenvio_ajeno: B con id existente y entrega ajena no debía tragarse el insert'; END IF;
+  RAISE NOTICE 'OK hse_vital_signs_reenvio_ajeno';
 END $$;
 
 ROLLBACK;

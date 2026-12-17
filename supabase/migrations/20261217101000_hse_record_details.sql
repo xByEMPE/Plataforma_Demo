@@ -175,11 +175,17 @@ CREATE OR REPLACE FUNCTION private.hse_checklist_answer_state() RETURNS trigger
 AS $$
 DECLARE
   v_kind text;
+  v_item_template uuid;
   v_ok boolean;
 BEGIN
-  SELECT answer_kind INTO v_kind FROM public.hse_checklist_items WHERE id = NEW.item_id;
+  SELECT answer_kind, template_id INTO v_kind, v_item_template FROM public.hse_checklist_items WHERE id = NEW.item_id;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'hse_checklist_answers: la pregunta % no existe', NEW.item_id USING ERRCODE = '23503';
+  END IF;
+  -- La pregunta debe ser del mismo formato que la entrega.
+  IF NOT EXISTS (SELECT 1 FROM public.hse_submissions WHERE id = NEW.submission_id AND template_id = v_item_template) THEN
+    RAISE EXCEPTION 'hse_checklist_answers: la pregunta % no pertenece a la plantilla de la entrega %', NEW.item_id, NEW.submission_id
+      USING ERRCODE = '23514';
   END IF;
   v_ok := CASE v_kind
     WHEN 'OK_NOK_NA' THEN NEW.state IN ('OK', 'NO_OK', 'NA')
@@ -222,12 +228,15 @@ CREATE TRIGGER hse_vital_signs_range BEFORE INSERT OR UPDATE ON public.hse_vital
 -- Reenvío idempotente de signos vitales con un INSERT simple. INSERT ... ON CONFLICT (incluso DO NOTHING) hace que PostgreSQL exija
 -- además la política SELECT sobre la fila, y el técnico no puede leer signos vitales (42501). Por eso, si el id ya existe, el trigger
 -- descarta el renglón en silencio (RETURN NULL: sin error, sin fila, sin auditoría) y la app reenvía con un INSERT común.
--- SECURITY DEFINER: comprueba la existencia sin depender del RLS. No revela nada: la respuesta es la misma exista o no el id.
+-- Solo se descarta si el id ya existe con ESA misma entrega y quien llama puede escribirla (RETURN NULL se salta el RLS y las FK,
+-- así que sin esa condición cualquiera podría sondear ids y un insert no autorizado se tragaría sin error). En cualquier otro caso
+-- RETURN NEW: el RLS (42501) o la PK (23505) responden como siempre.
 CREATE OR REPLACE FUNCTION private.hse_vital_signs_resend() RETURNS trigger
   LANGUAGE plpgsql SECURITY DEFINER SET search_path TO ''
 AS $$
 BEGIN
-  IF EXISTS (SELECT 1 FROM public.hse_vital_signs WHERE id = NEW.id) THEN
+  IF EXISTS (SELECT 1 FROM public.hse_vital_signs WHERE id = NEW.id AND submission_id = NEW.submission_id)
+     AND private.hse_can_write_submission(NEW.submission_id) THEN
     RETURN NULL;
   END IF;
   RETURN NEW;
@@ -308,7 +317,7 @@ BEGIN
   END LOOP;
 END $$;
 
--- Signos vitales: el técnico inserta (la app sube los renglones una vez y reenvía con ON CONFLICT DO NOTHING, que no pide leer);
+-- Signos vitales: el técnico inserta (la app sube los renglones una vez y reenvía con un INSERT simple);
 -- solo HSE y RH leen y corrigen. Sin cláusula de creador: quien los registra no los vuelve a leer.
 -- ATENCIÓN: ON CONFLICT (aun DO NOTHING) da 42501 al técnico, porque exige SELECT; el reenvío es un INSERT simple (trigger hse_vital_signs_resend).
 DROP POLICY IF EXISTS hse_vital_signs_select ON public.hse_vital_signs;
