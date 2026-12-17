@@ -75,7 +75,7 @@ El entregable inmediato es **el esquema de base** para el colega que normaliza l
 - Sección aparte, entrando desde la tarjeta del proyecto en *Mis proyectos*. Muestra el **mes en curso** y el anterior, con un estado por formato y por equipo/artículo: **Pendiente**, **Entregado**, **Entregado con retardo**, **No entregado** (mes cerrado sin entrega).
 - **Periodo:** el mes calendario en la zona horaria del proyecto. La entrega de diciembre corresponde a la revisión hecha en diciembre.
 - **Ventana:** del día 1 al 6 del mes (decisión del 17-dic-2026). **Retardo** = la fecha de captura (hora del teléfono al guardar, en la zona del proyecto) es posterior al día 6. Se usa la hora de captura, no la de llegada al servidor (anti-meta 2).
-- **Checklist de arranque (motivo `INGRESO`):** cuando un equipo empieza en un proyecto a mitad de mes, el retardo se mide contra su primer día de trabajo (`project_teams.mobilized_on`), no contra el día 6: queda en tiempo si se captura ese mismo día. Si el proyecto no tiene esa fecha, se usa la regla del día 6.
+- **Checklist de arranque (motivo `INGRESO`):** cuando un equipo empieza en un proyecto a mitad de mes, el plazo es su primer día de trabajo en el proyecto si cae después del día 6: queda en tiempo si se captura a más tardar ese día. El primer día sale de `project_technicians.start_date`: el del técnico en EPP, y el más temprano de los integrantes del equipo en los formatos de equipo. Si no hay fecha, o cae en otro mes, se usa la regla del día 6. *(Decisión del diseñador: un ingreso del día 1 al 6 conserva el plazo del día 6.)*
 - **Cuerda:** la Inspección de cuerda cuenta como un checklist esperado más en SEG-01.
 - **A quién se marca:**
   - formatos de equipo (vehículo, extintor, botiquín, cuerda): **al equipo completo**;
@@ -180,7 +180,7 @@ Convenciones: `snake_case`, llaves `uuid` generadas en el teléfono (los reenví
 | signature_path | text | Sí | Storage |
 | captured_at | timestamptz | No | hora del teléfono al guardar: base del retardo |
 | capture_elapsed_ms, capture_boot_count | bigint, integer | No | como las fotos, para detectar reloj manipulado |
-| is_late | boolean | No | mensuales: captura posterior a `due_day` del periodo (con `INGRESO`, posterior a `project_teams.mobilized_on` si cae en el periodo); diarios: captura posterior a `due_time` de `report_date`; todo en la zona del proyecto |
+| is_late | boolean | No | mensuales: captura posterior a `due_day` del periodo (con `INGRESO`, posterior al mayor entre ese día y el primer día de trabajo, §5.2); diarios: captura posterior a `due_time` de `report_date`; todo en la zona del proyecto |
 | status | text | No | `ENTREGADA`, `DUPLICADA`; Reemplazo EPP: `PENDIENTE`, `APROBADA`, `RECHAZADA` |
 | verified_by, verified_at | uuid, timestamptz | Sí | verificación HSE en el portal |
 | voided, voided_at, voided_by | boolean, timestamptz, uuid | | anulación |
