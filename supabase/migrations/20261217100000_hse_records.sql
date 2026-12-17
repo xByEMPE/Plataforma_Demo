@@ -1,0 +1,398 @@
+-- Registros HSE de la app de campo (Task 1: base). Diseño: docs/superpowers/specs/2026-12-16-registros-hse-design.md (§5.2, §5.5, §6.1, §6.2, §6.5).
+-- 1) private.uuid_v5 (RFC 4122) y zona horaria del proyecto (projects_backoffice.time_zone).
+-- 2) Catálogo: hse_form_templates, hse_checklist_items. Artículos: hse_assets, hse_team_assets.
+-- 3) Entregas: hse_submissions, con las reglas en la base (trigger private.hse_submission_rules): campos por frecuencia,
+--    llave de duplicado (dedupe_key), retardo según la zona del proyecto, reloj sospechoso, "gana la captura más temprana"
+--    y quién puede aprobar/rechazar.
+-- Los detalles (respuestas, signos vitales, etc.) van en la migración siguiente y usan private.hse_can_write_submission.
+-- Requiere private.is_admin / private.can_write_project / public.update_updated_at_column / private.audit_row_change y
+-- las tablas public.projects_backoffice, project_teams, collaborators y vehicles (estructura Salvacon).
+-- Idempotente.
+SET LOCAL search_path = public;
+
+-- ============================== 1) Utilidades ==============================
+CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA extensions;
+
+-- UUID versión 5 (RFC 4122): SHA-1 de los 16 bytes del namespace + el nombre en UTF-8; 16 primeros bytes, versión 5, variante 10.
+-- Misma regla que ReportIds de la app (vind-campo-android): dos teléfonos sin red generan el mismo id para el mismo nombre.
+CREATE OR REPLACE FUNCTION private.uuid_v5(p_namespace uuid, p_name text) RETURNS uuid
+  LANGUAGE sql IMMUTABLE STRICT SET search_path TO ''
+AS $$
+  SELECT encode(
+           set_byte(set_byte(h, 6, (get_byte(h, 6) & 15) | 80), 8, (get_byte(h, 8) & 63) | 128),
+           'hex')::uuid
+  FROM (SELECT substring(extensions.digest(decode(replace(p_namespace::text, '-', ''), 'hex') || convert_to(p_name, 'UTF8'), 'sha1')
+                         FROM 1 FOR 16) AS h) s;
+$$;
+COMMENT ON FUNCTION private.uuid_v5(uuid, text) IS 'UUID versión 5 (RFC 4122). Namespace de la app: 0b1f3a00-feca-4360-8d1e-7a5e0b1f3a36 (ReportIds.NAMESPACE de vind-campo-android).';
+
+-- Un CHECK no admite subconsultas: la validación contra pg_timezone_names va en una función.
+CREATE OR REPLACE FUNCTION private.is_valid_time_zone(p_name text) RETURNS boolean
+  LANGUAGE sql STABLE SET search_path TO ''
+AS $$ SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_timezone_names WHERE name = p_name); $$;
+
+ALTER TABLE public.projects_backoffice ADD COLUMN IF NOT EXISTS time_zone text NOT NULL DEFAULT 'America/Mexico_City';
+ALTER TABLE public.projects_backoffice DROP CONSTRAINT IF EXISTS projects_backoffice_time_zone_valid;
+ALTER TABLE public.projects_backoffice ADD CONSTRAINT projects_backoffice_time_zone_valid
+  CHECK (private.is_valid_time_zone(time_zone));
+COMMENT ON COLUMN public.projects_backoffice.time_zone IS 'Zona horaria IANA del proyecto (pg_timezone_names): define el periodo y el retardo de los registros HSE';
+
+-- ============================== 2) Catálogo de formatos ==============================
+CREATE TABLE IF NOT EXISTS public.hse_form_templates (
+  id uuid PRIMARY KEY,
+  code text NOT NULL CHECK (code IN ('SIGNOS_VITALES', 'PLATICA', 'CABECERA', 'VEHICULO', 'EPP', 'EXTINTOR', 'BOTIQUIN', 'CUERDA', 'REEMPLAZO_EPP')),
+  version text NOT NULL,
+  official_code text,
+  title text NOT NULL,
+  frequency text NOT NULL CHECK (frequency IN ('DAILY', 'PER_TOWER', 'MONTHLY', 'ON_DEMAND')),
+  scope text NOT NULL CHECK (scope IN ('TEAM', 'PERSON')),
+  due_day smallint,
+  active boolean NOT NULL DEFAULT true,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT hse_form_templates_code_version_key UNIQUE (code, version),
+  CONSTRAINT hse_form_templates_due_day_monthly CHECK ((frequency = 'MONTHLY') = (due_day IS NOT NULL) AND (due_day IS NULL OR due_day BETWEEN 1 AND 28)));
+-- Solo una versión activa por formato.
+CREATE UNIQUE INDEX IF NOT EXISTS hse_form_templates_one_active_per_code ON public.hse_form_templates (code) WHERE active;
+COMMENT ON TABLE public.hse_form_templates IS 'Catálogo de formatos HSE, un renglón por formato y versión. Solo escribe service_role.';
+
+CREATE TABLE IF NOT EXISTS public.hse_checklist_items (
+  id uuid PRIMARY KEY,
+  template_id uuid NOT NULL REFERENCES public.hse_form_templates(id),
+  section text,
+  position integer NOT NULL,
+  item_code text NOT NULL,
+  label text NOT NULL,
+  answer_kind text NOT NULL CHECK (answer_kind IN ('OK_NOK_NA', 'BVRD_NA', 'OK_NOK', 'CHOICE', 'MULTI', 'TEXT')),
+  options jsonb,
+  asks_quantity boolean NOT NULL DEFAULT false,
+  asks_expiry boolean NOT NULL DEFAULT false,
+  asks_serial boolean NOT NULL DEFAULT false,
+  asks_dates boolean NOT NULL DEFAULT false,
+  asks_validity boolean NOT NULL DEFAULT false,
+  non_negotiable boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT hse_checklist_items_template_item_key UNIQUE (template_id, item_code));
+CREATE INDEX IF NOT EXISTS hse_checklist_items_template_idx ON public.hse_checklist_items (template_id, position);
+COMMENT ON TABLE public.hse_checklist_items IS 'Preguntas de cada lista de verificación HSE. Solo escribe service_role.';
+COMMENT ON COLUMN public.hse_checklist_items.item_code IS 'Estable entre versiones cuando la pregunta no cambia';
+COMMENT ON COLUMN public.hse_checklist_items.non_negotiable IS 'Punto NN del vehículo: con NO OK, aviso "no mover el vehículo"';
+
+-- ============================== 3) Artículos y su asignación ==============================
+CREATE TABLE IF NOT EXISTS public.hse_assets (
+  id uuid PRIMARY KEY,
+  kind text NOT NULL CHECK (kind IN ('VEHICULO', 'EXTINTOR', 'BOTIQUIN', 'CUERDA')),
+  vehicle_id uuid REFERENCES public.vehicles(id),
+  code text NOT NULL,
+  code_normalized text GENERATED ALWAYS AS (upper(regexp_replace(code, '[[:space:]-]', '', 'g'))) STORED,
+  description text,
+  active boolean NOT NULL DEFAULT true,
+  voided boolean NOT NULL DEFAULT false,
+  voided_at timestamptz,
+  voided_by uuid,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT hse_assets_vehicle_only_vehiculo CHECK (vehicle_id IS NULL OR kind = 'VEHICULO'),
+  CONSTRAINT hse_assets_code_not_empty CHECK (upper(regexp_replace(code, '[[:space:]-]', '', 'g')) <> ''),
+  CONSTRAINT hse_assets_void_needs_timestamp CHECK (NOT voided OR voided_at IS NOT NULL));
+CREATE UNIQUE INDEX IF NOT EXISTS hse_assets_kind_code_normalized_key ON public.hse_assets (kind, code_normalized);
+COMMENT ON TABLE public.hse_assets IS 'Artículos inspeccionados cada mes (vehículo, extintor, botiquín, cuerda). id = UUIDv5(kind, code_normalized) con el namespace de la app, así dos teléfonos sin red generan el mismo id.';
+COMMENT ON COLUMN public.hse_assets.code IS 'Placas del vehículo, código del extintor o botiquín, serie de la cuerda, como la escribió el técnico';
+COMMENT ON COLUMN public.hse_assets.code_normalized IS 'code en mayúsculas, sin espacios ni guiones (generada)';
+
+CREATE TABLE IF NOT EXISTS public.hse_team_assets (
+  id uuid PRIMARY KEY,
+  team_id uuid NOT NULL REFERENCES public.project_teams(id),
+  asset_id uuid NOT NULL REFERENCES public.hse_assets(id),
+  valid_from date,
+  valid_to date,
+  voided boolean NOT NULL DEFAULT false,
+  voided_at timestamptz,
+  voided_by uuid,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT hse_team_assets_valid_range CHECK (valid_to IS NULL OR valid_from IS NULL OR valid_to >= valid_from),
+  CONSTRAINT hse_team_assets_void_needs_timestamp CHECK (NOT voided OR voided_at IS NOT NULL));
+CREATE INDEX IF NOT EXISTS hse_team_assets_team_idx ON public.hse_team_assets (team_id);
+CREATE INDEX IF NOT EXISTS hse_team_assets_asset_idx ON public.hse_team_assets (asset_id);
+COMMENT ON TABLE public.hse_team_assets IS 'Artículos que el portal asigna a cada equipo (los esperados cada mes). Mientras esté vacía, se espera uno de cada tipo.';
+
+-- ============================== 4) Entregas ==============================
+CREATE TABLE IF NOT EXISTS public.hse_submissions (
+  id uuid PRIMARY KEY,
+  template_id uuid NOT NULL REFERENCES public.hse_form_templates(id),
+  project_id uuid NOT NULL REFERENCES public.projects_backoffice(id),
+  team_id uuid REFERENCES public.project_teams(id),
+  collaborator_id uuid REFERENCES public.collaborators(id),
+  report_id uuid,
+  report_date date,
+  turbine_id uuid,
+  period date,
+  asset_id uuid REFERENCES public.hse_assets(id),
+  reason text CHECK (reason IS NULL OR reason IN ('INGRESO', 'RUTINARIA', 'EXTRAORDINARIA')),
+  comments text,
+  verdict text CHECK (verdict IS NULL OR verdict IN ('APTO', 'NO_APTO')),
+  not_applicable boolean NOT NULL DEFAULT false,
+  submitted_by uuid NOT NULL,
+  signer_name text NOT NULL,
+  signature_path text,
+  captured_at timestamptz NOT NULL,
+  capture_elapsed_ms bigint NOT NULL,
+  capture_boot_count integer NOT NULL,
+  is_late boolean NOT NULL DEFAULT false,
+  clock_suspect boolean NOT NULL DEFAULT false,
+  status text NOT NULL DEFAULT 'ENTREGADA' CHECK (status IN ('ENTREGADA', 'DUPLICADA', 'PENDIENTE', 'APROBADA', 'RECHAZADA')),
+  verified_by uuid,
+  verified_at timestamptz,
+  dedupe_key text,
+  created_by uuid DEFAULT auth.uid(),
+  voided boolean NOT NULL DEFAULT false,
+  voided_at timestamptz,
+  voided_by uuid,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT hse_submissions_void_needs_timestamp CHECK (NOT voided OR voided_at IS NOT NULL));
+
+COMMENT ON TABLE public.hse_submissions IS 'Entrega de un formato HSE desde la app de campo. Las reglas (campos por frecuencia, retardo, duplicados, aprobación) las aplica el trigger private.hse_submission_rules. No se borra: se anula (voided).';
+COMMENT ON COLUMN public.hse_submissions.report_id IS 'Reporte diario de la app (daily_reports.id; tabla del lado de la app, sin FK en esta base). Se llena cuando el teléfono lo conoce';
+COMMENT ON COLUMN public.hse_submissions.turbine_id IS 'Aerogenerador de la cabecera (wind_turbines.id de la app; sin FK en esta base)';
+COMMENT ON COLUMN public.hse_submissions.report_date IS 'Día del registro diario, en la zona horaria del proyecto';
+COMMENT ON COLUMN public.hse_submissions.period IS 'Primer día del mes (formatos mensuales)';
+COMMENT ON COLUMN public.hse_submissions.submitted_by IS 'auth.users.id de quien la llenó (sin FK: el teléfono lo manda tal cual)';
+COMMENT ON COLUMN public.hse_submissions.captured_at IS 'Hora del teléfono al guardar: base del retardo (no la de llegada al servidor)';
+COMMENT ON COLUMN public.hse_submissions.is_late IS 'Lo escribe el trigger: captura posterior a due_day del periodo, en la zona del proyecto (solo mensuales)';
+COMMENT ON COLUMN public.hse_submissions.clock_suspect IS 'Reloj del teléfono dudoso (captured_at en el futuro, o marcado por la app según capture_elapsed_ms / capture_boot_count). HSE lo revisa; no se rechaza';
+COMMENT ON COLUMN public.hse_submissions.dedupe_key IS 'Llave de cierre (la calcula el trigger): una sola ENTREGADA por llave. NULL en EXTRAORDINARIA y ON_DEMAND';
+COMMENT ON COLUMN public.hse_submissions.created_by IS 'Usuario autenticado que insertó la fila (la fija el trigger)';
+COMMENT ON COLUMN public.hse_submissions.verified_by IS 'Staff que aprobó o rechazó (Reemplazo EPP); lo llena el trigger';
+
+-- Una sola ENTREGADA vigente por llave (sustituye a los tres índices parciales del diseño: la llave ya trae el tipo de formato).
+CREATE UNIQUE INDEX IF NOT EXISTS hse_submissions_dedupe_key_entregada
+  ON public.hse_submissions (dedupe_key) WHERE status = 'ENTREGADA' AND NOT voided AND dedupe_key IS NOT NULL;
+CREATE INDEX IF NOT EXISTS hse_submissions_project_idx ON public.hse_submissions (project_id);
+CREATE INDEX IF NOT EXISTS hse_submissions_team_idx ON public.hse_submissions (team_id);
+CREATE INDEX IF NOT EXISTS hse_submissions_period_idx ON public.hse_submissions (period);
+CREATE INDEX IF NOT EXISTS hse_submissions_collaborator_idx ON public.hse_submissions (collaborator_id);
+
+-- ============================== 5) Reglas de las entregas ==============================
+-- BEFORE INSERT OR UPDATE. SECURITY DEFINER: lee plantilla y proyecto, y demota la entrega anterior, sin depender del RLS del que llama.
+-- Aprobar/rechazar: solo private.is_admin() (management/dev), o llamadores sin sesión de usuario (postgres/service_role: auth.uid() nulo).
+-- private.is_staff() NO sirve para esto: en esta base incluye al rol technician.
+CREATE OR REPLACE FUNCTION private.hse_submission_rules() RETURNS trigger
+  LANGUAGE plpgsql SECURITY DEFINER SET search_path TO ''
+AS $$
+DECLARE
+  t record;
+  v_tz text;
+  v_uid uuid := auth.uid();
+  v_may_verify boolean;
+  v_exist record;
+  v_missing text;
+BEGIN
+  -- Demotion interna (ENTREGADA -> DUPLICADA) hecha por este mismo trigger sobre la entrega anterior: no se vuelve a evaluar.
+  IF TG_OP = 'UPDATE' AND pg_trigger_depth() > 1 AND OLD.status = 'ENTREGADA' AND NEW.status = 'DUPLICADA' THEN
+    RETURN NEW;
+  END IF;
+
+  -- 1) Plantilla
+  SELECT * INTO t FROM public.hse_form_templates WHERE id = NEW.template_id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'hse_submissions: la plantilla % no existe', NEW.template_id USING ERRCODE = '23503';
+  END IF;
+
+  -- 2) Campos según frecuencia y alcance
+  v_missing := CASE
+    WHEN t.frequency = 'DAILY' AND NEW.team_id IS NULL THEN 'team_id'
+    WHEN t.frequency = 'DAILY' AND NEW.report_date IS NULL THEN 'report_date'
+    WHEN t.frequency = 'PER_TOWER' AND NEW.team_id IS NULL THEN 'team_id'
+    WHEN t.frequency = 'PER_TOWER' AND NEW.report_date IS NULL THEN 'report_date'
+    WHEN t.frequency = 'PER_TOWER' AND NEW.turbine_id IS NULL THEN 'turbine_id'
+    WHEN t.frequency = 'MONTHLY' AND NEW.period IS NULL THEN 'period'
+    WHEN t.frequency = 'MONTHLY' AND t.scope = 'TEAM' AND NEW.team_id IS NULL THEN 'team_id'
+    WHEN t.frequency = 'MONTHLY' AND t.scope = 'TEAM' AND NEW.asset_id IS NULL THEN 'asset_id'
+    WHEN t.frequency = 'MONTHLY' AND t.scope = 'PERSON' AND NEW.collaborator_id IS NULL THEN 'collaborator_id'
+    WHEN t.frequency = 'ON_DEMAND' AND NEW.collaborator_id IS NULL THEN 'collaborator_id'
+  END;
+  IF v_missing IS NOT NULL THEN
+    RAISE EXCEPTION 'hse_submissions: el formato % (%/%) exige %', t.code, t.frequency, t.scope, v_missing USING ERRCODE = '23514';
+  END IF;
+  IF NEW.period IS NOT NULL AND NEW.period <> date_trunc('month', NEW.period)::date THEN
+    RAISE EXCEPTION 'hse_submissions: period % debe ser el primer día del mes', NEW.period USING ERRCODE = '23514';
+  END IF;
+
+  -- 3) Llave de duplicado
+  NEW.dedupe_key := CASE
+    WHEN NEW.reason = 'EXTRAORDINARIA' OR t.frequency = 'ON_DEMAND' THEN NULL
+    WHEN t.frequency = 'DAILY' THEN 'D|' || NEW.team_id::text || '|' || NEW.report_date::text || '|' || NEW.template_id::text
+    WHEN t.frequency = 'PER_TOWER' THEN 'T|' || NEW.team_id::text || '|' || NEW.report_date::text || '|' || NEW.turbine_id::text
+    WHEN t.scope = 'TEAM' THEN 'M|' || NEW.team_id::text || '|' || NEW.template_id::text || '|' || NEW.period::text || '|' || NEW.asset_id::text
+    ELSE 'P|' || NEW.collaborator_id::text || '|' || NEW.template_id::text || '|' || NEW.period::text
+  END;
+
+  -- 4) Retardo: solo mensuales, con la fecha local de captura en la zona del proyecto
+  IF t.frequency = 'MONTHLY' THEN
+    SELECT time_zone INTO v_tz FROM public.projects_backoffice WHERE id = NEW.project_id;
+    NEW.is_late := (NEW.captured_at AT TIME ZONE coalesce(v_tz, 'America/Mexico_City'))::date > NEW.period + (t.due_day - 1);
+  ELSE
+    NEW.is_late := false;
+  END IF;
+
+  -- 5) Reloj sospechoso (la app también puede marcarlo)
+  NEW.clock_suspect := NEW.clock_suspect OR NEW.captured_at > now() + interval '10 minutes';
+
+  -- Autor: con sesión de usuario no se puede falsear
+  IF TG_OP = 'INSERT' THEN
+    IF v_uid IS NOT NULL THEN NEW.created_by := v_uid; END IF;
+  ELSE
+    NEW.created_by := OLD.created_by;
+  END IF;
+
+  -- 7a) Aprobar / rechazar: solo staff (o sin sesión de usuario); deja quién y cuándo
+  v_may_verify := v_uid IS NULL OR private.is_admin();
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.status IN ('APROBADA', 'RECHAZADA') AND NOT v_may_verify THEN
+      RAISE EXCEPTION 'hse_submissions: solo staff puede crear una entrega APROBADA o RECHAZADA' USING ERRCODE = '42501';
+    END IF;
+  ELSIF NEW.status IS DISTINCT FROM OLD.status AND NEW.status IN ('APROBADA', 'RECHAZADA') THEN
+    IF NOT v_may_verify THEN
+      RAISE EXCEPTION 'hse_submissions: solo staff puede aprobar o rechazar' USING ERRCODE = '42501';
+    END IF;
+    NEW.verified_by := coalesce(v_uid, NEW.verified_by);
+    NEW.verified_at := now();
+  ELSIF NOT v_may_verify THEN
+    NEW.verified_by := OLD.verified_by;
+    NEW.verified_at := OLD.verified_at;
+  END IF;
+
+  -- 6) y 7b) Estado: duplicados (solo INSERT) y estados permitidos por frecuencia
+  IF t.frequency = 'ON_DEMAND' THEN
+    IF TG_OP = 'INSERT' THEN
+      IF NOT (NEW.status IN ('APROBADA', 'RECHAZADA') AND v_may_verify) THEN NEW.status := 'PENDIENTE'; END IF;
+    ELSIF NEW.status NOT IN ('PENDIENTE', 'APROBADA', 'RECHAZADA') THEN
+      RAISE EXCEPTION 'hse_submissions: estado % no válido para %', NEW.status, t.code USING ERRCODE = '23514';
+    END IF;
+  ELSIF TG_OP = 'INSERT' THEN
+    NEW.status := 'ENTREGADA';
+    IF NEW.dedupe_key IS NOT NULL AND NOT NEW.voided THEN
+      PERFORM pg_advisory_xact_lock(hashtextextended(NEW.dedupe_key, 0));
+      SELECT id, captured_at INTO v_exist FROM public.hse_submissions
+        WHERE dedupe_key = NEW.dedupe_key AND status = 'ENTREGADA' AND NOT voided
+        FOR UPDATE;
+      IF FOUND THEN
+        IF v_exist.captured_at > NEW.captured_at THEN
+          -- La nueva es más temprana: la anterior pasa a DUPLICADA (no se pierde) y la nueva entra ENTREGADA.
+          UPDATE public.hse_submissions SET status = 'DUPLICADA' WHERE id = v_exist.id;
+        ELSE
+          NEW.status := 'DUPLICADA';
+        END IF;
+      END IF;
+    END IF;
+  ELSIF NEW.status NOT IN ('ENTREGADA', 'DUPLICADA') THEN
+    RAISE EXCEPTION 'hse_submissions: estado % no válido para %', NEW.status, t.code USING ERRCODE = '23514';
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+REVOKE ALL ON FUNCTION private.hse_submission_rules() FROM PUBLIC;
+
+DROP TRIGGER IF EXISTS hse_submissions_rules ON public.hse_submissions;
+CREATE TRIGGER hse_submissions_rules BEFORE INSERT OR UPDATE ON public.hse_submissions
+  FOR EACH ROW EXECUTE FUNCTION private.hse_submission_rules();
+
+-- ¿Puede quien llama escribir sobre esta entrega? (la entrega existe, no está anulada y tiene permiso de escritura en su proyecto).
+-- La usan las políticas de las tablas de detalle (migración siguiente).
+CREATE OR REPLACE FUNCTION private.hse_can_write_submission(p_submission_id uuid) RETURNS boolean
+  LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO ''
+AS $$
+  SELECT EXISTS (SELECT 1 FROM public.hse_submissions s
+                 WHERE s.id = p_submission_id AND NOT s.voided AND private.can_write_project(s.project_id));
+$$;
+REVOKE ALL ON FUNCTION private.hse_can_write_submission(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION private.hse_can_write_submission(uuid) TO authenticated, service_role;
+
+-- ============================== 6) RLS y permisos ==============================
+ALTER TABLE public.hse_form_templates ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.hse_checklist_items ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.hse_assets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.hse_team_assets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.hse_submissions ENABLE ROW LEVEL SECURITY;
+
+-- Catálogo: lectura para todo authenticated; sin políticas de escritura (service_role salta el RLS).
+DROP POLICY IF EXISTS hse_form_templates_select ON public.hse_form_templates;
+CREATE POLICY hse_form_templates_select ON public.hse_form_templates FOR SELECT TO authenticated USING (true);
+DROP POLICY IF EXISTS hse_checklist_items_select ON public.hse_checklist_items;
+CREATE POLICY hse_checklist_items_select ON public.hse_checklist_items FOR SELECT TO authenticated USING (true);
+
+-- Artículos: cualquier authenticated los ve y los crea (el técnico los da de alta al llenar el formato); editar es del portal (is_admin).
+DROP POLICY IF EXISTS hse_assets_select ON public.hse_assets;
+CREATE POLICY hse_assets_select ON public.hse_assets FOR SELECT TO authenticated USING (true);
+DROP POLICY IF EXISTS hse_assets_insert ON public.hse_assets;
+CREATE POLICY hse_assets_insert ON public.hse_assets FOR INSERT TO authenticated WITH CHECK (true);
+DROP POLICY IF EXISTS hse_assets_update ON public.hse_assets;
+CREATE POLICY hse_assets_update ON public.hse_assets FOR UPDATE TO authenticated
+  USING ((SELECT private.is_admin())) WITH CHECK ((SELECT private.is_admin()));
+
+DROP POLICY IF EXISTS hse_team_assets_select ON public.hse_team_assets;
+CREATE POLICY hse_team_assets_select ON public.hse_team_assets FOR SELECT TO authenticated USING (true);
+DROP POLICY IF EXISTS hse_team_assets_insert ON public.hse_team_assets;
+CREATE POLICY hse_team_assets_insert ON public.hse_team_assets FOR INSERT TO authenticated WITH CHECK ((SELECT private.is_admin()));
+DROP POLICY IF EXISTS hse_team_assets_update ON public.hse_team_assets;
+CREATE POLICY hse_team_assets_update ON public.hse_team_assets FOR UPDATE TO authenticated
+  USING ((SELECT private.is_admin())) WITH CHECK ((SELECT private.is_admin()));
+
+-- Entregas: private.can_write_project ya incluye a management/dev (private.is_admin), que leen y aprueban todo.
+-- No se usa private.is_staff(): en esta base incluye al rol technician y dejaría leer todos los proyectos.
+DROP POLICY IF EXISTS hse_submissions_select ON public.hse_submissions;
+CREATE POLICY hse_submissions_select ON public.hse_submissions FOR SELECT TO authenticated
+  USING ((SELECT private.can_write_project(project_id)));
+DROP POLICY IF EXISTS hse_submissions_insert ON public.hse_submissions;
+CREATE POLICY hse_submissions_insert ON public.hse_submissions FOR INSERT TO authenticated
+  WITH CHECK ((SELECT private.can_write_project(project_id)));
+DROP POLICY IF EXISTS hse_submissions_update ON public.hse_submissions;
+CREATE POLICY hse_submissions_update ON public.hse_submissions FOR UPDATE TO authenticated
+  USING ((SELECT private.can_write_project(project_id)))
+  WITH CHECK ((SELECT private.can_write_project(project_id)));
+
+REVOKE ALL ON public.hse_form_templates, public.hse_checklist_items, public.hse_assets, public.hse_team_assets, public.hse_submissions FROM anon;
+REVOKE ALL ON public.hse_form_templates, public.hse_checklist_items, public.hse_assets, public.hse_team_assets, public.hse_submissions FROM authenticated;
+GRANT SELECT ON public.hse_form_templates, public.hse_checklist_items TO authenticated;
+GRANT SELECT, INSERT, UPDATE ON public.hse_assets, public.hse_team_assets, public.hse_submissions TO authenticated;
+GRANT ALL ON public.hse_form_templates, public.hse_checklist_items, public.hse_assets, public.hse_team_assets, public.hse_submissions TO service_role;
+
+-- ============================== 7) updated_at y auditoría ==============================
+DROP TRIGGER IF EXISTS update_hse_form_templates_modtime ON public.hse_form_templates;
+CREATE TRIGGER update_hse_form_templates_modtime BEFORE UPDATE ON public.hse_form_templates
+  FOR EACH ROW EXECUTE FUNCTION public.update_updated_at_column();
+DROP TRIGGER IF EXISTS audit_capture_row_changes ON public.hse_form_templates;
+CREATE TRIGGER audit_capture_row_changes AFTER INSERT OR UPDATE OR DELETE ON public.hse_form_templates
+  FOR EACH ROW EXECUTE FUNCTION private.audit_row_change();
+
+DROP TRIGGER IF EXISTS update_hse_checklist_items_modtime ON public.hse_checklist_items;
+CREATE TRIGGER update_hse_checklist_items_modtime BEFORE UPDATE ON public.hse_checklist_items
+  FOR EACH ROW EXECUTE FUNCTION public.update_updated_at_column();
+DROP TRIGGER IF EXISTS audit_capture_row_changes ON public.hse_checklist_items;
+CREATE TRIGGER audit_capture_row_changes AFTER INSERT OR UPDATE OR DELETE ON public.hse_checklist_items
+  FOR EACH ROW EXECUTE FUNCTION private.audit_row_change();
+
+DROP TRIGGER IF EXISTS update_hse_assets_modtime ON public.hse_assets;
+CREATE TRIGGER update_hse_assets_modtime BEFORE UPDATE ON public.hse_assets
+  FOR EACH ROW EXECUTE FUNCTION public.update_updated_at_column();
+DROP TRIGGER IF EXISTS audit_capture_row_changes ON public.hse_assets;
+CREATE TRIGGER audit_capture_row_changes AFTER INSERT OR UPDATE OR DELETE ON public.hse_assets
+  FOR EACH ROW EXECUTE FUNCTION private.audit_row_change();
+
+DROP TRIGGER IF EXISTS update_hse_team_assets_modtime ON public.hse_team_assets;
+CREATE TRIGGER update_hse_team_assets_modtime BEFORE UPDATE ON public.hse_team_assets
+  FOR EACH ROW EXECUTE FUNCTION public.update_updated_at_column();
+DROP TRIGGER IF EXISTS audit_capture_row_changes ON public.hse_team_assets;
+CREATE TRIGGER audit_capture_row_changes AFTER INSERT OR UPDATE OR DELETE ON public.hse_team_assets
+  FOR EACH ROW EXECUTE FUNCTION private.audit_row_change();
+
+DROP TRIGGER IF EXISTS update_hse_submissions_modtime ON public.hse_submissions;
+CREATE TRIGGER update_hse_submissions_modtime BEFORE UPDATE ON public.hse_submissions
+  FOR EACH ROW EXECUTE FUNCTION public.update_updated_at_column();
+DROP TRIGGER IF EXISTS audit_capture_row_changes ON public.hse_submissions;
+CREATE TRIGGER audit_capture_row_changes AFTER INSERT OR UPDATE OR DELETE ON public.hse_submissions
+  FOR EACH ROW EXECUTE FUNCTION private.audit_row_change();
