@@ -190,15 +190,41 @@ DECLARE
   v_exist record;
   v_missing text;
 BEGIN
-  -- Demotion interna (ENTREGADA -> DUPLICADA) hecha por este mismo trigger sobre la entrega anterior: no se vuelve a evaluar.
-  IF TG_OP = 'UPDATE' AND pg_trigger_depth() > 1 AND OLD.status = 'ENTREGADA' AND NEW.status = 'DUPLICADA' THEN
+  -- Reintento de la app (INSERT ... ON CONFLICT (id) DO NOTHING): si el id ya existe no se toca nada ni se demota a nadie.
+  IF TG_OP = 'INSERT' AND EXISTS (SELECT 1 FROM public.hse_submissions WHERE id = NEW.id) THEN
     RETURN NEW;
+  END IF;
+
+  -- Demotion interna (ENTREGADA -> DUPLICADA) hecha por este mismo trigger sobre la entrega anterior (bandera local a la transacción).
+  -- Solo cambia status: cualquier otra columna que alguien intentara cambiar con la bandera puesta se descarta.
+  IF TG_OP = 'UPDATE' AND coalesce(current_setting('hse.demoting', true), '') = 'on'
+     AND OLD.status = 'ENTREGADA' AND NEW.status = 'DUPLICADA' THEN
+    NEW := OLD;
+    NEW.status := 'DUPLICADA';
+    RETURN NEW;
+  END IF;
+
+  v_may_verify := v_uid IS NULL OR private.is_admin();
+
+  -- Quien no es staff (con sesión de usuario) solo corrige estas columnas; el resto de la fila queda como la dejó el servidor.
+  -- updated_at se excluye porque lo fija el trigger update_updated_at_column. Error: 42501.
+  IF TG_OP = 'UPDATE' AND NOT v_may_verify
+     AND (to_jsonb(NEW) - ARRAY['comments', 'verdict', 'not_applicable', 'signer_name', 'signature_path', 'report_id', 'updated_at'])
+         IS DISTINCT FROM
+         (to_jsonb(OLD) - ARRAY['comments', 'verdict', 'not_applicable', 'signer_name', 'signature_path', 'report_id', 'updated_at']) THEN
+    RAISE EXCEPTION 'hse_submissions: solo staff puede cambiar columnas distintas de comments, verdict, not_applicable, signer_name, signature_path y report_id'
+      USING ERRCODE = '42501';
   END IF;
 
   -- 1) Plantilla
   SELECT * INTO t FROM public.hse_form_templates WHERE id = NEW.template_id;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'hse_submissions: la plantilla % no existe', NEW.template_id USING ERRCODE = '23503';
+  END IF;
+
+  -- El equipo debe ser del proyecto de la entrega (este trigger demota entregas ajenas con permisos del dueño: no se confía en el RLS).
+  IF NEW.team_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.project_teams WHERE id = NEW.team_id AND project_id = NEW.project_id) THEN
+    RAISE EXCEPTION 'hse_submissions: el equipo % no pertenece al proyecto %', NEW.team_id, NEW.project_id USING ERRCODE = '23514';
   END IF;
 
   -- 2) Campos según frecuencia y alcance
@@ -211,6 +237,7 @@ BEGIN
     WHEN t.frequency = 'MONTHLY' AND NEW.period IS NULL THEN 'period'
     WHEN t.frequency = 'MONTHLY' AND t.scope = 'TEAM' AND NEW.team_id IS NULL THEN 'team_id'
     WHEN t.frequency = 'MONTHLY' AND t.scope = 'TEAM' AND NEW.asset_id IS NULL THEN 'asset_id'
+    WHEN t.frequency = 'MONTHLY' AND t.scope = 'PERSON' AND NEW.team_id IS NULL THEN 'team_id'
     WHEN t.frequency = 'MONTHLY' AND t.scope = 'PERSON' AND NEW.collaborator_id IS NULL THEN 'collaborator_id'
     WHEN t.frequency = 'ON_DEMAND' AND NEW.collaborator_id IS NULL THEN 'collaborator_id'
   END;
@@ -239,7 +266,9 @@ BEGIN
   END IF;
 
   -- 5) Reloj sospechoso (la app también puede marcarlo)
-  NEW.clock_suspect := NEW.clock_suspect OR NEW.captured_at > now() + interval '10 minutes';
+  -- Pegajoso: en UPDATE nadie lo apaga (HSE lo revisa en el portal).
+  NEW.clock_suspect := NEW.clock_suspect OR NEW.captured_at > now() + interval '10 minutes'
+                       OR (TG_OP = 'UPDATE' AND OLD.clock_suspect);
 
   -- Autor: con sesión de usuario no se puede falsear
   IF TG_OP = 'INSERT' THEN
@@ -249,10 +278,13 @@ BEGIN
   END IF;
 
   -- 7a) Aprobar / rechazar: solo staff (o sin sesión de usuario); deja quién y cuándo
-  v_may_verify := v_uid IS NULL OR private.is_admin();
   IF TG_OP = 'INSERT' THEN
-    IF NEW.status IN ('APROBADA', 'RECHAZADA') AND NOT v_may_verify THEN
-      RAISE EXCEPTION 'hse_submissions: solo staff puede crear una entrega APROBADA o RECHAZADA' USING ERRCODE = '42501';
+    IF NOT v_may_verify THEN
+      IF NEW.status IN ('APROBADA', 'RECHAZADA') THEN
+        RAISE EXCEPTION 'hse_submissions: solo staff puede crear una entrega APROBADA o RECHAZADA' USING ERRCODE = '42501';
+      END IF;
+      NEW.verified_by := NULL;
+      NEW.verified_at := NULL;
     END IF;
   ELSIF NEW.status IS DISTINCT FROM OLD.status AND NEW.status IN ('APROBADA', 'RECHAZADA') THEN
     IF NOT v_may_verify THEN
@@ -260,9 +292,12 @@ BEGIN
     END IF;
     NEW.verified_by := coalesce(v_uid, NEW.verified_by);
     NEW.verified_at := now();
-  ELSIF NOT v_may_verify THEN
-    NEW.verified_by := OLD.verified_by;
-    NEW.verified_at := OLD.verified_at;
+  END IF;
+
+  -- Anulación (solo llega aquí staff o sin sesión): quién y cuándo
+  IF TG_OP = 'UPDATE' AND NEW.voided AND NOT OLD.voided THEN
+    NEW.voided_by := coalesce(v_uid, NEW.voided_by);
+    NEW.voided_at := coalesce(NEW.voided_at, now());
   END IF;
 
   -- 6) y 7b) Estado: duplicados (solo INSERT) y estados permitidos por frecuencia
@@ -282,7 +317,9 @@ BEGIN
       IF FOUND THEN
         IF v_exist.captured_at > NEW.captured_at THEN
           -- La nueva es más temprana: la anterior pasa a DUPLICADA (no se pierde) y la nueva entra ENTREGADA.
+          PERFORM set_config('hse.demoting', 'on', true);
           UPDATE public.hse_submissions SET status = 'DUPLICADA' WHERE id = v_exist.id;
+          PERFORM set_config('hse.demoting', 'off', true);
         ELSE
           NEW.status := 'DUPLICADA';
         END IF;
@@ -312,6 +349,18 @@ $$;
 REVOKE ALL ON FUNCTION private.hse_can_write_submission(uuid) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION private.hse_can_write_submission(uuid) TO authenticated, service_role;
 
+-- ¿Es integrante de algún equipo de campo (técnico con permiso de escritura en algún proyecto) o admin? Puede dar de alta artículos.
+-- Usa private.can_write_project para copiar su criterio (rol técnico/service_ai activo + project_access), sea cual sea su origen.
+CREATE OR REPLACE FUNCTION private.hse_is_team_member() RETURNS boolean
+  LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO ''
+AS $$
+  SELECT private.is_admin()
+    OR EXISTS (SELECT 1 FROM public.project_access pa
+               WHERE pa.user_id = (SELECT auth.uid()) AND private.can_write_project(pa.project_id));
+$$;
+REVOKE ALL ON FUNCTION private.hse_is_team_member() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION private.hse_is_team_member() TO authenticated, service_role;
+
 -- ============================== 6) RLS y permisos ==============================
 ALTER TABLE public.hse_form_templates ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.hse_checklist_items ENABLE ROW LEVEL SECURITY;
@@ -325,11 +374,12 @@ CREATE POLICY hse_form_templates_select ON public.hse_form_templates FOR SELECT 
 DROP POLICY IF EXISTS hse_checklist_items_select ON public.hse_checklist_items;
 CREATE POLICY hse_checklist_items_select ON public.hse_checklist_items FOR SELECT TO authenticated USING (true);
 
--- Artículos: cualquier authenticated los ve y los crea (el técnico los da de alta al llenar el formato); editar es del portal (is_admin).
+-- Artículos: cualquier authenticated los ve; los crean los integrantes de equipos de campo (el técnico los da de alta al llenar el formato)
+-- y admin; editar es del portal (is_admin).
 DROP POLICY IF EXISTS hse_assets_select ON public.hse_assets;
 CREATE POLICY hse_assets_select ON public.hse_assets FOR SELECT TO authenticated USING (true);
 DROP POLICY IF EXISTS hse_assets_insert ON public.hse_assets;
-CREATE POLICY hse_assets_insert ON public.hse_assets FOR INSERT TO authenticated WITH CHECK (true);
+CREATE POLICY hse_assets_insert ON public.hse_assets FOR INSERT TO authenticated WITH CHECK ((SELECT private.hse_is_team_member()));
 DROP POLICY IF EXISTS hse_assets_update ON public.hse_assets;
 CREATE POLICY hse_assets_update ON public.hse_assets FOR UPDATE TO authenticated
   USING ((SELECT private.is_admin())) WITH CHECK ((SELECT private.is_admin()));

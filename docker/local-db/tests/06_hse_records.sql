@@ -10,13 +10,15 @@ INSERT INTO auth.users (instance_id, id, aud, role, email, encrypted_password, e
 VALUES
   ('00000000-0000-0000-0000-000000000000', 'ee000000-0000-4000-8000-00000000000a', 'authenticated', 'authenticated', 'tec.a.hse@example.com',  '', now(), '{}', '{}', now(), now()),
   ('00000000-0000-0000-0000-000000000000', 'ee000000-0000-4000-8000-00000000000b', 'authenticated', 'authenticated', 'tec.b.hse@example.com',  '', now(), '{}', '{}', now(), now()),
-  ('00000000-0000-0000-0000-000000000000', 'ee000000-0000-4000-8000-00000000000c', 'authenticated', 'authenticated', 'staff.hse@example.com',  '', now(), '{}', '{}', now(), now())
+  ('00000000-0000-0000-0000-000000000000', 'ee000000-0000-4000-8000-00000000000c', 'authenticated', 'authenticated', 'staff.hse@example.com',  '', now(), '{}', '{}', now(), now()),
+  ('00000000-0000-0000-0000-000000000000', 'ee000000-0000-4000-8000-00000000000d', 'authenticated', 'authenticated', 'cli.hse@example.com',    '', now(), '{}', '{}', now(), now())
 ON CONFLICT DO NOTHING;
 
 INSERT INTO public.user_profiles (id, email, full_name, role, sub_role, is_active) VALUES
   ('ee000000-0000-4000-8000-00000000000a', 'tec.a.hse@example.com', 'Técnico A HSE', 'technician', NULL,             true),
   ('ee000000-0000-4000-8000-00000000000b', 'tec.b.hse@example.com', 'Técnico B HSE', 'technician', NULL,             true),
-  ('ee000000-0000-4000-8000-00000000000c', 'staff.hse@example.com', 'Staff HSE',     'management', 'administrative', true)
+  ('ee000000-0000-4000-8000-00000000000c', 'staff.hse@example.com', 'Staff HSE',     'management', 'administrative', true),
+  ('ee000000-0000-4000-8000-00000000000d', 'cli.hse@example.com',   'Cliente HSE',   'client',     NULL,             true)
 ON CONFLICT (id) DO UPDATE SET role = EXCLUDED.role, sub_role = EXCLUDED.sub_role, is_active = EXCLUDED.is_active;
 
 -- Proyecto 1 (técnico A, zona México), proyecto 2 (técnico B), proyecto 3 (zona Tijuana, técnico A)
@@ -150,7 +152,8 @@ BEGIN
     ('mensual equipo sin asset_id',    format($q$SELECT pg_temp.ins('ee000000-0000-4000-8000-0000000000e1', %L, now(), %L, '2026-12-01')$q$, c_p1, c_t1)),
     ('diario sin report_date',         format($q$SELECT pg_temp.ins('ee000000-0000-4000-8000-0000000000e3', %L, now(), %L)$q$, c_p1, c_t1)),
     ('torre sin turbine_id',           format($q$SELECT pg_temp.ins('ee000000-0000-4000-8000-0000000000e4', %L, now(), %L, NULL, NULL, NULL, '2026-12-03')$q$, c_p1, c_t1)),
-    ('mensual persona sin collaborator', format($q$SELECT pg_temp.ins('ee000000-0000-4000-8000-0000000000e2', %L, now(), NULL, '2026-12-01')$q$, c_p1)),
+    ('mensual persona sin collaborator', format($q$SELECT pg_temp.ins('ee000000-0000-4000-8000-0000000000e2', %L, now(), %L, '2026-12-01')$q$, c_p1, c_t1)),
+    ('mensual persona sin team_id',    format($q$SELECT pg_temp.ins('ee000000-0000-4000-8000-0000000000e2', %L, now(), NULL, '2026-12-01', NULL, NULL, NULL, NULL, 'ee000000-0000-4000-8000-0000000000c1')$q$, c_p1)),
     ('period no es día 1',             format($q$SELECT pg_temp.ins('ee000000-0000-4000-8000-0000000000e1', %L, now(), %L, '2026-12-02', %L)$q$, c_p1, c_t1, c_ex))
   ) AS t(caso, sql) LOOP
     v := pg_temp.as_user(r.sql, c_a::uuid, 'tec.a.hse@example.com');
@@ -293,7 +296,8 @@ BEGIN
     RAISE EXCEPTION 'hse_rls_submissions: DELETE de staff debía dar 42501 y dio %', coalesce(v, 'éxito');
   END IF;
 
-  -- Solo staff pasa a APROBADA/RECHAZADA (solicitud ON_DEMAND, que entra PENDIENTE).
+  -- Aprobar/rechazar es solo de admin (management/dev): se prueba con una solicitud ON_DEMAND, que entra PENDIENTE.
+  -- El técnico A (con acceso al proyecto) no puede; el staff sí, y queda como verified_by.
   v_dem := pg_temp.ins('ee000000-0000-4000-8000-0000000000e5', 'ee000000-0000-4000-8000-0000000000f1', now(),
                        NULL, NULL, NULL, NULL, NULL, NULL, 'ee000000-0000-4000-8000-0000000000c1');
   IF (SELECT status FROM public.hse_submissions WHERE id = v_dem) IS DISTINCT FROM 'PENDIENTE' THEN
@@ -312,6 +316,127 @@ BEGIN
     RAISE EXCEPTION 'hse_rls_submissions: staff debía poder aprobar y quedar como verified_by (SQLSTATE %)', coalesce(v, 'éxito');
   END IF;
   RAISE NOTICE 'OK hse_rls_submissions';
+END $$;
+
+-- ---------- 11) hse_team_de_otro_proyecto ----------
+DO $$
+DECLARE v text; v_p2 uuid; s text;
+BEGIN
+  -- Entrega ENTREGADA del equipo B (proyecto 2), capturada a las 10:00.
+  v_p2 := pg_temp.ins('ee000000-0000-4000-8000-0000000000e1', 'ee000000-0000-4000-8000-0000000000f2', '2026-12-04 10:00-06',
+                      'ee000000-0000-4000-8000-0000000000a4', '2026-12-01', 'ee000000-0000-4000-8000-0000000000b7');
+  -- El técnico A escribe en su proyecto 1 pero con el equipo de otro proyecto y una captura más temprana.
+  v := pg_temp.as_user($q$SELECT pg_temp.ins('ee000000-0000-4000-8000-0000000000e1', 'ee000000-0000-4000-8000-0000000000f1', '2026-12-04 09:00-06',
+        'ee000000-0000-4000-8000-0000000000a4', '2026-12-01', 'ee000000-0000-4000-8000-0000000000b7')$q$,
+        'ee000000-0000-4000-8000-00000000000a', 'tec.a.hse@example.com');
+  IF v IS DISTINCT FROM '23514' THEN
+    RAISE EXCEPTION 'hse_team_de_otro_proyecto: equipo de otro proyecto debía dar 23514 y dio %', coalesce(v, 'éxito');
+  END IF;
+  SELECT status INTO s FROM public.hse_submissions WHERE id = v_p2;
+  IF s IS DISTINCT FROM 'ENTREGADA' THEN
+    RAISE EXCEPTION 'hse_team_de_otro_proyecto: la entrega del otro proyecto quedó % (esperada ENTREGADA)', s;
+  END IF;
+  RAISE NOTICE 'OK hse_team_de_otro_proyecto';
+END $$;
+
+-- ---------- 12) hse_update_restringido ----------
+DO $$
+DECLARE
+  c_a constant uuid := 'ee000000-0000-4000-8000-00000000000a';
+  c_s constant uuid := 'ee000000-0000-4000-8000-00000000000c';
+  v text; r uuid; v_dem uuid; rec record;
+BEGIN
+  -- Fila con reloj sospechoso (captura en el futuro).
+  r := pg_temp.ins('ee000000-0000-4000-8000-0000000000e3', 'ee000000-0000-4000-8000-0000000000f1', now() + interval '2 hours',
+                   'ee000000-0000-4000-8000-0000000000a1', NULL, NULL, NULL, '2026-12-14');
+  IF NOT (SELECT clock_suspect FROM public.hse_submissions WHERE id = r) THEN
+    RAISE EXCEPTION 'hse_update_restringido: la fila de prueba debía nacer con clock_suspect';
+  END IF;
+
+  v := pg_temp.as_user(format('UPDATE public.hse_submissions SET clock_suspect = false WHERE id = %L', r), c_a, 'tec.a.hse@example.com');
+  IF v IS DISTINCT FROM '42501' THEN RAISE EXCEPTION 'hse_update_restringido: apagar clock_suspect debía dar 42501 y dio %', coalesce(v, 'éxito'); END IF;
+  v := pg_temp.as_user(format('UPDATE public.hse_submissions SET captured_at = now() - interval ''1 day'' WHERE id = %L', r), c_a, 'tec.a.hse@example.com');
+  IF v IS DISTINCT FROM '42501' THEN RAISE EXCEPTION 'hse_update_restringido: cambiar captured_at debía dar 42501 y dio %', coalesce(v, 'éxito'); END IF;
+  v := pg_temp.as_user(format('UPDATE public.hse_submissions SET voided = true, voided_at = now() WHERE id = %L', r), c_a, 'tec.a.hse@example.com');
+  IF v IS DISTINCT FROM '42501' THEN RAISE EXCEPTION 'hse_update_restringido: anular debía dar 42501 y dio %', coalesce(v, 'éxito'); END IF;
+
+  -- Sí puede corregir comentarios y firma.
+  v := pg_temp.as_user(format('UPDATE public.hse_submissions SET comments = ''corregido'', signature_path = ''signatures/x.png'' WHERE id = %L', r), c_a, 'tec.a.hse@example.com');
+  IF v IS NOT NULL THEN RAISE EXCEPTION 'hse_update_restringido: editar comments/signature_path debía poder (SQLSTATE %)', v; END IF;
+  SELECT comments, signature_path, clock_suspect INTO rec FROM public.hse_submissions WHERE id = r;
+  IF rec.comments IS DISTINCT FROM 'corregido' OR rec.signature_path IS DISTINCT FROM 'signatures/x.png' OR NOT rec.clock_suspect THEN
+    RAISE EXCEPTION 'hse_update_restringido: la edición permitida no se guardó bien (%)', rec;
+  END IF;
+
+  -- No reabre una solicitud ya aprobada (la aprueba el servidor sin sesión: staff real se prueba abajo).
+  v_dem := pg_temp.ins('ee000000-0000-4000-8000-0000000000e5', 'ee000000-0000-4000-8000-0000000000f1', now(),
+                       NULL, NULL, NULL, NULL, NULL, NULL, 'ee000000-0000-4000-8000-0000000000c2');
+  UPDATE public.hse_submissions SET status = 'APROBADA' WHERE id = v_dem;
+  v := pg_temp.as_user(format('UPDATE public.hse_submissions SET status = ''PENDIENTE'' WHERE id = %L', v_dem), c_a, 'tec.a.hse@example.com');
+  IF v IS DISTINCT FROM '42501' OR (SELECT status FROM public.hse_submissions WHERE id = v_dem) <> 'APROBADA' THEN
+    RAISE EXCEPTION 'hse_update_restringido: reabrir una APROBADA debía dar 42501 y dio %', coalesce(v, 'éxito');
+  END IF;
+
+  -- INSERT con verified_by falsificado: queda NULL.
+  v := pg_temp.as_user($q$INSERT INTO public.hse_submissions (id, template_id, project_id, team_id, report_date, submitted_by, signer_name,
+        captured_at, capture_elapsed_ms, capture_boot_count, verified_by, verified_at)
+        VALUES ('ee000000-0000-4000-8000-0000000000f9', 'ee000000-0000-4000-8000-0000000000e3', 'ee000000-0000-4000-8000-0000000000f1',
+        'ee000000-0000-4000-8000-0000000000a1', '2026-12-15', 'ee000000-0000-4000-8000-00000000000a', 'Firmante', now(), 1, 1,
+        'ee000000-0000-4000-8000-00000000000c', now())$q$, c_a, 'tec.a.hse@example.com');
+  IF v IS NOT NULL THEN RAISE EXCEPTION 'hse_update_restringido: el INSERT con verified_by debía aceptarse limpiándolo (SQLSTATE %)', v; END IF;
+  IF (SELECT verified_by FROM public.hse_submissions WHERE id = 'ee000000-0000-4000-8000-0000000000f9') IS NOT NULL
+     OR (SELECT verified_at FROM public.hse_submissions WHERE id = 'ee000000-0000-4000-8000-0000000000f9') IS NOT NULL THEN
+    RAISE EXCEPTION 'hse_update_restringido: verified_by/verified_at falsificados en el INSERT debían quedar NULL';
+  END IF;
+
+  -- Staff (admin) sí anula, y queda quién y cuándo.
+  v := pg_temp.as_user(format('UPDATE public.hse_submissions SET voided = true WHERE id = %L', r), c_s, 'staff.hse@example.com');
+  SELECT voided, voided_by, voided_at INTO rec FROM public.hse_submissions WHERE id = r;
+  IF v IS NOT NULL OR NOT rec.voided OR rec.voided_by IS DISTINCT FROM c_s OR rec.voided_at IS NULL THEN
+    RAISE EXCEPTION 'hse_update_restringido: staff debía anular con voided_by/voided_at (SQLSTATE %, %)', coalesce(v, 'éxito'), rec;
+  END IF;
+  RAISE NOTICE 'OK hse_update_restringido';
+END $$;
+
+-- ---------- 13) hse_on_conflict_reintento ----------
+DO $$
+DECLARE a uuid; b uuid; sa text; sb text; n bigint;
+BEGIN
+  a := pg_temp.ins('ee000000-0000-4000-8000-0000000000e1', 'ee000000-0000-4000-8000-0000000000f1', '2026-12-03 10:00-06',
+                   'ee000000-0000-4000-8000-0000000000a2', '2026-12-01', 'ee000000-0000-4000-8000-0000000000b8');
+  b := pg_temp.ins('ee000000-0000-4000-8000-0000000000e1', 'ee000000-0000-4000-8000-0000000000f1', '2026-12-03 09:00-06',
+                   'ee000000-0000-4000-8000-0000000000a2', '2026-12-01', 'ee000000-0000-4000-8000-0000000000b8');
+  -- La app reenvía A (ya DUPLICADA): no debe pasar nada.
+  INSERT INTO public.hse_submissions (id, template_id, project_id, team_id, period, asset_id, submitted_by, signer_name,
+                                      captured_at, capture_elapsed_ms, capture_boot_count)
+  VALUES (a, 'ee000000-0000-4000-8000-0000000000e1', 'ee000000-0000-4000-8000-0000000000f1', 'ee000000-0000-4000-8000-0000000000a2',
+          '2026-12-01', 'ee000000-0000-4000-8000-0000000000b8', 'ee000000-0000-4000-8000-00000000000a', 'Firmante',
+          '2026-12-03 10:00-06', 1000, 1)
+  ON CONFLICT (id) DO NOTHING;
+  SELECT status INTO sa FROM public.hse_submissions WHERE id = a;
+  SELECT status INTO sb FROM public.hse_submissions WHERE id = b;
+  SELECT count(*) INTO n FROM public.hse_submissions WHERE asset_id = 'ee000000-0000-4000-8000-0000000000b8';
+  IF sa IS DISTINCT FROM 'DUPLICADA' OR sb IS DISTINCT FROM 'ENTREGADA' OR n <> 2 THEN
+    RAISE EXCEPTION 'hse_on_conflict_reintento: A=% (DUPLICADA) B=% (ENTREGADA) filas=% (2)', sa, sb, n;
+  END IF;
+  RAISE NOTICE 'OK hse_on_conflict_reintento';
+END $$;
+
+-- ---------- 14) hse_asset_insert_solo_equipo ----------
+DO $$
+DECLARE v text;
+BEGIN
+  v := pg_temp.as_user($q$INSERT INTO public.hse_assets (id, kind, code) VALUES (gen_random_uuid(), 'CUERDA', 'CUERDA-CLI')$q$,
+                       'ee000000-0000-4000-8000-00000000000d', 'cli.hse@example.com');
+  IF v IS DISTINCT FROM '42501' THEN
+    RAISE EXCEPTION 'hse_asset_insert_solo_equipo: un cliente insertando artículo debía dar 42501 y dio %', coalesce(v, 'éxito');
+  END IF;
+  v := pg_temp.as_user($q$INSERT INTO public.hse_assets (id, kind, code) VALUES (gen_random_uuid(), 'CUERDA', 'CUERDA-TEC')$q$,
+                       'ee000000-0000-4000-8000-00000000000a', 'tec.a.hse@example.com');
+  IF v IS NOT NULL THEN
+    RAISE EXCEPTION 'hse_asset_insert_solo_equipo: el técnico A debía poder insertar un artículo (SQLSTATE %)', v;
+  END IF;
+  RAISE NOTICE 'OK hse_asset_insert_solo_equipo';
 END $$;
 
 ROLLBACK;
