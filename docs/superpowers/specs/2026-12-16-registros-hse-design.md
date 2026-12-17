@@ -202,7 +202,7 @@ Convenciones: `snake_case`, llaves `uuid` generadas en el teléfono (los reenví
 | serial_number | text | EPP |
 | delivery_date, manufacture_date | date | EPP |
 
-Único: (`submission_id`, `item_id`). Lo usan: vehículo, EPP, botiquín, cuerda, cabecera y las 9 casillas del extintor.
+Único: (`submission_id`, `item_id`). Lo usan: vehículo, EPP, botiquín, cuerda, cabecera y las 8 casillas del extintor.
 
 ### 6.4 Datos con medida
 
