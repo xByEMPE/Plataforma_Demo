@@ -3,7 +3,8 @@
 --   plantilla: uuid_v5(ns, 'hse-template|' || code || '|' || version)
 --   pregunta:  uuid_v5(ns, 'hse-item|' || code || '|' || version || '|' || item_code)   (item_code = <PREFIJO>-<NN>, en el orden del formato)
 -- Los textos salen de los formatos originales (VND GROUP / Grupo Salvacon); las preguntas del botiquín van en mayúsculas normales y sin punto final.
--- Idempotente: INSERT ... ON CONFLICT (id) DO UPDATE, vive en private.hse_seed_catalog() para poder reaplicarlo.
+-- Idempotente: INSERT ... ON CONFLICT (id) DO UPDATE (sin tocar active de las plantillas), vive en private.hse_seed_catalog()
+-- para poder reaplicarlo; solo postgres/service_role la ejecutan.
 -- Requiere la migración 20261217100000_hse_records.sql (tablas y private.uuid_v5).
 SET LOCAL search_path = public;
 
@@ -28,9 +29,10 @@ BEGIN
     ('CUERDA',         '00', 'VND-F19-PLN-SST-02', 'Inspección de cuerda',                                'MONTHLY',   'TEAM',   5),
     ('REEMPLAZO_EPP',  '00', NULL,                 'Reemplazo de EPP',                                    'ON_DEMAND', 'PERSON', NULL)
   ) AS v(code, version, official_code, title, frequency, scope, due_day)
+  -- active no se toca en un conflicto: si el portal desactivó un formato, reaplicar la siembra no lo reactiva.
   ON CONFLICT (id) DO UPDATE SET
     official_code = EXCLUDED.official_code, title = EXCLUDED.title, frequency = EXCLUDED.frequency,
-    scope = EXCLUDED.scope, due_day = EXCLUDED.due_day, active = EXCLUDED.active, updated_at = now();
+    scope = EXCLUDED.scope, due_day = EXCLUDED.due_day, updated_at = now();
 
   INSERT INTO public.hse_checklist_items
     (id, template_id, section, position, item_code, label, answer_kind, options,
@@ -217,6 +219,6 @@ BEGIN
 END
 $$;
 COMMENT ON FUNCTION private.hse_seed_catalog() IS 'Siembra (UPSERT idempotente) el catálogo de los nueve formatos HSE con ids UUIDv5 deterministas';
-REVOKE ALL ON FUNCTION private.hse_seed_catalog() FROM PUBLIC;
+REVOKE ALL ON FUNCTION private.hse_seed_catalog() FROM PUBLIC, anon, authenticated;
 
 SELECT private.hse_seed_catalog();

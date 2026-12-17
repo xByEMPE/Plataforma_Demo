@@ -131,4 +131,27 @@ BEGIN
   RAISE NOTICE 'OK hse_seed_idempotente';
 END $$;
 
+-- ---------- 6) La siembra no reactiva un formato que el portal desactivó ----------
+UPDATE public.hse_form_templates SET active = false WHERE code = 'PLATICA' AND version = '01';
+SELECT private.hse_seed_catalog();
+DO $$
+BEGIN
+  IF (SELECT active FROM public.hse_form_templates WHERE code = 'PLATICA' AND version = '01') THEN
+    RAISE EXCEPTION 'hse_seed_respeta_active: la siembra reactivó PLATICA 01';
+  END IF;
+  RAISE NOTICE 'OK hse_seed_respeta_active';
+END $$;
+
+-- ---------- 7) Solo postgres/service_role ejecutan la siembra ----------
+DO $$
+DECLARE r text;
+BEGIN
+  FOREACH r IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+    IF has_function_privilege(r, 'private.hse_seed_catalog()', 'EXECUTE') THEN
+      RAISE EXCEPTION 'hse_seed_sin_execute: % puede ejecutar private.hse_seed_catalog()', r;
+    END IF;
+  END LOOP;
+  RAISE NOTICE 'OK hse_seed_sin_execute';
+END $$;
+
 ROLLBACK;
