@@ -32,7 +32,7 @@ Cada una tiene su archivo de pruebas SQL con bloques `DO` que imprimen `OK <caso
 1. **Dos teléfonos sin red entregan el mismo formato del mismo equipo y mes.** Se espera que quede `ENTREGADA` la de captura más temprana, aunque llegue segunda, y la otra `DUPLICADA` sin perderse. Prueba: T1 `hse_duplicate_earliest_wins`.
 2. **Captura el día 5 a las 23:30 en Tijuana, que en UTC ya es el día 6.** Se espera `is_late = false`, porque cuenta la zona del proyecto. Prueba: T1 `hse_late_uses_project_zone`.
 3. **Inspección extraordinaria en un mes ya entregado.** Se espera que se acepte sin chocar con el índice único y sin cerrar ni sustituir la mensual. Prueba: T1 `hse_extraordinaria_no_cierra`.
-4. **Un técnico consulta los signos vitales de otro equipo.** Se espera que no vea nada: solo los lectores de salud y quien creó la entrega. Prueba: T2 `hse_vital_signs_privacidad`.
+4. **Un técnico consulta los signos vitales de otro equipo.** Se espera que no vea nada: solo HSE y RH los leen, ni siquiera quien los registró. Prueba: T2 `hse_vital_signs_privacidad`.
 5. **Placas escritas como `abc-12 3` y `ABC123` en dos teléfonos.** Se espera el mismo artículo y el mismo id. Prueba: T1 `hse_asset_code_normalizado`.
 
 ---
@@ -144,8 +144,8 @@ git commit -m "feat(db): base de registros HSE (catálogo, artículos, entregas,
 - Consumes: `hse_submissions`, `hse_checklist_items`, `private.hse_can_write_submission(uuid)` y los datos de prueba de la Task 1 (copiar el bloque de datos de `06`).
 - Produces:
   - tablas `hse_submission_photos`, `hse_checklist_answers`, `hse_vital_signs`, `hse_safety_talks`, `hse_safety_talk_attendees`, `hse_anchor_installations`, `hse_vehicle_inspections`, `hse_extinguisher_inspections`, `hse_rope_inspections` y `hse_ppe_replacement_items`, con las columnas del spec §6.2–§6.4;
-  - `private.hse_health_readers (user_id uuid PRIMARY KEY, granted_at timestamptz NOT NULL DEFAULT now(), note text)` (lista temporal hasta que el colega tenga los roles `hse` y `medico`);
-  - `private.hse_can_read_health() RETURNS boolean`.
+  - `private.hse_health_readers (user_id uuid PRIMARY KEY, granted_at timestamptz NOT NULL DEFAULT now(), note text)`: lista provisional de usuarios HSE, hasta que el colega cree el subrol `hse`;
+  - `private.hse_can_read_health() RETURNS boolean` (SECURITY DEFINER, `search_path` vacío) = `private.can_access_registry('rh')` (RH: subrol `hr`, ya existe) **o** que `auth.uid()` esté en `private.hse_health_readers` (HSE).
 
 - [ ] **Step 1: Escribir `07_hse_record_details.sql`.** Seis bloques:
   1. `hse_answers_unica`: dos respuestas al mismo `item_id` en la misma entrega dan `unique_violation`. `state 'X'` da `check_violation`.
@@ -159,12 +159,17 @@ git commit -m "feat(db): base de registros HSE (catálogo, artículos, entregas,
      - Cada uno de estos da `true`: `systolic 140`; `diastolic 55`; `heart_rate 95`; `temperature_c 37.8`; `spo2 89`.
      - Rangos del spec §5.1, con los límites inclusivos.
   4. `hse_vital_signs_privacidad`:
-     - el técnico A inserta signos vitales en su entrega y los puede leer (es `created_by`);
-     - el técnico C, del mismo proyecto pero no creador, `count_as` = 0;
-     - staff que no está en `hse_health_readers`, `count_as` = 0;
-     - staff agregado a `private.hse_health_readers` (como postgres), `count_as` = 1;
-     - el técnico B, de otro proyecto, no puede insertar en esa entrega (`42501`).
-  5. `hse_detalle_upsert`: el técnico A hace `INSERT ... ON CONFLICT (id) DO UPDATE` sobre `hse_vital_signs` y `hse_checklist_answers` dos veces sin error. Así se demuestra que el reenvío de la bandeja funciona con RLS.
+     - el técnico A inserta signos vitales en su entrega, pero `count_as` le devuelve 0, aunque él los registró;
+     - el técnico C, del mismo proyecto, `count_as` = 0;
+     - staff `management/administrative` que no está en `hse_health_readers`, `count_as` = 0;
+     - usuario `management` con `sub_role = 'hr'` (RH), `count_as` = 1;
+     - staff agregado a `private.hse_health_readers` (HSE, como postgres), `count_as` = 1;
+     - el técnico B, de otro proyecto, no puede insertar en esa entrega (`42501`);
+     - el técnico A no puede hacer `UPDATE` de un renglón ya enviado (0 filas afectadas, porque no lo ve).
+  5. `hse_detalle_reenvio`: el técnico A reenvía dos veces sin error.
+     - En `hse_vital_signs` usa `INSERT ... ON CONFLICT (id) DO NOTHING`, que no exige permiso de lectura.
+     - En `hse_checklist_answers` usa `INSERT ... ON CONFLICT (id) DO UPDATE`.
+     - Así se demuestra que el reenvío de la bandeja funciona con RLS.
   6. `hse_detalle_sin_delete`: `DELETE` como `authenticated` en cada tabla de detalle da `42501`.
 
 - [ ] **Step 2: Correr el ensayo.** Esperado: `07` con `ERROR`, porque la migración no existe.
@@ -175,8 +180,9 @@ git commit -m "feat(db): base de registros HSE (catálogo, artículos, entregas,
   - Triggers de validación de `state` y de `out_of_range`.
   - **RLS de las tablas que no son de salud:** `SELECT` para `is_staff()` o para quien escribe en el proyecto de la entrega (función SECURITY DEFINER `private.hse_can_read_submission(uuid)`); `INSERT` y `UPDATE` con `private.hse_can_write_submission(submission_id)`.
   - **`hse_vital_signs`:**
-    - `SELECT` para `private.hse_can_read_health()` o para el creador de la entrega (`hse_submissions.created_by = auth.uid()`, consultado en una función SECURITY DEFINER);
-    - `INSERT` y `UPDATE` con `hse_can_write_submission` **y** con la misma condición de lectura, para que el upsert pase la política `SELECT`.
+    - `SELECT` y `UPDATE` solo para `private.hse_can_read_health()`;
+    - `INSERT` con `hse_can_write_submission(submission_id)`. El técnico escribe pero no lee: la app sube los renglones una sola vez y reenvía con `ON CONFLICT DO NOTHING`, o con PostgREST `Prefer: resolution=ignore-duplicates, return=minimal`;
+    - las correcciones las hace HSE en el portal.
   - `private.hse_health_readers`: sin acceso para `authenticated`; solo postgres y `service_role` la llenan.
   - Grants como en la Task 1; triggers de `updated_at` y auditoría; `COMMENT ON`.
   - **Rutas de Storage:** `field-photos/{project_id}/hse/{submission_id}/{photo_id}.jpg` y `signatures/{project_id}/hse/{submission_id}.png`, en comentarios de las columnas `*_path`.
@@ -329,7 +335,7 @@ git commit -m "feat(db): base de registros HSE (catálogo, artículos, entregas,
   - las tablas de §6 y sus columnas;
   - renglones en el resumen;
   - las rutas de Storage de la Task 2;
-  - la dependencia del campo "Trabajos verticales" y de los roles `hse` y `medico`, con `private.hse_health_readers` como lista temporal;
+  - la dependencia del campo "Trabajos verticales" y del subrol `hse`, con `private.hse_health_readers` como lista temporal (RH ya se resuelve con `can_access_registry('rh')`);
   - `projects_backoffice.time_zone` marcado como "ya en migración".
 - Recopilar las decisiones y los pendientes del ledger para el mensaje final.
 - No hacer push; no aplicar nada fuera de la base local.

@@ -108,7 +108,7 @@ El entregable inmediato es **el esquema de base** para el colega que normaliza l
 
 ### 5.6 Privacidad
 
-- Los signos vitales son **datos personales sensibles** (LFPDPPP). Solo los leen el rol HSE, el médico y el propio técnico. La app no descarga los de otros. El resto de registros los lee el equipo y HSE.
+- Los signos vitales son **datos personales sensibles** (LFPDPPP). El técnico que hace el registro levanta los de todo el equipo en la app y los envía. Después ya no los ve, ni él ni nadie del equipo. **En el portal solo los ven HSE y, en su caso, RH** (decisión del usuario). Las correcciones las hace HSE. El resto de registros los lee el equipo y HSE.
 
 ## 6. Esquema de base (para el colega)
 
@@ -251,7 +251,9 @@ Mientras `hse_team_assets` esté vacía aplica la regla de §5.2 y la app crea e
 
 - Campo **Trabajos verticales** del colaborador (nivel I/II/III) para sugerir la cuerda al nivel III.
 - `collaborators.birth_date` para proponer la edad en signos vitales.
-- Roles para las políticas de lectura de `hse_vital_signs`: `hse`, del catálogo de roles que ya planea el portal (`private.app_roles`), y un rol nuevo `medico` (propuesto).
+- Quién lee `hse_vital_signs`:
+  - **RH:** el acceso al registro `rh` que ya existe (`private.can_access_registry('rh')`, subrol `hr`).
+  - **HSE:** un subrol `hse` que el colega debe crear. Mientras no exista, se usa la lista provisional `private.hse_health_readers`.
 - **Catálogo inicial:** las preguntas de los nueve formatos se toman tal cual de los formatos actuales. Van en un script de datos (`seed`) que acompaña al esquema; el colega no tiene que transcribirlas. La app incluye una copia de ese mismo catálogo, con la versión de la app, para el primer uso sin red.
 - `hse_submissions` lleva además `clock_suspect boolean not null default false` (§5.2).
 
