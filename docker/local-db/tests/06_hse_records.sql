@@ -945,7 +945,7 @@ BEGIN
     RAISE EXCEPTION 'hse_pt_coverage: un formato distinto de PT con valid_until debía fallar';
   EXCEPTION WHEN check_violation THEN NULL; END;
 
-  -- Retardo del PT semanal: solo contra su report_date (captura 20:30 local del día 22 = retardo; 19:30 = a tiempo)
+  -- Retardo del PT semanal: se juzga solo con su report_date (aquí, captura a las 09:00 de ese día = a tiempo)
   v_id := pg_temp.ins_pt(c_pt, '2026-12-29', 'SEMANAL', NULL, 'ee000000-0000-4000-8000-0000000000a2');
   IF (SELECT is_late FROM public.hse_submissions WHERE id = v_id) IS DISTINCT FROM false THEN
     RAISE EXCEPTION 'hse_pt_coverage: PT semanal capturado 09:00 de su report_date no debía ser retardo';
