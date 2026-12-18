@@ -109,3 +109,9 @@ docker/local-db/dumps/
 
 # SQL generado con datos del Excel del almacén (nombres de reparadores, parques): nunca se versiona
 docker/local-db/generated/
+
+# Respaldos locales de la BD Docker (normalización)
+docker/local-db/backups/
+
+# Exportaciones de datos (no versionar)
+exports/
