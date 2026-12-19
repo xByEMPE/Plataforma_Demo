@@ -41,6 +41,12 @@ Dejar a cada rol con solo las secciones que usa, quitar "Progreso General" como 
 - **Editar proyecto:** desde el detalle del proyecto, quien tenga `projects:write` abre el mismo asistente de creación ya lleno y guarda cambios. Aplica a comercial y a los demás roles con ese permiso.
 - **Planner:** al elegir el parque se rellenan también las **coordenadas** (lat/lon de `wind_farms`), además de ciudad, estado y número de WTG que ya se rellenan.
 
+- **Catálogo de parques (Parques existentes):** hoy la vista "Lista" solo muestra los parques **sin** coordenadas y arriba dice "X / 79 parques con/sin coordenadas". Pasa a:
+  - pestaña **Lista** por defecto, con **todos** los parques (nombre, ciudad y estado, WTG, capacidad, año), con búsqueda; un parque sin coordenadas lo indica en su renglón ("Sin coordenadas") y se corrige desde Editar;
+  - pestaña **Ubicación geográfica** con el mapa;
+  - se quita el contador "X / 79 … coordenadas" (y el de "en mapa · sin ubicación" del mapa).
+  - Revisar por qué la base de Docker muestra 0 de 79 parques con ubicación: si faltan lat/lon en `wind_farms`, el autollenado de coordenadas del planner tampoco tendrá datos. Si es un hueco de carga de Docker, se corrige la carga; si faltan en origen, se informa al usuario.
+
 ## No-objetivos
 
 - Datos reales en Revisión/Archivo, fotos, edición de reportes, informe automático (etapa 3).
