@@ -495,14 +495,29 @@ describe('updateProject', () => {
     expect(writes).toHaveLength(2);
   });
 
-  it('updateProject reactiva a un técnico que estuvo en el proyecto', async () => {
+  it('updateProject reactiva a un técnico que estuvo en el proyecto y limpia su fecha de salida', async () => {
     state.responses.projects_backoffice = project();
     state.responses.project_technicians = technicians([{ collaborator_id: 'b', is_active: true }, { collaborator_id: 'c', is_active: false }]);
     await repo.updateProject(ID, draft);
     const writes = callsOf('project_technicians').filter((c) => opsOf(c, 'update').length || opsOf(c, 'insert').length);
     expect(writes).toHaveLength(1);
-    expect(opsOf(writes[0], 'update')[0][1]).toEqual({ is_active: true });
+    expect(opsOf(writes[0], 'update')[0][1]).toEqual({ is_active: true, end_date: null });
     expect(opsOf(writes[0], 'in')).toContainEqual(['in', 'collaborator_id', ['c']]);
+  });
+
+  it('al quitar a un técnico le pone como fecha de salida el día local (como apply_personnel_replacement)', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    // 23:30 hora local: en UTC ya puede ser el día siguiente; la fecha debe ser la local.
+    vi.setSystemTime(new Date(2026, 11, 21, 23, 30));
+    try {
+      state.responses.projects_backoffice = project();
+      state.responses.project_technicians = technicians([{ collaborator_id: 'a', is_active: true }, { collaborator_id: 'b', is_active: true }]);
+      await repo.updateProject(ID, draft);
+      const off = callsOf('project_technicians').find((c) => opsOf(c, 'update')[0]?.[1]?.is_active === false);
+      expect(opsOf(off, 'update')[0][1]).toEqual({ is_active: false, end_date: '2026-12-21' });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('updateProject rechaza un proyecto finalizado', async () => {
@@ -516,8 +531,17 @@ describe('updateProject', () => {
     state.responses.projects_backoffice = (call) =>
       opsOf(call, 'update').length ? { data: [], error: null } : { data: { id: ID, status: 'programado' }, error: null };
     await expect(repo.updateProject(ID, draft)).rejects.toThrow(/No se pudo guardar/);
-    expect(opsOf(updateOf(), 'not')).toContainEqual(['not', 'status', 'in', '(finalizado,cancelado,rechazado)']);
+    expect(opsOf(updateOf(), 'or')).toContainEqual(['or', 'status.is.null,status.not.in.(finalizado,cancelado,rechazado)']);
     expect(callsOf('project_technicians')).toHaveLength(0);
+  });
+
+  it('un proyecto sin estado (status null) se puede guardar: el filtro de concluidos no lo excluye', async () => {
+    state.responses.projects_backoffice = project(null);
+    state.responses.project_technicians = technicians([]);
+    await repo.updateProject(ID, draft);
+    // `not status in (…)` deja fuera los NULL en SQL: el filtro debe admitirlos explícitamente.
+    expect(opsOf(updateOf(), 'not')).toEqual([]);
+    expect(opsOf(updateOf(), 'or')[0][1]).toMatch(/^status\.is\.null,/);
   });
 
   it('proyecto inexistente o id inválido se rechaza sin actualizar', async () => {

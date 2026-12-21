@@ -87,9 +87,16 @@ const failOn = ({ error }, fallback) => {
   if (error) throw new Error(error.message || fallback);
 };
 
+/** Fecha local de hoy como 'AAAA-MM-DD' (no la de UTC, que de noche ya es mañana). */
+const todayLocal = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
 /**
  * Deja los técnicos del proyecto como `wanted`, comparando contra TODAS sus filas (activas e inactivas): los quitados
- * se desactivan, los que estuvieron y vuelven se reactivan y los nuevos se insertan. Nunca se borran filas.
+ * se desactivan con fecha de salida de hoy, los que estuvieron y vuelven se reactivan sin fecha de salida (como el
+ * reemplazo autorizado de la base, apply_personnel_replacement) y los nuevos se insertan. Nunca se borran filas.
  */
 const syncTechnicians = async (projectId, wanted) => {
   const { data } = unwrap(await supabase.from('project_technicians').select('collaborator_id, is_active').eq('project_id', projectId));
@@ -104,7 +111,11 @@ const syncTechnicians = async (projectId, wanted) => {
   const back = [...want].filter((id) => known.has(id) && !active.has(id));
   const added = [...want].filter((id) => !known.has(id));
   const setActive = (ids, isActive) =>
-    supabase.from('project_technicians').update({ is_active: isActive }).eq('project_id', projectId).in('collaborator_id', ids);
+    supabase
+      .from('project_technicians')
+      .update({ is_active: isActive, end_date: isActive ? null : todayLocal() })
+      .eq('project_id', projectId)
+      .in('collaborator_id', ids);
   const msg = 'No se pudo actualizar el equipo';
   if (off.length > 0) failOn(await setActive(off, false), msg);
   if (back.length > 0) failOn(await setActive(back, true), msg);
@@ -390,7 +401,8 @@ const repository = {
         .from('projects_backoffice')
         .update(editableColumns(draft))
         .eq('id', id)
-        .not('status', 'in', `(${GROUP_STATUSES.concluidos.join(',')})`)
+        // `status not in (…)` deja fuera los NULL en SQL: un proyecto sin estado también se puede editar.
+        .or(`status.is.null,status.not.in.(${GROUP_STATUSES.concluidos.join(',')})`)
         .select('id'),
     );
     // Sin filas guardadas: la RLS no lo permitió o el proyecto se concluyó mientras se editaba.
