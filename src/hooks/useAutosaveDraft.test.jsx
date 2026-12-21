@@ -73,6 +73,41 @@ describe('useAutosaveDraft', () => {
     expect(result.current.status).toBe('idle');
   });
 
+  it('con fingerprint: guarda la huella y restaura solo si coincide; si no, descarta y avisa stale', () => {
+    const first = renderHook(() => useAutosaveDraft('wizard', { a: 1 }, { debounceMs: 10, fingerprint: 'h1' }));
+    expect(first.result.current.recovery).toBe('none');
+    act(() => first.result.current.setValue({ a: 7 }));
+    act(() => { vi.advanceTimersByTime(20); });
+    expect(JSON.parse(localStorage.getItem(KEY)).fingerprint).toBe('h1');
+    first.unmount();
+
+    const same = renderHook(() => useAutosaveDraft('wizard', { a: 1 }, { fingerprint: 'h1' }));
+    expect(same.result.current.value).toEqual({ a: 7 });
+    expect(same.result.current.recovery).toBe('restored');
+    same.unmount();
+
+    const changed = renderHook(() => useAutosaveDraft('wizard', { a: 2 }, { fingerprint: 'h2' }));
+    expect(changed.result.current.value).toEqual({ a: 2 });
+    expect(changed.result.current.recovery).toBe('stale');
+    expect(localStorage.getItem(KEY)).toBeNull();
+  });
+
+  it('con fingerprint: un borrador sin huella cuenta como desactualizado', () => {
+    localStorage.setItem(KEY, JSON.stringify({ version: 1, value: { a: 9 }, savedAt: new Date().toISOString() }));
+    const { result } = renderHook(() => useAutosaveDraft('wizard', { a: 1 }, { fingerprint: 'h1' }));
+    expect(result.current.value).toEqual({ a: 1 });
+    expect(result.current.recovery).toBe('stale');
+  });
+
+  it('clear() deja recovery en none', () => {
+    localStorage.setItem(KEY, JSON.stringify({ version: 1, value: { a: 9 }, fingerprint: 'h1' }));
+    const { result } = renderHook(() => useAutosaveDraft('wizard', { a: 1 }, { fingerprint: 'h1' }));
+    expect(result.current.recovery).toBe('restored');
+    act(() => result.current.clear());
+    expect(result.current.recovery).toBe('none');
+    expect(result.current.value).toEqual({ a: 1 });
+  });
+
   it('clear() cancela un guardado pendiente (no revive el borrador)', () => {
     const { result } = renderHook(() => useAutosaveDraft('wizard', { a: 1 }, { debounceMs: 300 }));
     act(() => result.current.setValue({ a: 5 }));

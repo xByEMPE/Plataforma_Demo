@@ -15,9 +15,9 @@ import PageState from '@/components/feedback/PageState';
 import Skeleton from '@/components/feedback/Skeleton';
 import OfflineBanner from '@/components/feedback/OfflineBanner';
 import EmptyState from '@/components/ui/EmptyState';
-import { BTN_DANGER, FOCUS_RING } from '@/lib/classes';
+import { BTN_DANGER, BTN_SECONDARY, FOCUS_RING } from '@/lib/classes';
 import { cn } from '@/lib/utils';
-import { INITIAL_DRAFT, WIZARD_STEPS, WIZARD_VERSION, avanceUnit, stepErrors, validateStep } from './projectWizardLogic';
+import { INITIAL_DRAFT, WIZARD_STEPS, WIZARD_VERSION, avanceUnit, draftFingerprint, stepErrors, validateStep } from './projectWizardLogic';
 import { DatesStep, LocationStep, ServiceStep, TeamStep } from './ProjectWizardSteps';
 
 const STEP_LABELS = Object.freeze({ service: 'Servicio y línea', location: 'Ubicación', dates: 'Fechas y alcance', team: 'Equipo' });
@@ -29,14 +29,16 @@ const SummaryRow = ({ k, v }) => (
   </div>
 );
 
-const WizardHeader = ({ title, subtitle }) => (
+const WizardHeader = ({ title, subtitle, actions }) => (
   <div className="p-4 pb-0 sm:p-6 sm:pb-0 lg:p-8 lg:pb-0">
-    <PageHeader overline={tx('Operaciones')} icon={<FolderKanban />} title={title} subtitle={subtitle} />
+    <PageHeader overline={tx('Operaciones')} icon={<FolderKanban />} title={title} subtitle={subtitle} actions={actions} />
     <div className="mt-4">
       <OfflineBanner />
     </div>
   </div>
 );
+
+const NOTICE = 'flex flex-wrap items-center gap-3 rounded-lg border border-line-subtle bg-surface-card px-4 py-3 text-sm text-ink';
 
 const BackLink = ({ to, children }) => (
   <Link to={to} className={cn('inline-flex items-center gap-1.5 text-sm text-ink-muted hover:text-ink', FOCUS_RING)}>
@@ -55,7 +57,12 @@ const WizardScreen = ({ storageKey, initialDraft, project }) => {
   const navigate = useNavigate();
   const repo = getProjectsRepository();
   const editing = Boolean(project);
-  const { value: draft, setValue, savedAt, status: saveStatus, clear } = useAutosaveDraft(storageKey, initialDraft, { version: WIZARD_VERSION });
+  // En edición el borrador local lleva la huella del proyecto del que partió: si el proyecto cambió en la base, se
+  // descarta en vez de pisar los datos nuevos.
+  const { value: draft, setValue, savedAt, status: saveStatus, recovery, clear } = useAutosaveDraft(storageKey, initialDraft, {
+    version: WIZARD_VERSION,
+    fingerprint: editing ? draftFingerprint(initialDraft) : undefined,
+  });
   const [catalog, setCatalog] = useState({ status: 'loading', services: [], parks: [], people: [], codes: [], error: '' });
   const [submitError, setSubmitError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -154,7 +161,18 @@ const WizardScreen = ({ storageKey, initialDraft, project }) => {
 
   return (
     <div>
-      <WizardHeader title={editing ? tx('Editar proyecto') : tx('Nuevo proyecto')} subtitle={tx(STEP_LABELS[step])} />
+      <WizardHeader
+        title={editing ? tx('Editar proyecto') : tx('Nuevo proyecto')}
+        subtitle={tx(STEP_LABELS[step])}
+        actions={
+          editing ? (
+            // Salir sin guardar: el borrador de edición se borra (no queda uno abandonado).
+            <Link to={`/operaciones/proyectos/${project.id}`} onClick={clear} className={BTN_SECONDARY}>
+              {tx('Cancelar')}
+            </Link>
+          ) : null
+        }
+      />
       <PageState
         status={catalog.status === 'ready' ? 'ready' : catalog.status}
         error={catalog.error}
@@ -172,6 +190,19 @@ const WizardScreen = ({ storageKey, initialDraft, project }) => {
           summary={summary}
           autosave={<AutosaveIndicator savedAt={savedAt} status={saveStatus} />}
         >
+          {editing && recovery === 'stale' ? (
+            <div role="status" className={NOTICE}>
+              {tx('El proyecto cambió desde tu última edición; se cargaron los datos actuales.')}
+            </div>
+          ) : null}
+          {editing && recovery === 'restored' ? (
+            <div role="status" className={NOTICE}>
+              <span className="min-w-0 flex-1">{tx('Se recuperaron tus cambios sin guardar.')}</span>
+              <button type="button" onClick={clear} className={`${BTN_SECONDARY} h-9 px-3 text-xs sm:h-9`}>
+                {tx('Descartar')}
+              </button>
+            </div>
+          ) : null}
           {body}
           {submitError ? (
             <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-error-border bg-error-bg px-4 py-3 text-sm text-error-text">

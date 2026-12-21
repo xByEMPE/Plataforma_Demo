@@ -17,6 +17,16 @@ export const INITIAL_DRAFT = Object.freeze({
   technicianIds: [],
 });
 
+/**
+ * Huella estable de los campos que edita el asistente (técnicos ordenados). En edición, el borrador local solo se
+ * restaura si se guardó partiendo de un proyecto con esta misma huella.
+ */
+export const draftFingerprint = (d) =>
+  JSON.stringify([
+    d.serviceId ?? '', d.parkId ?? '', d.startDate ?? '', d.endDate ?? '', String(d.turbines ?? ''),
+    d.supervisorId ?? '', d.plannerId ?? '', d.coordinatorId ?? '', [...(d.technicianIds ?? [])].sort(),
+  ]);
+
 /** Unidad de avance: la reparación de palas se mide por reparación; todo lo demás, por máquina (WTG). */
 export const avanceUnit = (service) =>
   service?.line === 'Palas' && /reparaci/i.test(service?.name ?? '') ? 'reparación' : 'máquina (WTG)';

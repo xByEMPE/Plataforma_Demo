@@ -396,6 +396,64 @@ describe('ProjectWizardPage', () => {
         expect(JSON.parse(localStorage.getItem(EDIT_KEY)).value.parkId).toBe('f2');
         expect(JSON.parse(localStorage.getItem('vnd-draft:project-wizard')).value.serviceId).toBe('s-mtto');
       });
+
+      // Deja guardado un borrador de edición con el parque cambiado a f2 (huella del EDIT_DRAFT actual).
+      const leaveLocalEdit = async () => {
+        const first = renderEdit();
+        await screen.findByLabelText('Servicio');
+        next();
+        choose('Parque', 'f2');
+        await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+        expect(JSON.parse(localStorage.getItem(EDIT_KEY)).value.parkId).toBe('f2');
+        first.unmount();
+      };
+
+      it('borrador local viejo y el proyecto cambió en la base: carga los datos actuales y avisa', async () => {
+        await leaveLocalEdit();
+        mocks.repo.getProjectDraft.mockResolvedValue({ ...EDIT_DRAFT, endDate: '2027-02-01' });
+        renderEdit();
+        expect(await screen.findByText('El proyecto cambió desde tu última edición; se cargaron los datos actuales.')).toBeInTheDocument();
+        expect(localStorage.getItem(EDIT_KEY)).toBeNull(); // el borrador viejo se descarta
+        next();
+        expect(screen.getByLabelText('Parque')).toHaveValue('f1');
+        next();
+        expect(screen.getByLabelText('Fecha de fin')).toHaveValue('2027-02-01');
+        choose('Aerogeneradores asignados', '10');
+        await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+        const stored = JSON.parse(localStorage.getItem(EDIT_KEY)); // se reemplaza con la huella nueva
+        expect(stored.value).toMatchObject({ parkId: 'f1', endDate: '2027-02-01', turbines: '10' });
+        expect(screen.queryByText('Se recuperaron tus cambios sin guardar.')).toBeNull();
+      });
+
+      it('borrador local vigente: recupera los cambios y Descartar vuelve a los datos de la base', async () => {
+        await leaveLocalEdit();
+        renderEdit();
+        expect(await screen.findByText('Se recuperaron tus cambios sin guardar.')).toBeInTheDocument();
+        expect(screen.getByLabelText('Parque')).toHaveValue('f2');
+        fireEvent.click(screen.getByRole('button', { name: 'Descartar' }));
+        expect(screen.queryByText('Se recuperaron tus cambios sin guardar.')).toBeNull();
+        expect(localStorage.getItem(EDIT_KEY)).toBeNull();
+        expect(screen.getByLabelText('Servicio')).toHaveValue('s-rep');
+        next();
+        expect(screen.getByLabelText('Parque')).toHaveValue('f1');
+      });
+
+      it('Cancelar vuelve al proyecto y borra el borrador de edición', async () => {
+        await leaveLocalEdit();
+        renderEdit();
+        await screen.findByText('Se recuperaron tus cambios sin guardar.');
+        fireEvent.click(screen.getByRole('link', { name: 'Cancelar' }));
+        expect(await screen.findByText('detalle del proyecto')).toBeInTheDocument();
+        expect(localStorage.getItem(EDIT_KEY)).toBeNull();
+        expect(mocks.repo.updateProject).not.toHaveBeenCalled();
+      });
+
+      it('el alta no muestra Cancelar ni avisos de recuperación', async () => {
+        renderWizard();
+        await waitReady();
+        expect(screen.queryByRole('link', { name: 'Cancelar' })).toBeNull();
+        expect(screen.queryByText('Se recuperaron tus cambios sin guardar.')).toBeNull();
+      });
     });
   });
 
