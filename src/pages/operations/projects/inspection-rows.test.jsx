@@ -166,6 +166,27 @@ describe('Proyectos: inspecciones de la plataforma anterior', () => {
     expect(screen.queryByTestId('turbine-map')).toBeNull();
   });
 
+  it('en un grupo solo con inspecciones, recargar la lista no las remonta (el mapa sigue abierto, sin consultas repetidas)', async () => {
+    mocks.repo.listProjects.mockImplementation(async () => ({ rows: [], total: 0 }));
+    setup();
+    const progressOfD1 = () => mocks.insp.getInspectionProgress.mock.calls.filter(([p]) => p.id === 'd1').length;
+    const dron = await rowOf('Inspección dron Sierra');
+    expect(await within(dron).findByText('30%')).toBeInTheDocument();
+    fireEvent.click(within(dron).getByRole('button', { name: /Ver mapa/ }));
+    await screen.findByTestId('turbine-map');
+    const calls = mocks.repo.listProjects.mock.calls.length;
+    const before = progressOfD1();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Palas' })); // otra línea: cada grupo vuelve a consultar
+    await waitFor(() => expect(mocks.repo.listProjects.mock.calls.length).toBeGreaterThan(calls));
+    await waitFor(() => expect(within(section('Activos')).queryByRole('status', { name: 'Cargando' })).toBeNull());
+
+    expect(screen.getByTestId('turbine-map')).toBeInTheDocument();
+    expect(within(dron).getByRole('button', { name: /Ver mapa/ })).toHaveAttribute('aria-expanded', 'true');
+    expect(progressOfD1()).toBe(before);
+    expect(mocks.insp.getInspectionTurbines).toHaveBeenCalledTimes(1);
+  });
+
   it('si la lista de inspecciones falla, la lista de proyectos sigue funcionando', async () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
     mocks.insp.listInspectionProjects.mockRejectedValue(new Error('x'));

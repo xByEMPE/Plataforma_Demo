@@ -131,7 +131,10 @@ const ProjectGroup = ({
 
   const from = total === 0 ? 0 : (page - 1) * pageSize + 1;
   const to = Math.min(page * pageSize, total);
-  const state = status === 'loading' && rows.length === 0 ? 'loading' : status === 'error' ? 'error' : rows.length + legacy.length === 0 ? 'empty' : 'ready';
+  // El esqueleto solo si no hay nada que mostrar: con filas (también solo de inspecciones) se recarga en sitio, sin
+  // remontar las filas de inspección (se cerraría su mapa y repetirían sus consultas).
+  const shown = rows.length + legacy.length;
+  const state = status === 'loading' && shown === 0 ? 'loading' : status === 'error' ? 'error' : shown === 0 ? 'empty' : 'ready';
   const emptyText = own ? 'No tienes proyectos asignados en este grupo.' : clientId || year ? 'Ningún proyecto coincide con los filtros.' : search ? 'Ningún proyecto coincide con la búsqueda.' : EMPTY_TEXT[group];
 
   return (
