@@ -295,8 +295,18 @@ describe('catálogos del asistente', () => {
       error: null,
     };
     expect(await repo.listParks()).toEqual([
-      { id: 'f1', name: 'P.E. Sierra Norte', location: 'San Fernando, Tamaulipas', turbineCount: 32, model: 'Vestas V136', clientId: 'cl1', clientName: 'Eólica del Golfo' },
+      { id: 'f1', name: 'P.E. Sierra Norte', location: 'San Fernando, Tamaulipas', turbineCount: 32, model: 'Vestas V136', clientId: 'cl1', clientName: 'Eólica del Golfo', lat: null, lon: null },
     ]);
+  });
+
+  it('listParks selecciona lat y lon y los devuelve', async () => {
+    state.responses.wind_farms = {
+      data: [{ id: 'f1', name: 'P.E. Sierra Norte', city: 'San Fernando', state: 'Tamaulipas', turbine_count: 32, wtg_model: 'Vestas V136', lat: 19.43, lon: -99.13, client: { id: 'cl1', name: 'Eólica del Golfo' } }],
+      error: null,
+    };
+    const res = await repo.listParks();
+    expect(res[0]).toMatchObject({ lat: 19.43, lon: -99.13 });
+    expect(opsOf(callsOf('wind_farms')[0], 'select')[0][1]).toMatch(/\blat, lon\b/);
   });
 
   it('listServices agrega la línea derivada de la categoría', async () => {

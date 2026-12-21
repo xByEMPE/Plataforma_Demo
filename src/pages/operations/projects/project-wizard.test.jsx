@@ -130,6 +130,44 @@ describe('ProjectWizardPage', () => {
     expect(within(info).getByText('Encargado del parque').nextSibling).toHaveTextContent('—');
   });
 
+  it('al elegir el parque muestra ciudad, estado y coordenadas', async () => {
+    mocks.repo.listParks.mockResolvedValue([{ ...PARKS[0], lat: 19.43, lon: -99.13 }, PARKS[1]]);
+    renderWizard();
+    await waitReady();
+    choose('Servicio', 's-rep');
+    next();
+    choose('Parque', 'f1');
+    const info = screen.getByRole('group', { name: 'Datos del parque' });
+    expect(within(info).getByText('San Fernando, Tamaulipas')).toBeInTheDocument();
+    expect(within(info).getByText('Coordenadas').nextSibling).toHaveTextContent('19.43000, -99.13000');
+  });
+
+  it('parque sin coordenadas', async () => {
+    mocks.repo.listParks.mockResolvedValue([{ ...PARKS[0], lat: null, lon: null }, PARKS[1]]);
+    renderWizard();
+    await waitReady();
+    choose('Servicio', 's-rep');
+    next();
+    choose('Parque', 'f1');
+    const info = screen.getByRole('group', { name: 'Datos del parque' });
+    expect(within(info).getByText('Sin coordenadas en el catálogo')).toBeInTheDocument();
+  });
+
+  it('al elegir el parque se llena el número de WTG sin pisar lo que el usuario escribió', async () => {
+    renderWizard();
+    await waitReady();
+    choose('Servicio', 's-rep');
+    next();
+    choose('Parque', 'f1');
+    next();
+    expect(screen.getByLabelText('Aerogeneradores asignados')).toHaveValue(32);
+    choose('Aerogeneradores asignados', '12');
+    fireEvent.click(screen.getByRole('button', { name: 'Atrás' }));
+    choose('Parque', 'f2');
+    next();
+    expect(screen.getByLabelText('Aerogeneradores asignados')).toHaveValue(12);
+  });
+
   it('fin anterior al inicio bloquea Siguiente con un error visible', async () => {
     renderWizard();
     await waitReady();

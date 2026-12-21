@@ -225,7 +225,7 @@ const repository = {
     const { data } = unwrap(
       await supabase
         .from('wind_farms')
-        .select('id, name, city, ...mx_states(state:name), turbine_count, wtg_model, client:companies!wind_farms_client_id_fkey(id, name)')
+        .select('id, name, city, ...mx_states(state:name), turbine_count, wtg_model, lat, lon, client:companies!wind_farms_client_id_fkey(id, name)')
         .order('name'),
     );
     return (data ?? []).map((f) => ({
@@ -234,6 +234,8 @@ const repository = {
       location: joinPlace(f.city, f.state),
       turbineCount: f.turbine_count ?? null,
       model: f.wtg_model ?? DASH,
+      lat: f.lat ?? null,
+      lon: f.lon ?? null,
       clientId: f.client?.id ?? null,
       clientName: f.client?.name ?? DASH,
     }));

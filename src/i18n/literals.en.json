@@ -1179,6 +1179,8 @@
   "Línea": "Line",
   "Mantenimiento": "Maintenance",
   "Modelo de máquina": "Machine model",
+  "Coordenadas": "Coordinates",
+  "Sin coordenadas en el catálogo": "No coordinates in the catalog",
   "Motivo del rechazo": "Reason for rejection",
   "Motivo: {{motivo}}": "Reason: {{motivo}}",
   "Movilización ≤15 días": "Mobilization ≤15 days",

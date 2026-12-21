@@ -75,19 +75,29 @@ export const ServiceStep = ({ draft, set, services, service }) => {
   );
 };
 
+const coordsLabel = ({ lat, lon }) =>
+  lat == null || lon == null ? tx('Sin coordenadas en el catálogo') : `${Number(lat).toFixed(5)}, ${Number(lon).toFixed(5)}`;
+
 /** Paso 2: el parque autollena ubicación, cliente, modelo y encargado (este último aún no existe en la base). */
 export const LocationStep = ({ draft, set, parks, park }) => {
   useTranslation();
   const rows = [
     ['Ubicación', park?.location],
     ['Cliente', park?.clientName],
+    ['Coordenadas', park ? coordsLabel(park) : null],
     ['Modelo de máquina', park?.model],
     ['Encargado del parque', null],
   ];
+  // Solo se llena el # de WTG si está vacío: nunca pisa lo que el usuario ya escribió.
+  const onPark = (id) => {
+    const picked = parks.find((p) => p.id === id);
+    const empty = draft.turbines === '' || draft.turbines == null;
+    set(empty && picked?.turbineCount ? { parkId: id, turbines: String(picked.turbineCount) } : { parkId: id });
+  };
   return (
     <div className="flex flex-col gap-5">
       <Field id="wz-park" label={tx('Parque')}>
-        <Select id="wz-park" value={draft.parkId} onChange={(v) => set({ parkId: v })}>
+        <Select id="wz-park" value={draft.parkId} onChange={onPark}>
           <option value="">{tx('Elige un parque')}</option>
           {parks.map((p) => (
             <option key={p.id} value={p.id}>
