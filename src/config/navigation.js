@@ -1,34 +1,39 @@
 import {
-  Activity, Award, BarChart3, BookOpen, Calendar, Camera, ClipboardCheck, Database, FileCheck2, FileText, Folder,
+  Activity, Award, BookOpen, Calendar, Camera, ClipboardCheck, Database, FileCheck2, FileText, Folder,
   FolderKanban, GanttChart, GraduationCap, HardHat, ListChecks, Shield, ShieldCheck, Sliders, Stamp,
   Truck, Users, Wrench,
 } from 'lucide-react';
 import { getVisibleRegistries } from '@/config/adminRegistries';
 import { SECTION_PERMISSIONS, can } from '@/lib/permissions/catalog';
 
-// Menú por hubs (departamentos). Un ítem se muestra si:
-//  - tiene `section` y el rol efectivo tiene el permiso de esa sección (SECTION_PERMISSIONS); con `staffOnly`, además,
-//    la cuenta no es de cliente, o
-//  - tiene `allSessions` (pantallas de siempre abiertas a toda cuenta con sesión; la base filtra lo que ve cada una).
-// Los textos son claves en español: quien los pinta los pasa por tx().
+// Menú por hubs (departamentos). Un ítem se muestra si tiene `section` y el rol efectivo tiene el permiso de esa sección
+// (SECTION_PERMISSIONS; la ruta exige el mismo permiso). Además, con `staffOnly` la cuenta no es de cliente y con
+// `clientOnly` solo la ve el cliente. Los textos son claves en español: quien los pinta los pasa por tx().
+// Progreso General ya no está en el menú: su avance vive en Proyectos y /progress redirige ahí.
 const OPS = [
   { id: 'proyectos', to: '/operaciones/proyectos', label: 'Proyectos', icon: FolderKanban, section: 'proyectos' },
   { id: 'gantt', to: '/operaciones/planeacion', label: 'Planeación (Gantt)', icon: GanttChart, section: 'gantt' },
   { id: 'reportes', to: '/operaciones/reportes', label: 'Reportes diarios y semanales', icon: FileText, section: 'reportes' },
+  // El personal que revisa entra por Calidad; en Operaciones solo queda lo publicado para el cliente
   {
-    id: 'revision', to: '/operaciones/revision', label: 'Revisión de reparaciones', icon: ClipboardCheck, section: 'revision',
-    labelByRole: { client: 'Reparaciones publicadas' },
+    id: 'revision', to: '/operaciones/revision', label: 'Reparaciones publicadas', icon: ClipboardCheck, section: 'revision',
+    clientOnly: true,
   },
   { id: 'insp', to: '/projects', label: 'Inspecciones de Palas', icon: Shield, section: 'insp', staffOnly: true },
-  { id: 'progress', to: '/progress', label: 'Progreso General', icon: BarChart3, allSessions: true },
-  { id: 'reports-portal', to: '/reports-portal', label: 'Portal de Reportes', icon: BookOpen, allSessions: true },
+  { id: 'reports-portal', to: '/reports-portal', label: 'Portal de Reportes', icon: BookOpen, section: 'reportsPortal' },
   { id: 'capture', to: '/capture', label: 'Inspecciones LPS', icon: ShieldCheck, section: 'capture', staffOnly: true },
   { id: 'wtg', to: '/wtg-generator', label: 'Generador WTG', icon: Sliders, section: 'wtg' },
-  {
-    id: 'campo', to: '/campo/reparaciones', label: 'Informes de reparación', icon: Camera, section: 'campo',
-    labelByRole: { repairer: 'Mis informes de reparación', auxiliar: 'Mis informes de reparación' },
-  },
+  { id: 'campo', to: '/campo/reparaciones', label: 'Mis informes de reparación', icon: Camera, section: 'campo' },
 ];
+
+// Rol efectivo («Ver como rol») → pantalla de inicio. Dirección aterriza en Proyectos y no tiene «Mi panel».
+const HOME_BY_ROLE = Object.freeze({ direccion: '/operaciones/proyectos' });
+
+/** Ruta de inicio del rol efectivo: '/' (Mi panel) salvo los roles con otra pantalla de inicio. */
+export const homePathFor = (roleKey) => HOME_BY_ROLE[roleKey] ?? '/';
+
+/** ¿El menú muestra «Mi panel» al rol efectivo? Solo quien aterriza en '/'. */
+export const showsMyPanel = (roleKey) => homePathFor(roleKey) === '/';
 
 export const HUBS = Object.freeze([
   { id: 'ops', label: 'Operaciones', icon: Activity, items: OPS },
@@ -40,7 +45,7 @@ export const HUBS = Object.freeze([
     id: 'doc', label: 'Documentación', icon: FileCheck2,
     items: [
       { id: 'docpend', to: '/documentacion/pendientes', label: 'Pendientes de carga', icon: ClipboardCheck, section: 'docpend' },
-      { id: 'docveh', to: '/documentacion/vehiculos', label: 'Vehículos', icon: Truck, section: 'docveh', labelByRole: { hse: 'Vehículos (lectura)' } },
+      { id: 'docveh', to: '/documentacion/vehiculos', label: 'Vehículos', icon: Truck, section: 'docveh' },
       { id: 'doccol', to: '/documentacion/colaboradores', label: 'Colaboradores', icon: Users, section: 'doccol' },
       { id: 'drive', to: '/documentacion/drive', label: 'Drive', icon: Folder, section: 'drive' },
     ],
@@ -98,18 +103,22 @@ const OWN_HUB_REGISTRIES = Object.freeze(['rh']);
 const itemVisible = (item, { permissions, roleKey, registryIds }) => {
   // Un ítem que abre un registro solo aparece si la base le da acceso a ese registro (my_registry_access).
   if (item.registry && !registryIds.includes(item.registry)) return false;
-  if (item.allSessions) return true;
   // «Solo personal»: el cliente no lo ve aunque tenga el permiso (p. ej. inspections:read para sus reportes)
   if (item.staffOnly && roleKey === 'client') return false;
+  // «Solo cliente»: el personal con el mismo permiso entra por otra sección (p. ej. la revisión, por Calidad)
+  if (item.clientOnly && roleKey !== 'client') return false;
   if (item.section) return can(permissions, SECTION_PERMISSIONS[item.section]);
   return false;
 };
 
-const catalogItems = ({ permissions, registryIds }) =>
-  getVisibleRegistries(registryIds)
+// Sin el permiso de menú de Catálogos no hay hub, aunque el rol lea catálogos (los usa en otras pantallas).
+const catalogItems = ({ permissions, registryIds }) => {
+  if (!can(permissions, SECTION_PERMISSIONS.catalogos)) return [];
+  return getVisibleRegistries(registryIds)
     .filter((r) => !OWN_HUB_REGISTRIES.includes(r.id))
     .filter((r) => can(permissions, REGISTRY_PERMISSION[r.id] ?? `catalogs:${r.id}:read`))
     .map((r) => ({ id: `cat-${r.id}`, to: `/centro-admin/${r.id}`, label: r.label, icon: r.icon }));
+};
 
 /**
  * Hubs visibles para una cuenta con sesión: oculta ítems sin permiso y hubs sin ítems.

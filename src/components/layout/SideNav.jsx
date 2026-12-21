@@ -4,7 +4,7 @@ import { motion } from 'framer-motion';
 import { ChevronDown, LayoutDashboard } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { tx } from '@/i18n/tx';
-import { getVisibleHubs } from '@/config/navigation';
+import { getVisibleHubs, showsMyPanel } from '@/config/navigation';
 import { usePermissions } from '@/contexts/PermissionsContext';
 import { TI_ROLE_KEYS } from '@/lib/permissions/catalog';
 import { LifeBuoy } from 'lucide-react';
@@ -93,10 +93,13 @@ const SideNav = ({ collapsed = false }) => {
         collapsed ? 'w-0 overflow-hidden border-r-0 p-0' : 'w-64 p-3',
       )}
     >
-      <NavLink to="/" end className={itemClass}>
-        <LayoutDashboard size={16} aria-hidden="true" className="shrink-0" />
-        {tx('Mi panel')}
-      </NavLink>
+      {/* «Ver como rol»: decide el rol efectivo (Dirección aterriza en Proyectos y no tiene Mi panel) */}
+      {showsMyPanel(effectiveRoleKey) ? (
+        <NavLink to="/" end className={itemClass}>
+          <LayoutDashboard size={16} aria-hidden="true" className="shrink-0" />
+          {tx('Mi panel')}
+        </NavLink>
+      ) : null}
 
       {hubs.map((hub) => {
         const listId = `nav-hub-${hub.id}`;

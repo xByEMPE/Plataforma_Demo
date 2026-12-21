@@ -31,6 +31,17 @@ describe('appRoutes', () => {
     });
   });
 
+  it('permisos de las rutas que cambian con el menú por rol (etapa 1)', () => {
+    const permissionOf = (path) => APP_ROUTES.find((r) => r.path === path)?.permission;
+    expect(permissionOf('/operaciones/proyectos')).toBe('menu:projects');
+    expect(permissionOf('/operaciones/proyectos/:id')).toBe('menu:projects');
+    expect(permissionOf('/operaciones/proyectos/:id/:tab')).toBe('menu:projects');
+    expect(permissionOf('/operaciones/proyectos/nuevo')).toBe('projects:write');
+    expect(permissionOf('/calidad/reportes')).toBe('repair_reviews:approve');
+    expect(permissionOf('/campo/reparaciones')).toBe('menu:my_repair_reports');
+    expect(permissionOf('/campo/reparaciones/:damageId')).toBe('menu:my_repair_reports');
+  });
+
   it('no hay rutas duplicadas', () => {
     const paths = APP_ROUTES.map((r) => r.path);
     expect(new Set(paths).size).toBe(paths.length);

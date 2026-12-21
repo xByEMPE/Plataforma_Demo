@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { getVisibleHubs } from '@/config/navigation';
 import { USERS_PERMISSIONS, can } from '@/lib/permissions/catalog';
-// Permisos validados de cada rol (la misma lista que la base entrega con my_permissions())
-import { permissionsFor } from '../../docker/local-db/modelo/permisos_por_rol.mjs';
+// Permisos de cada rol tal como los entrega la base con my_permissions() (validados + permisos de menú, etapa 1)
+import { menuPermissionsFor as permissionsFor } from '../../docker/local-db/modelo/permisos_menu.mjs';
 import { areaForRoute, areaValues, buildAreaOptions } from './supportAreas';
 
 // Igual que SupportNewTicketPage: las secciones del menú del rol y «Gestión de usuarios» si tiene algún permiso de usuarios

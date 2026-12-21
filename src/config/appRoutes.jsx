@@ -16,18 +16,19 @@ const page = (factory) => {
 // Rutas nuevas del spec de front-end por rol. Cada una declara su permiso `modulo:accion` y, mientras su pantalla
 // no exista, muestra «En desarrollo» con lo que mostrará. Una pantalla terminada se conecta con `element`.
 // (Las rutas existentes —/progress, /projects, /reports-portal, /capture, /wtg-generator, /centro-admin/:id,
-// /dev/auditoria— conservan su guard en App.jsx.)
+// /dev/auditoria— conservan su guard en App.jsx.) Una sección del menú y su ruta piden el mismo permiso
+// (SECTION_PERMISSIONS): nada de «menú oculto, ruta abierta».
 const route = (path, permission, title, description, element) => ({ path, permission, title, description, element });
 
 export const APP_ROUTES = Object.freeze([
   // Operaciones
-  route('/operaciones/proyectos', 'projects:read', 'Proyectos', 'Lista de proyectos agrupada en Activos, Planeados y Concluidos.',
+  route('/operaciones/proyectos', SECTION_PERMISSIONS.proyectos, 'Proyectos', 'Lista de proyectos agrupada en Activos, Planeados y Concluidos.',
     page(() => import('@/pages/operations/projects/ProjectsListPage'))),
   route('/operaciones/proyectos/nuevo', 'projects:write', 'Nuevo proyecto', 'Asistente de 4 pasos con autoguardado.',
     page(() => import('@/pages/operations/projects/ProjectWizardPage'))),
-  route('/operaciones/proyectos/:id', 'projects:read', 'Detalle de proyecto', 'Información, reportes, documentación y planeación del proyecto.',
+  route('/operaciones/proyectos/:id', SECTION_PERMISSIONS.proyectos, 'Detalle de proyecto', 'Información, reportes, documentación y planeación del proyecto.',
     page(() => import('@/pages/operations/projects/ProjectDetailPage'))),
-  route('/operaciones/proyectos/:id/:tab', 'projects:read', 'Detalle de proyecto', 'Información, reportes, documentación y planeación del proyecto.',
+  route('/operaciones/proyectos/:id/:tab', SECTION_PERMISSIONS.proyectos, 'Detalle de proyecto', 'Información, reportes, documentación y planeación del proyecto.',
     page(() => import('@/pages/operations/projects/ProjectDetailPage'))),
   route('/operaciones/planeacion', 'planning:read', 'Planeación (Gantt)', 'Barras por actividad y aerogenerador, con exportación a PDF.'),
   route('/operaciones/reportes', 'field_reports:read', 'Reportes diarios y semanales', 'Tabla de reportes con filtros por proyecto, fecha y línea, y descarga individual o por lote.',
@@ -42,7 +43,7 @@ export const APP_ROUTES = Object.freeze([
   route('/documentacion/colaboradores', 'documents:read', 'Colaboradores', 'Documentos por persona.'),
   route('/documentacion/drive', 'documents:read', 'Drive', 'Carpetas compartidas de documentación.'),
   // Calidad
-  route('/calidad/reportes', 'quality:read', 'Reportes de reparación', 'Árbol Cliente, Año, Mes y aerogenerador.'),
+  route('/calidad/reportes', SECTION_PERMISSIONS.calrep, 'Reportes de reparación', 'Árbol Cliente, Año, Mes y aerogenerador.'),
   route('/calidad/kpi', 'quality:read', 'KPI de calidad', 'Indicadores por cliente, parque y tipo de servicio.'),
   route('/calidad/control-reparaciones', 'quality:read', 'Control de reparaciones', 'Tabla de control de calidad por reparación.'),
   route('/calidad/documentos', 'quality:read', 'Documentos controlados', 'Versión vigente, historial y descarga.'),
@@ -62,8 +63,8 @@ export const APP_ROUTES = Object.freeze([
   route('/rh/capacitaciones', 'courses:read', 'Capacitaciones y exámenes', 'Calendario de cursos y exámenes médicos con asistentes.'),
   route('/rh/vehiculos', 'hr:read', 'Vehículos (lectura)', 'Consulta de vehículos.'),
   // Campo
-  route('/campo/reparaciones', 'repairs:capture', 'Informes de reparación', 'Proyecto, aerogenerador, pala y daño con captura por proceso.'),
-  route('/campo/reparaciones/:damageId', 'repairs:capture', 'Detalle de daño', 'Captura del daño por proceso, con fotos y materiales.'),
+  route('/campo/reparaciones', SECTION_PERMISSIONS.campo, 'Mis informes de reparación', 'Proyecto, aerogenerador, pala y daño con captura por proceso.'),
+  route('/campo/reparaciones/:damageId', SECTION_PERMISSIONS.campo, 'Detalle de daño', 'Captura del daño por proceso, con fotos y materiales.'),
   // Portal de soporte (todo el personal): reportar, «Mis tickets» y seguimiento
   route('/soporte', 'tickets:report', 'Portal de soporte', 'Reporta un problema y da seguimiento a tus tickets.',
     page(() => import('@/pages/soporte/SupportPortalPage'))),

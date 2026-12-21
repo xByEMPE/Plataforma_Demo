@@ -4,20 +4,22 @@ import { render, screen, within, fireEvent, cleanup } from '@testing-library/rea
 import { MemoryRouter } from 'react-router-dom';
 import '@/i18n/i18n';
 import { can as canPerm } from '@/lib/permissions/catalog';
-// Permisos validados de cada rol (la misma lista que la base entrega con my_permissions())
-import { permissionsFor } from '../../../docker/local-db/modelo/permisos_por_rol.mjs';
+// Permisos de cada rol tal como los entrega la base con my_permissions() (validados + permisos de menú, etapa 1)
+import { menuPermissionsFor } from '../../../docker/local-db/modelo/permisos_menu.mjs';
 import SideNav from './SideNav';
 
 const mocks = vi.hoisted(() => ({ perms: {} }));
 vi.mock('@/contexts/PermissionsContext', () => ({ usePermissions: () => mocks.perms }));
 
-const renderNav = (roleKey, { registries = [], registriesLoading = false, path = '/' } = {}) => {
-  // Rol, permisos y registros del Centro Administrativo salen del mismo contexto
+const renderNav = (roleKey, { registries = [], registriesLoading = false, path = '/', realRoleKey = roleKey } = {}) => {
+  // Rol, permisos y registros del Centro Administrativo salen del mismo contexto («Ver como rol»: el menú usa el efectivo)
+  const permissions = menuPermissionsFor(roleKey);
   mocks.perms = {
+    realRoleKey,
     effectiveRoleKey: roleKey,
     isClient: roleKey === 'client',
-    permissions: permissionsFor(roleKey),
-    can: (p) => canPerm(permissionsFor(roleKey), p),
+    permissions,
+    can: (p) => canPerm(permissions, p),
     registries,
     registriesLoading,
   };
@@ -44,14 +46,31 @@ describe('SideNav: hubs por departamento', () => {
     expect(rh).toHaveAttribute('aria-current', 'page');
   });
 
-  it('supervisor: Catálogos = registros permitidos ∩ permisos (sin Materiales), en el orden del menú', () => {
-    renderNav('supervisor', {
-      registries: ['procedimientos', 'servicios', 'proyectos', 'pe', 'fabricantes', 'componentes', 'materiales'],
+  it('coord_palas: Catálogos = registros permitidos ∩ permisos (sin Clientes), en el orden del menú', () => {
+    renderNav('coord_palas', {
+      registries: ['procedimientos', 'servicios', 'proyectos', 'pe', 'fabricantes', 'componentes', 'cliente'],
       path: '/centro-admin/fabricantes',
     });
     // Parques Eólicos (registro `pe`) es el catálogo «Parques» del spec: no debe desaparecer
     expect(catalogLinks()).toEqual(['/centro-admin/pe', '/centro-admin/fabricantes', '/centro-admin/componentes', '/centro-admin/servicios']);
     expect(screen.getByRole('link', { name: 'Componentes' })).toBeInTheDocument();
+  });
+
+  it('supervisor no ve el hub Catálogos aunque tenga catalogs:*:read', () => {
+    renderNav('supervisor', { registries: ['pe', 'fabricantes', 'componentes', 'cliente', 'servicios'], path: '/centro-admin/pe' });
+    expect(mocks.perms.permissions).toContain('catalogs:parques:read');
+    expect(screen.queryByRole('button', { name: /Catálogos/ })).toBeNull();
+    expect(document.getElementById('nav-hub-cat')).toBeNull();
+  });
+
+  it('con rol efectivo direccion no pinta «Mi panel» (aunque el rol real sea TI)', () => {
+    renderNav('direccion', { realRoleKey: 'ti_lead', path: '/operaciones/proyectos' });
+    expect(screen.queryByRole('link', { name: 'Mi panel' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Proyectos' })).toBeInTheDocument();
+    cleanup();
+    // y al revés: un director viendo como supervisor sí lo ve
+    renderNav('supervisor', { realRoleKey: 'direccion' });
+    expect(screen.getByRole('link', { name: 'Mi panel' })).toBeInTheDocument();
   });
 
   it('repairer y client: no existe el hub Catálogos', () => {
@@ -60,13 +79,12 @@ describe('SideNav: hubs por departamento', () => {
     expect(document.getElementById('nav-hub-cat')).toBeNull();
   });
 
-  it('sin rol efectivo (fallo cerrado): Mi panel y, como toda cuenta con sesión, Progreso General y Portal de Reportes', () => {
+  it('sin rol efectivo (fallo cerrado): solo Mi panel, sin Progreso General ni Portal de Reportes', () => {
     renderNav(null, { registries: [] });
-    expect(hubButtons()).toEqual([]); // un solo hub: menú plano
-    expect(screen.getByRole('link', { name: 'Mi panel' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Progreso General/ })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Portal de Reportes/ })).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: /Inspecciones de Palas/ })).toBeNull();
+    expect(hubButtons()).toEqual([]);
+    expect(screen.getAllByRole('link').map((a) => a.textContent)).toEqual(['Mi panel']);
+    expect(screen.queryByRole('link', { name: /Progreso General/ })).toBeNull();
+    expect(screen.queryByRole('link', { name: /Portal de Reportes/ })).toBeNull();
   });
 
   it('mientras se consultan los registros no se pinta Catálogos (sin parpadeo)', () => {
@@ -74,7 +92,7 @@ describe('SideNav: hubs por departamento', () => {
     expect(screen.queryByRole('button', { name: /Catálogos/ })).toBeNull();
   });
 
-  it('Operaciones: el planner (inspections:write) ve inspecciones, LPS y generador; el reparador no', () => {
+  it('Operaciones: el planner ve inspecciones, LPS y generador; el reparador solo «Mis informes de reparación»', () => {
     const { unmount } = renderNav('planner_palas');
     expect(screen.getByRole('link', { name: /Inspecciones de Palas/ })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Inspecciones LPS/ })).toBeInTheDocument();
@@ -83,11 +101,12 @@ describe('SideNav: hubs por departamento', () => {
     renderNav('repairer');
     expect(screen.queryByRole('link', { name: /Inspecciones de Palas/ })).toBeNull();
     expect(screen.queryByRole('link', { name: /Inspecciones LPS/ })).toBeNull();
-    expect(screen.getByRole('link', { name: /Portal de Reportes/ })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Portal de Reportes/ })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Mis informes de reparación' })).toHaveAttribute('href', '/campo/reparaciones');
   });
 
   it('Dirección (solo inspections:read) ve inspecciones y LPS, pero no el generador', () => {
-    renderNav('direccion', { path: '/progress' }); // con varios hubs, Operaciones se abre por la ruta activa
+    renderNav('direccion', { path: '/operaciones/proyectos' }); // con varios hubs, Operaciones se abre por la ruta activa
     expect(screen.getByRole('link', { name: /Inspecciones de Palas/ })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Inspecciones LPS/ })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Generador WTG/ })).toBeNull();
@@ -97,7 +116,8 @@ describe('SideNav: hubs por departamento', () => {
     renderNav('client');
     expect(screen.queryByRole('link', { name: /Inspecciones de Palas/ })).toBeNull();
     expect(screen.queryByRole('link', { name: /Inspecciones LPS/ })).toBeNull();
-    expect(screen.getByRole('link', { name: /Progreso General/ })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Progreso General/ })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Proyectos' })).toBeInTheDocument();
   });
 
   it('con un solo hub el menú es plano (sin botón de hub)', () => {

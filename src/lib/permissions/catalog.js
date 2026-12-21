@@ -30,22 +30,25 @@ export const ROLE_LABELS = Object.freeze({
   client: 'Cliente',
 });
 
-// Permiso (o lista: cualquiera) que exige cada sección del menú. Los ids son los de SideNav.dc.html.
+// Permiso (o lista: cualquiera) que exige cada sección del menú y su ruta. Los ids son los de SideNav.dc.html.
+// Los `menu:*` (etapa 1 de correcciones) solo deciden qué se muestra; la base los da por rol (permisos_menu.mjs) y la
+// RLS no los usa.
 export const SECTION_PERMISSIONS = Object.freeze({
-  proyectos: 'projects:read',
+  proyectos: 'menu:projects',
   gantt: 'planning:read',
   reportes: 'field_reports:read',
-  revision: ['repair_reviews:approve', 'repair_reviews:read_published'],
+  revision: 'repair_reviews:read_published', // Reparaciones publicadas (el menú, además, solo la muestra al cliente)
   insp: 'inspections:read',
   capture: 'inspections:read', // Inspecciones LPS (además, solo personal: el cliente no la ve)
-  wtg: 'inspections:write', // Generador WTG
-  campo: 'repairs:capture',
+  reportsPortal: 'menu:reports_portal', // Portal de Reportes
+  wtg: 'menu:wtg_generator', // Generador WTG
+  campo: 'menu:my_repair_reports', // Mis informes de reparación
   aprob: 'projects:approve_commercial',
   docpend: 'documents:read',
-  docveh: ['documents:read', 'vehicles:read'],
+  docveh: 'documents:read',
   doccol: 'documents:read',
   drive: 'documents:read',
-  calrep: 'quality:read',
+  calrep: 'repair_reviews:approve',
   calkpi: 'quality:read',
   calctrl: 'quality:read',
   caldoc: 'quality:read',
@@ -60,6 +63,7 @@ export const SECTION_PERMISSIONS = Object.freeze({
   rhcol: 'hr:read',
   rhcap: 'courses:read',
   rhveh: 'hr:read',
+  catalogos: 'menu:catalogs', // hub Catálogos y sus registros del Centro Administrativo (salvo «rh», que es de RH)
   parques: 'catalogs:parques:read',
   fabricantes: 'catalogs:fabricantes:read',
   componentes: 'catalogs:componentes:read',

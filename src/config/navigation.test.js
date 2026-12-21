@@ -1,32 +1,24 @@
 import { describe, it, expect } from 'vitest';
 import { ROLE_KEYS } from '@/lib/permissions/catalog';
-// Permisos validados de cada rol (la misma lista que la base entrega con my_permissions())
-import { permissionsFor } from '../../docker/local-db/modelo/permisos_por_rol.mjs';
-import { getVisibleHubs } from './navigation';
+import { ADMIN_REGISTRIES } from '@/config/adminRegistries';
+// Permisos de cada rol tal como los entrega la base con my_permissions() tras la etapa 1: los validados más los de menú
+import { menuPermissionsFor } from '../../docker/local-db/modelo/permisos_menu.mjs';
+import { getVisibleHubs, homePathFor, showsMyPanel } from './navigation';
 
-const hubsFor = (roleKey, registryIds = []) => getVisibleHubs({ permissions: permissionsFor(roleKey), roleKey, registryIds });
+const hubsFor = (roleKey, registryIds = []) => getVisibleHubs({ permissions: menuPermissionsFor(roleKey), roleKey, registryIds });
 const hubIds = (roleKey, registryIds) => hubsFor(roleKey, registryIds).map((h) => h.id);
 const itemTos = (roleKey, registryIds) => hubsFor(roleKey, registryIds).flatMap((h) => h.items.map((i) => i.to));
 const opsTos = (ctx) => (getVisibleHubs(ctx).find((h) => h.id === 'ops')?.items ?? []).map((i) => i.to);
+const ALL_REGISTRIES = ADMIN_REGISTRIES.map((r) => r.id);
 
 describe('getVisibleHubs', () => {
-  it('sin permisos ni rol: solo Progreso General y Portal de Reportes (abiertos a toda cuenta con sesión)', () => {
-    const hubs = getVisibleHubs({ permissions: [], roleKey: null, registryIds: [] });
-    expect(hubs.map((h) => h.id)).toEqual(['ops']);
-    expect(hubs[0].items.map((i) => i.to)).toEqual(['/progress', '/reports-portal']);
+  it('sin permisos ni rol: no hay ninguna sección (falla cerrado; Mi panel vive fuera de los hubs)', () => {
+    expect(getVisibleHubs({ permissions: [], roleKey: null, registryIds: [] })).toEqual([]);
   });
 
-  it('cliente ve solo Operaciones (reparaciones publicadas, progreso y portal de reportes)', () => {
+  it('cliente ve solo Operaciones (proyectos, reparaciones publicadas y portal de reportes)', () => {
     expect(hubIds('client')).toEqual(['ops']);
-    expect(itemTos('client')).toEqual(['/operaciones/revision', '/progress', '/reports-portal']);
-  });
-
-  it('hse ve Operaciones y HSE, no Comercial ni TI', () => {
-    const ids = hubIds('hse');
-    expect(ids).toContain('ops');
-    expect(ids).toContain('hse');
-    expect(ids).not.toContain('com');
-    expect(ids).not.toContain('ti');
+    expect(itemTos('client')).toEqual(['/operaciones/proyectos', '/operaciones/revision', '/reports-portal']);
   });
 
   it('ti_lead ve los 7 hubs en el orden del spec (Tickets y Auditoría viven en el menú del usuario, ya no hay hub TI)', () => {
@@ -38,16 +30,24 @@ describe('getVisibleHubs', () => {
     expect(hubIds('ti_lead', [])).not.toContain('cat');
   });
 
-  it('Catálogos = registros permitidos ∩ permiso del rol (supervisor no ve materiales)', () => {
+  it('Catálogos = registros permitidos ∩ permiso del rol (coord_palas no ve clientes)', () => {
     const registryIds = ['fabricantes', 'materiales', 'cliente'];
-    const cat = hubsFor('supervisor', registryIds).find((h) => h.id === 'cat');
-    expect(cat.items.map((i) => i.to)).toEqual(['/centro-admin/fabricantes', '/centro-admin/cliente']);
+    const cat = hubsFor('coord_palas', registryIds).find((h) => h.id === 'cat');
+    expect(cat.items.map((i) => i.to)).toEqual(['/centro-admin/fabricantes', '/centro-admin/materiales']);
   });
 
-  it('Parques Eólicos (pe) aparece en Catálogos para quien tiene el permiso de parques', () => {
+  it('Parques Eólicos (pe) aparece en Catálogos para quien tiene el menú de catálogos y el permiso de parques', () => {
     const tos = (role) => (hubsFor(role, ['pe']).find((h) => h.id === 'cat')?.items ?? []).map((i) => i.to);
-    ['ti_lead', 'planner_palas', 'planner_mtto', 'supervisor', 'coord_palas'].forEach((r) => expect(tos(r)).toEqual(['/centro-admin/pe']));
-    ['comercial', 'hse', 'client', 'quality'].forEach((r) => expect(tos(r)).toEqual([]));
+    ['ti_lead', 'planner_palas', 'planner_mtto', 'coord_palas'].forEach((r) => expect(tos(r)).toEqual(['/centro-admin/pe']));
+    ['supervisor', 'comercial', 'hse', 'client', 'quality'].forEach((r) => expect(tos(r)).toEqual([]));
+  });
+
+  it('sin menu:catalogs no hay hub Catálogos aunque tenga catalogs:*:read', () => {
+    const permissions = ['catalogs:fabricantes:read', 'catalogs:parques:read'];
+    const ids = getVisibleHubs({ permissions, roleKey: 'supervisor', registryIds: ['pe', 'fabricantes'] }).map((h) => h.id);
+    expect(ids).not.toContain('cat');
+    const withMenu = getVisibleHubs({ permissions: [...permissions, 'menu:catalogs'], roleKey: 'supervisor', registryIds: ['pe', 'fabricantes'] });
+    expect(withMenu.map((h) => h.id)).toContain('cat');
   });
 
   it('Recursos Humanos ya no está en Catálogos: vive en su propio hub', () => {
@@ -75,15 +75,7 @@ describe('getVisibleHubs', () => {
     }
   });
 
-  it('cliente ve «Reparaciones publicadas»; el reparador ve «Mis informes de reparación»', () => {
-    const labelOf = (roleKey, to) => hubsFor(roleKey).flatMap((h) => h.items).find((i) => i.to === to)?.label;
-    expect(labelOf('repairer', '/campo/reparaciones')).toBe('Mis informes de reparación');
-    expect(labelOf('coord_palas', '/campo/reparaciones')).toBe('Informes de reparación');
-    expect(labelOf('client', '/operaciones/revision')).toBe('Reparaciones publicadas');
-    expect(labelOf('coord_palas', '/operaciones/revision')).toBe('Revisión de reparaciones');
-  });
-
-  it('todo rol conocido produce hubs con ítems (ninguno queda vacío)', () => {
+  it('todo hub visible de un rol conocido tiene ítems (ninguno queda vacío)', () => {
     for (const k of ROLE_KEYS) hubsFor(k, ['rh']).forEach((h) => expect(h.items.length).toBeGreaterThan(0));
   });
 });
@@ -107,25 +99,80 @@ describe('getVisibleHubs: inspecciones con dron, LPS y generador por permiso (ya
     expect(tos).not.toContain('/capture');
   });
 
-  it('Generador WTG: inspections:write', () => {
-    expect(opsTos({ permissions: ['inspections:write'], roleKey: 'supervisor' })).toContain('/wtg-generator');
-    expect(opsTos({ permissions: ['inspections:read'], roleKey: 'supervisor' })).not.toContain('/wtg-generator');
+  it('Generador WTG: menu:wtg_generator (inspections:write ya no basta)', () => {
+    expect(opsTos({ permissions: ['menu:wtg_generator'], roleKey: 'supervisor' })).toContain('/wtg-generator');
+    expect(opsTos({ permissions: ['inspections:write'], roleKey: 'supervisor' })).not.toContain('/wtg-generator');
   });
 
-  it('Progreso General y Portal de Reportes: toda cuenta con sesión, con o sin permisos', () => {
-    for (const ctx of [
-      { permissions: [], roleKey: 'repairer' },
-      { permissions: [], roleKey: 'client' },
-      { permissions: ['hse:read'], roleKey: 'hse' },
-    ]) {
-      expect(opsTos(ctx)).toEqual(expect.arrayContaining(['/progress', '/reports-portal']));
+  it('Portal de Reportes: solo con menu:reports_portal (ya no lo ve toda cuenta con sesión)', () => {
+    expect(opsTos({ permissions: ['menu:reports_portal'], roleKey: 'supervisor' })).toContain('/reports-portal');
+    for (const ctx of [{ permissions: [], roleKey: 'repairer' }, { permissions: ['hse:read'], roleKey: 'hse' }]) {
+      expect(opsTos(ctx)).not.toContain('/reports-portal');
     }
   });
 
-  it('con los permisos validados: planner ve inspecciones, LPS y generador; el reparador solo progreso y portal', () => {
+  it('con los permisos de la base: planner ve inspecciones, LPS y generador; el reparador solo sus informes', () => {
     expect(itemTos('planner_palas')).toEqual(expect.arrayContaining(['/projects', '/capture', '/wtg-generator']));
-    expect(itemTos('repairer')).not.toEqual(expect.arrayContaining(['/projects']));
-    expect(itemTos('repairer')).not.toContain('/capture');
-    expect(itemTos('repairer')).toEqual(expect.arrayContaining(['/progress', '/reports-portal']));
+    expect(itemTos('repairer')).toEqual(['/campo/reparaciones']);
+  });
+});
+
+describe('menú por rol (etapa 1)', () => {
+  const visibleHubs = (role) => getVisibleHubs({ permissions: menuPermissionsFor(role), roleKey: role, registryIds: ALL_REGISTRIES });
+  const ids = (role) => visibleHubs(role).flatMap((h) => h.items.map((i) => i.id));
+  const itemOf = (role, id) => visibleHubs(role).flatMap((h) => h.items).find((i) => i.id === id);
+
+  it.each([
+    ['supervisor', { has: ['proyectos', 'reports-portal'], not: ['wtg', 'progress'], noHub: ['cat'] }],
+    ['quality', { has: ['calrep', 'calkpi'], not: ['proyectos', 'reports-portal', 'progress', 'campo', 'revision'] }],
+    ['hse', { onlyHubs: ['hse'] }],
+    ['hse_aux', { onlyHubs: ['hse'] }],
+    ['coord_palas', { has: ['proyectos', 'calrep'], not: ['wtg', 'campo', 'revision', 'calkpi'] }],
+    ['direccion', { has: ['proyectos', 'reports-portal'] }],
+    ['hr_admin', { has: ['proyectos'], not: ['reports-portal'] }],
+    ['gestor_doc', { has: ['proyectos'], not: ['reports-portal'] }],
+    ['almacen', { not: ['proyectos', 'reports-portal', 'progress'] }],
+    ['repairer', { has: ['campo'], not: ['proyectos', 'progress', 'revision', 'reports-portal'] }],
+    ['auxiliar', { has: ['campo'], not: ['proyectos', 'progress'] }],
+    ['client', { has: ['proyectos', 'reports-portal', 'revision'], not: ['insp', 'capture'] }],
+  ])('%s ve su menú', (role, rule) => {
+    const visible = ids(role);
+    const hubs = visibleHubs(role).map((h) => h.id);
+    (rule.has ?? []).forEach((id) => expect(visible, `${role} debería ver ${id}`).toContain(id));
+    (rule.not ?? []).forEach((id) => expect(visible, `${role} no debería ver ${id}`).not.toContain(id));
+    (rule.noHub ?? []).forEach((id) => expect(hubs, `${role} no debería ver el hub ${id}`).not.toContain(id));
+    if (rule.onlyHubs) expect(hubs).toEqual(rule.onlyHubs);
+  });
+
+  it('ningún rol ve Progreso General', () => {
+    ROLE_KEYS.forEach((r) => expect(ids(r)).not.toContain('progress'));
+  });
+
+  it('el ítem campo siempre se llama «Mis informes de reparación»', () => {
+    for (const role of ['repairer', 'auxiliar']) expect(itemOf(role, 'campo')?.label).toBe('Mis informes de reparación');
+    const anyRole = getVisibleHubs({ permissions: ['menu:my_repair_reports'], roleKey: 'ti_lead' })
+      .flatMap((h) => h.items).find((i) => i.id === 'campo');
+    expect(anyRole?.label).toBe('Mis informes de reparación');
+  });
+
+  it('el ítem revision solo lo ve el cliente y se llama «Reparaciones publicadas»', () => {
+    ROLE_KEYS.filter((r) => r !== 'client').forEach((r) => expect(ids(r)).not.toContain('revision'));
+    expect(itemOf('client', 'revision')?.label).toBe('Reparaciones publicadas');
+    // aunque otro rol tenga el permiso de lectura, el ítem es solo del cliente
+    expect(opsTos({ permissions: ['repair_reviews:read_published'], roleKey: 'hse' })).not.toContain('/operaciones/revision');
+  });
+
+  it('Vehículos de Documentación ya no se abre con vehicles:read (HSE no lo ve)', () => {
+    expect(ids('hse')).not.toContain('docveh');
+    expect(ids('gestor_doc')).toContain('docveh');
+  });
+
+  it('homePathFor y showsMyPanel', () => {
+    expect(homePathFor('direccion')).toBe('/operaciones/proyectos');
+    expect(homePathFor('supervisor')).toBe('/');
+    expect(homePathFor(null)).toBe('/');
+    expect(showsMyPanel('direccion')).toBe(false);
+    expect(showsMyPanel('supervisor')).toBe(true);
+    expect(showsMyPanel(null)).toBe(true);
   });
 });

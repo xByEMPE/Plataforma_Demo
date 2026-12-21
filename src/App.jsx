@@ -12,7 +12,6 @@ import InvitePage from '@/pages/InvitePage';
 import PasswordResetPage from '@/pages/PasswordResetPage';
 import MyPanelPage from '@/pages/panel/MyPanelPage';
 import ProjectsPage from '@/pages/ProjectsPage';
-import GeneralProgressPage from '@/pages/GeneralProgressPage';
 import DataCapturePage from '@/pages/DataCapturePage';
 import ReportsPortalPage from '@/pages/ReportsPortalPage';
 import ReportEditorPage from '@/pages/ReportEditorPage';
@@ -28,22 +27,34 @@ import ProjectProgressPage from '@/pages/operations/ProjectProgressPage';
 import AdminRegistryPage from '@/pages/admin/AdminRegistryPage';
 import AppShell from '@/components/layout/AppShell';
 import PermissionGuard from '@/components/auth/PermissionGuard';
-import { USERS_PERMISSIONS } from '@/lib/permissions/catalog';
+import { SECTION_PERMISSIONS, USERS_PERMISSIONS } from '@/lib/permissions/catalog';
 import SectionPlaceholderPage from '@/pages/SectionPlaceholderPage';
-import { PermissionsProvider } from '@/contexts/PermissionsContext';
+import { PermissionsProvider, usePermissions } from '@/contexts/PermissionsContext';
 import { APP_ROUTES } from '@/config/appRoutes';
+import { homePathFor } from '@/config/navigation';
 
 import Header from '@/components/Header';
 import LoadingSpinner from '@/components/LoadingSpinner';
 
-// Registro del Centro Administrativo: el guard consulta a la base qué registros puede ver el usuario.
+// Registro del Centro Administrativo: el guard consulta a la base qué registros puede ver el usuario. Los catálogos
+// (todo registro salvo «rh», que vive en Recursos Humanos) piden además el permiso de menú: el mismo que el hub.
 const AdminRegistryRoute = () => {
   const { registryId } = useParams();
   return (
-    <RegistryGuard registryId={registryId}>
-      <AdminRegistryPage />
-    </RegistryGuard>
+    <PermissionGuard permission={registryId === 'rh' ? undefined : SECTION_PERMISSIONS.catalogos}>
+      <RegistryGuard registryId={registryId}>
+        <AdminRegistryPage />
+      </RegistryGuard>
+    </PermissionGuard>
   );
+};
+
+// Inicio: Mi panel, salvo el rol efectivo («Ver como rol») con otra pantalla de inicio (Dirección → Proyectos).
+// Va dentro de PermissionGuard: no decide hasta tener el rol.
+const HomeRoute = () => {
+  const { effectiveRoleKey } = usePermissions();
+  const home = homePathFor(effectiveRoleKey);
+  return home === '/' ? <MyPanelPage /> : <Navigate to={home} replace />;
 };
 
 // Con la sesión ya lista, el contexto de permisos vuelve a pedir rol, permisos y registros (si arrancó antes, el menú
@@ -212,7 +223,7 @@ const App = () => {
             path="/"
             element={isAuthenticated ? (
               <PermissionGuard>
-                <MyPanelPage />
+                <HomeRoute />
               </PermissionGuard>
             ) : <Navigate to="/login" />}
           />
@@ -238,13 +249,11 @@ const App = () => {
               </PermissionGuard>
             ) : <Navigate to="/login" />}
           />
+          {/* Progreso General se integró en Proyectos: los enlaces viejos (marcadores, Dashboard con
+              state.selectedProject) llegan ahí */}
           <Route
             path="/progress"
-            element={isAuthenticated ? (
-              <PermissionGuard>
-                <GeneralProgressPage />
-              </PermissionGuard>
-            ) : <Navigate to="/login" />}
+            element={isAuthenticated ? <Navigate to="/operaciones/proyectos" replace /> : <Navigate to="/login" />}
           />
           {/* Captura LPS y editor de reportes: cualquier cuenta de personal (los técnicos asignados trabajan ahí y la base
               filtra lo que ven) */}
@@ -259,7 +268,7 @@ const App = () => {
           <Route
             path="/reports-portal"
             element={isAuthenticated ? (
-              <PermissionGuard>
+              <PermissionGuard permission={SECTION_PERMISSIONS.reportsPortal}>
                 <ReportsPortalPage />
               </PermissionGuard>
             ) : <Navigate to="/login" />}
@@ -291,7 +300,7 @@ const App = () => {
           <Route
             path="/wtg-generator"
             element={isAuthenticated ? (
-              <PermissionGuard permission="inspections:write">
+              <PermissionGuard permission={SECTION_PERMISSIONS.wtg}>
                 <WtgGeneratorPage />
               </PermissionGuard>
             ) : <Navigate to="/login" />}
