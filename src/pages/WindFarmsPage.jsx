@@ -3,7 +3,8 @@ import { useTranslation } from "react-i18next";
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Helmet } from "react-helmet";
 import { motion, AnimatePresence, MotionConfig } from "framer-motion";
-import { Plus, ChevronDown, Wind, MapPin, Save, RotateCcw, Pencil, X, List, Map as MapIcon, ExternalLink } from "lucide-react";
+import { Plus, ChevronDown, Wind, MapPin, Save, RotateCcw, Pencil, X, List, Map as MapIcon, MapPinOff, ExternalLink } from "lucide-react";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { supabase } from "@/lib/supabase";
 import { toast } from "@/components/ui/use-toast";
 import { fetchWindFarms } from "./shared/data";
@@ -547,6 +548,7 @@ const WindFarmsPage = () => {
               transition={{ ...FADE, delay: 0.1 }}
               aria-labelledby="existing-wf-title"
             >
+              <Tabs value={view} onValueChange={setView}>
               <div className="space-y-3 border-b border-line-subtle px-4 py-4 sm:px-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="min-w-0">
@@ -554,39 +556,24 @@ const WindFarmsPage = () => {
                       {tx("Parques existentes")}
                     </h2>
                   </div>
-                  <div
-                    role="tablist"
+                  <TabsList
                     aria-label={tx("Vista")}
-                    className="inline-flex rounded-md border border-line-subtle p-0.5"
-                    onKeyDown={(e) => {
-                      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
-                      e.preventDefault();
-                      const next = e.key === "Home" ? "list" : e.key === "End" ? "map" : view === "list" ? "map" : "list";
-                      setView(next);
-                      document.getElementById(`wf-tab-${next}`)?.focus();
-                    }}
+                    className="h-auto rounded-md border border-line-subtle bg-transparent p-0.5 text-ink-muted"
                   >
                     {[
                       { key: "list", label: tx("Lista"), icon: List },
                       { key: "map", label: tx("Ubicación geográfica"), icon: MapIcon },
                     ].map((opt) => (
-                      <button
+                      <TabsTrigger
                         key={opt.key}
-                        id={`wf-tab-${opt.key}`}
-                        type="button"
-                        role="tab"
-                        aria-selected={view === opt.key}
-                        tabIndex={view === opt.key ? 0 : -1}
-                        onClick={() => setView(opt.key)}
-                        className={`inline-flex items-center gap-1.5 rounded-sm px-3 py-1.5 text-xs font-medium transition-colors ${FOCUS} ${
-                          view === opt.key ? "bg-brand/10 text-brand" : "text-ink-muted hover:text-ink"
-                        }`}
+                        value={opt.key}
+                        className="gap-1.5 rounded-sm px-3 py-1.5 text-xs hover:text-ink data-[state=active]:bg-brand/10 data-[state=active]:text-brand data-[state=active]:shadow-none"
                       >
                         <opt.icon size={14} aria-hidden="true" />
                         {opt.label}
-                      </button>
+                      </TabsTrigger>
                     ))}
-                  </div>
+                  </TabsList>
                 </div>
 
                 <SearchField
@@ -597,25 +584,41 @@ const WindFarmsPage = () => {
                 />
               </div>
 
-              <div className="p-4 sm:p-5">
-                {loading ? (
+              {(() => {
+                const status = loading ? (
                   <div className="flex items-center justify-center py-12">
                     <LoadingSpinner size="md" text={tx("Cargando...")} />
                   </div>
                 ) : farms.length === 0 ? (
                   <EmptyState>{tx("Aún no hay parques eólicos registrados.")}</EmptyState>
-                ) : view === "map" ? (
-                  <WindFarmsMap farms={mapFarms} onEdit={openEdit} />
-                ) : visibleFarms.length === 0 ? (
-                  <EmptyState>{tx("Ningún parque coincide con la búsqueda")}</EmptyState>
-                ) : (
-                  <ul className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-                    {visibleFarms.map((farm) => (
-                      <WindFarmCard key={farm.id} farm={farm} onEdit={openEdit} />
-                    ))}
-                  </ul>
-                )}
-              </div>
+                ) : null;
+                const noCoordsAtAll = !search.trim() && mapFarms.length === 0;
+                return (
+                  <>
+                    <TabsContent value="list" className="mt-0 p-4 sm:p-5">
+                      {status ||
+                        (visibleFarms.length === 0 ? (
+                          <EmptyState>{tx("Ningún parque coincide con la búsqueda")}</EmptyState>
+                        ) : (
+                          <ul className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+                            {visibleFarms.map((farm) => (
+                              <WindFarmCard key={farm.id} farm={farm} onEdit={openEdit} />
+                            ))}
+                          </ul>
+                        ))}
+                    </TabsContent>
+                    <TabsContent value="map" className="mt-0 p-4 sm:p-5">
+                      {status ||
+                        (noCoordsAtAll ? (
+                          <EmptyState icon={MapPinOff}>{tx("Ningún parque tiene coordenadas")}</EmptyState>
+                        ) : (
+                          <WindFarmsMap farms={mapFarms} onEdit={openEdit} />
+                        ))}
+                    </TabsContent>
+                  </>
+                );
+              })()}
+              </Tabs>
             </BentoCard>
           </div>
         </div>

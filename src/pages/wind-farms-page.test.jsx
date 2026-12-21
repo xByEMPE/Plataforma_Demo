@@ -109,6 +109,8 @@ describe('WindFarmsPage: tarjeta y catálogo', () => {
 
 describe('WindFarmsPage: lista por defecto y pestaña de ubicación', () => {
   const CON_COORDS = farm('f4', 'CON COORDENADAS', { lat: 25.5, lon: -98.2 });
+  // Radix activa la pestaña con mouseDown (no con click)
+  const openMapTab = () => fireEvent.mouseDown(screen.getByRole('tab', { name: /Ubicación geográfica/ }), { button: 0 });
 
   it('abre en «Lista» con todos los parques', async () => {
     mocks.farms = [CON_COORDS, VIEJO];
@@ -132,10 +134,36 @@ describe('WindFarmsPage: lista por defecto y pestaña de ubicación', () => {
     mocks.farms = [CON_COORDS, VIEJO];
     render(<WindFarmsPage />);
     await cardOf('PARQUE VIEJO');
-    fireEvent.click(screen.getByRole('tab', { name: /Ubicación geográfica/ }));
+    openMapTab();
     expect(screen.getByTestId('mapa')).toHaveTextContent('CON COORDENADAS');
     expect(screen.getByTestId('mapa')).not.toHaveTextContent('PARQUE VIEJO');
-    expect(screen.getByRole('tab', { name: /Ubicación geográfica/ })).toHaveAttribute('aria-selected', 'true');
+    const tab = screen.getByRole('tab', { name: /Ubicación geográfica/ });
+    expect(tab).toHaveAttribute('aria-selected', 'true');
+    // El panel visible está asociado a la pestaña elegida
+    const panel = screen.getByRole('tabpanel');
+    expect(panel).toHaveAttribute('aria-labelledby', tab.id);
+    expect(tab).toHaveAttribute('aria-controls', panel.id);
+    expect(panel).toContainElement(screen.getByTestId('mapa'));
+  });
+
+  it('la lista vive en un tabpanel asociado a la pestaña «Lista»', async () => {
+    mocks.farms = [CON_COORDS, VIEJO];
+    render(<WindFarmsPage />);
+    await cardOf('PARQUE VIEJO');
+    const tab = screen.getByRole('tab', { name: /Lista/ });
+    const panel = screen.getByRole('tabpanel');
+    expect(panel).toHaveAttribute('aria-labelledby', tab.id);
+    expect(tab).toHaveAttribute('aria-controls', panel.id);
+  });
+
+  it('si ningún parque tiene coordenadas, el mapa lo dice (no habla de la búsqueda)', async () => {
+    mocks.farms = [VIEJO, LA_MESA];
+    render(<WindFarmsPage />);
+    await cardOf('PARQUE VIEJO');
+    openMapTab();
+    expect(screen.getByText('Ningún parque tiene coordenadas')).toBeInTheDocument();
+    expect(screen.queryByText(/coincide con la búsqueda/)).toBeNull();
+    expect(screen.queryByTestId('mapa')).toBeNull();
   });
 
   it('no hay contadores de coordenadas', async () => {
@@ -144,7 +172,7 @@ describe('WindFarmsPage: lista por defecto y pestaña de ubicación', () => {
     await cardOf('PARQUE VIEJO');
     expect(screen.queryByText(/parques (con|sin) coordenadas/)).toBeNull();
     expect(screen.queryByText(/en mapa/)).toBeNull();
-    fireEvent.click(screen.getByRole('tab', { name: /Ubicación geográfica/ }));
+    openMapTab();
     expect(screen.queryByText(/parques (con|sin) coordenadas/)).toBeNull();
     expect(screen.queryByText(/en mapa/)).toBeNull();
   });
