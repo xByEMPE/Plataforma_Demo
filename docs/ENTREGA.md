@@ -1,0 +1,110 @@
+# Entrega del trabajo — portal web y app de campo (21-dic-2026)
+
+Guía para continuar donde se quedó el trabajo. Léela completa antes de tocar nada.
+
+## 1. Dónde está todo
+
+| Pieza | Dónde | Notas |
+|---|---|---|
+| Portal web | Rama **`feat/portal-etapa1`** de este repo | Contiene todo lo hecho desde `main` (8-dic): HSE base, operaciones y proyectos, etapa 1 y el diseño de la 1b. **No unir a `main`** (ver §7). |
+| App de campo (Android) | Repo aparte `vind-campo-android`, rama `main` | Incluye el Control HSE mensual y el reemplazo de EPP. |
+| Base local | Docker `avances-norm-db` | Se restaura desde la copia de entrega (§3). Las propuestas SQL y sus pruebas sí están en el repo. |
+| Diseños y planes | `docs/superpowers/specs/` y `docs/superpowers/plans/` | Ver §5. |
+
+```
+git fetch origin
+git switch feat/portal-etapa1
+npm ci
+```
+
+## 2. Archivos que NO están en git (se pasan por canal privado)
+
+- `.env.norm` y `.env.norm.local`: URL del gateway local (`http://127.0.0.1:54351`) y su clave anon **local**, firmada con el `JWT_SECRET` de `docker/local-db/docker-compose.norm.yml`. No son claves de la nube.
+- La copia de la base: `entrega_avances-norm-db_20261221.dump` (19 MB). **Trae datos de negocio migrados de la plataforma vieja** (proyectos, colaboradores, daños, parques) además de los ficticios: compártela solo dentro de la empresa y no la subas a git ni a sitios públicos.
+- Nunca se crea ni se sube un `.env` de la nube.
+
+## 3. Levantar el portal con la base local
+
+Requisitos: Docker Desktop, Node 22, Git Bash.
+
+```
+bash docker/local-db/entrega/restaurar.sh <ruta>/entrega_avances-norm-db_20261221.dump
+npx vite --mode norm --port 5175 --strictPort
+```
+
+`restaurar.sh` levanta los contenedores (`avances-norm-db` en 127.0.0.1:54350, PostgREST y el gateway en 127.0.0.1:54351), crea los roles (`entrega/roles.sql`) y restaura la copia. Si la base ya tiene datos, se detiene; para empezar de cero: `docker compose -f docker/local-db/docker-compose.norm.yml down -v` (borra la base local).
+
+### Cuentas de prueba (contraseña local: `local-dev`)
+`<rol>@vindgroup.test` para: almacen, auxiliar, client, comercial, coord_palas, direccion, gestor_doc, hr_admin, hse, hse_aux, planner_mtto, planner_palas, quality, repairer, supervisor, ti_dev. El cliente (`client@`) es contacto de ACCIONA y tiene acceso a 2 inspecciones de DOLORES. Los datos del portal salen de `docker/local-db/seed_ficticio_portal.sql`.
+
+## 4. Pruebas
+
+```
+npx vitest run          # 104 archivos, 1615 pruebas en verde al 21-dic
+npm run lint            # 0 errores
+npx vite build          # en Windows, `npm run build` no llega a vite (falla el `|| true` en cmd): correr vite build aparte
+```
+
+Pruebas de la base (cada archivo hace BEGIN…ROLLBACK, salvo la 16, que escribe: no la corras suelta):
+
+```
+docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < docker/local-db/tests/77_ops_04_acceso_y_marca_segun_modelo.sql
+```
+
+De la 18 a la 77 pasan todas salvo **19 y 20** (cuentan cuentas de prueba) y **38** (falla los lunes). Son fallas conocidas, no regresiones.
+
+Propuesta nueva = `supabase/proposals/<area>_NN_<tema>.sql` + `docker/local-db/tests/NN_<tema>.sql` (siguiente número: **78**). Se prueba en seco antes de aplicar:
+
+```
+(sed 's/^COMMIT;$/-- (en seco)/' supabase/proposals/X.sql; sed '' docker/local-db/tests/NN_X.sql) | docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f -
+```
+
+## 5. Etapas de correcciones del portal
+
+Origen: la solicitud de correcciones del usuario (Etapa 1 → 5).
+
+| Etapa | Qué | Estado | Documentos |
+|---|---|---|---|
+| 1 | Menús y permisos por rol, avance dentro de Proyectos, coordenadas en el asistente, lista de parques, Calidad unificada, edición de proyecto | **Hecha**, revisada y probada rol por rol en Docker | `specs/2026-12-19-portal-correcciones-etapa1-design.md`, `plans/2026-12-20-portal-correcciones-etapa1.md` |
+| 1b | Paneles de Mi panel por rol, cliente sin estados internos, datos de inspección (mapa, fotos, daños, visor LPS nuevo), aprobación comercial real, gestor documental, HSE/hse_aux, almacén | **Diseño escrito, falta que el usuario lo apruebe**; luego plan y ejecución | `specs/2026-12-21-portal-correcciones-etapa1b-design.md` |
+| 2 | Almacén (Excel y lo demás) | Pendiente | — |
+| 3 | Reportes y Revisión con datos reales, informe de reparación automático (uno por daño, sin procesos NA, herramientas editables, firmas técnico/coordinador/cliente). Propuesta: sumar aquí la cuadrícula de Cumplimiento mensual HSE | Pendiente | — |
+| 4 | Gantt automático | Pendiente | — |
+| 5 | Mi panel del cliente | Pendiente (la 1b adelanta parte) | — |
+
+Base: la propuesta **ops_04** (21-dic) dejó Docker igual al diagrama relacional V7 (`access_method_code`, `brand_id`); las 190 tablas del diagrama existen.
+
+## 6. Decisiones que esperan al usuario
+
+1. Aprobar el diseño de la etapa 1b (sus decisiones «mías» están marcadas en el documento).
+2. Técnicos de un proyecto en ejecución: ¿se cambian al editar el proyecto o solo con el flujo de reemplazo?
+3. Lo que tenía Progreso General y no pasó a Proyectos: borrar reportes desde el mapa y la lista por aerogenerador de LPS (la 1b trae un visor LPS nuevo). ¿Se usaban?
+4. Nombres de proyectos heredados con el nombre del equipo («_Fernando», «(Equipo …)»): el cliente los ve. ¿Se limpian?
+5. El cliente puede leer todas las columnas de sus proyectos (comentarios, motivo de rechazo). ¿Vista con columnas permitidas?
+6. El asistente no llena `service_line`: los proyectos nuevos no aparecen para planners y supervisor salvo asignación por nombre. Conviene corregirlo en la 1b o la 2.
+
+## 7. Reglas del proyecto (no negociables)
+
+- **Nada a la nube sin aprobación explícita.** El proyecto Supabase `tddtfhmkjlpbcqtahcgf` no se toca; todo se ensaya en Docker.
+- **`main` se publica solo a producción.** La rama no va a `main` hasta que la base de producción tenga los permisos `menu:*` (propuesta `per_10_menus_por_rol.sql`).
+- Nada de push, merge ni borrados sin el sí del usuario. Nunca subir `.env` ni secretos.
+- Teléfono de pruebas: solo el Xiaomi `PB7DVONJB6EQHANZ` (`adb -s PB7DVONJB6EQHANZ`), instalar con `install -r`. No usar los Samsung.
+- Respuestas y documentos en español.
+- Pendiente de seguridad (de noviembre): borrar el repo viejo y **rotar las claves** de Supabase (service_role de 2 proyectos, anon) y DeepL.
+
+## 8. Decisiones tomadas en la etapa 1 (por si hay que revisarlas)
+
+- La vista del cliente se decide por el rol real, no por «Ver como rol».
+- Al quitar un técnico del proyecto se guarda su fecha de fin; se limpia si vuelve.
+- El cliente lee nombre de su empresa, parques y servicios solo de sus proyectos (políticas `*_select_client`).
+- Se aceptaron 19 pruebas viejas que fallan en la base reconstruida (01–15 y 17 son de esquema viejo; 19, 20, 38 y 80_verificar por datos o fecha).
+
+### Pendientes menores conocidos (ninguno bloquea)
+- Edición: se guarda en dos pasos; un proyecto viejo con WTG solo en texto lo pierde al editar; un parque inactivo rompe la edición.
+- Inspecciones heredadas: las concluidas salen solo en la última página; el filtro de año las oculta hasta elegir «Todos»; muchas consultas por fila; un error de avance se ve como «Sin avance registrado».
+- Cliente: en el mapa recibe turbinas no aprobadas (no las ve); ve la ciudad sin el estado.
+- Base: los permisos de menú están copiados a mano en per_10 y su prueba; la prueba 16 escribe si se corre sola.
+
+## 9. App de campo
+
+Repo local sin remoto. Para subirlo: crear un repo **privado** en GitHub (Vindgroup) y `git remote add origin <url>` + `git push -u origin main`. `.gitignore` ya excluye `local.properties`, llaves (`*.jks`, `*.keystore`) y compilados. La app corre en modo demo (`DEMO_MODE=true`) con cuentas de `DemoAccounts.kt`.
