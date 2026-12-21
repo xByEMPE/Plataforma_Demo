@@ -205,7 +205,17 @@ describe('ProjectDetailPage', () => {
     const aside = await screen.findByRole('complementary');
     await waitFor(() => expect(mocks.repo.getProjectProgress).toHaveBeenCalled());
     expect(within(aside).queryByRole('progressbar')).toBeNull();
-    expect(within(aside).getByText(/En desarrollo/)).toBeInTheDocument();
+    expect(within(aside).getByText('Sin avance registrado')).toBeInTheDocument();
+  });
+
+  it('avance null (mantenimiento) dice lo mismo que la lista: «Sin avance registrado»', async () => {
+    mocks.repo.getProject.mockResolvedValue(project({ line: 'Mantenimiento' }));
+    mocks.repo.getProjectProgress.mockResolvedValue({ [ID]: null });
+    renderAt(`/operaciones/proyectos/${ID}`);
+    const aside = await screen.findByRole('complementary');
+    await waitFor(() => expect(mocks.repo.getProjectProgress).toHaveBeenCalled());
+    expect(within(aside).getByText('Sin avance registrado')).toBeInTheDocument();
+    expect(within(aside).queryByText(/En desarrollo/)).toBeNull();
   });
 
   it('cargando muestra un skeleton', async () => {

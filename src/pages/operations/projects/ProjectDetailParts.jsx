@@ -82,9 +82,8 @@ export const ProjectAside = ({ project, progress, showTeam = true }) => {
     <div className="flex flex-col gap-4">
       <BentoCard flat className="p-4">
         <h2 className="mb-2 text-xs font-bold uppercase tracking-wider text-ink-muted">{tx('Avance')}</h2>
-        {progress && !hasProgress(progress) ? (
-          <p className="text-sm text-ink-muted">{tx('Sin avance registrado')}</p>
-        ) : progress ? (
+        {/* Sin datos (también mantenimiento, que aún no mide avance): el mismo texto que la lista */}
+        {hasProgress(progress) ? (
           <>
             <p className="mb-2 text-sm text-ink">
               {tx('{{done}} de {{total}} reparaciones', { done: progress.done, total: progress.total })} · {progress.pct}%
@@ -92,7 +91,7 @@ export const ProjectAside = ({ project, progress, showTeam = true }) => {
             <ProgressBar value={progress.pct} status="progress" label={tx('Avance')} />
           </>
         ) : (
-          <p className="text-sm text-ink-muted">{tx('Avance: En desarrollo para este tipo de proyecto.')}</p>
+          <p className="text-sm text-ink-muted">{tx('Sin avance registrado')}</p>
         )}
       </BentoCard>
       {showTeam ? (

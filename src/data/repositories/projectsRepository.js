@@ -225,7 +225,7 @@ const repository = {
 
   /**
    * Avance por proyecto = reparaciones concluidas ÷ asignadas (daños `finalizado` sobre el total). Solo hay datos
-   * para proyectos de reparación; el resto devuelve null (la pantalla dice «En desarrollo»).
+   * para proyectos de reparación; el resto devuelve null (la pantalla dice «Sin avance registrado»).
    * @returns {Promise<Record<string, {done: number, total: number, unit: 'reparación', pct: number}|null>>}
    */
   async getProjectProgress(ids) {
