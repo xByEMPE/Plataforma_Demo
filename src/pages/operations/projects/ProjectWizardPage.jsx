@@ -17,7 +17,7 @@ import OfflineBanner from '@/components/feedback/OfflineBanner';
 import EmptyState from '@/components/ui/EmptyState';
 import { BTN_DANGER, BTN_SECONDARY, FOCUS_RING } from '@/lib/classes';
 import { cn } from '@/lib/utils';
-import { INITIAL_DRAFT, WIZARD_STEPS, WIZARD_VERSION, avanceUnit, draftFingerprint, stepErrors, validateStep } from './projectWizardLogic';
+import { INITIAL_DRAFT, WIZARD_STEPS, WIZARD_VERSION, avanceUnit, draftFingerprint, projectFields, stepErrors, validateStep } from './projectWizardLogic';
 import { DatesStep, LocationStep, ServiceStep, TeamStep } from './ProjectWizardSteps';
 
 const STEP_LABELS = Object.freeze({ service: 'Servicio y línea', location: 'Ubicación', dates: 'Fechas y alcance', team: 'Equipo' });
@@ -100,19 +100,9 @@ const WizardScreen = ({ storageKey, initialDraft, project }) => {
     setSubmitting(true);
     setSubmitError('');
     try {
-      const fields = {
-        name: `${service.name} · ${park.name}`,
-        clientId: park.clientId,
-        windFarmId: park.id,
-        serviceId: service.id,
-        supervisorId: draft.supervisorId || null,
-        plannerId: draft.plannerId || null,
-        coordinatorId: draft.coordinatorId || null,
-        startDate: draft.startDate,
-        endDate: draft.endDate,
-        turbines: Number(draft.turbines),
-        technicianIds: draft.technicianIds,
-      };
+      // En edición `initialDraft` es el proyecto como se cargó de la base (un borrador local solo se restaura si su
+      // huella coincide con él): lo que no cambió no se reescribe.
+      const fields = projectFields(draft, { service, park }, editing ? initialDraft : undefined);
       let id = project?.id;
       if (editing) {
         await repo.updateProject(id, fields);

@@ -25,7 +25,32 @@ export const draftFingerprint = (d) =>
   JSON.stringify([
     d.serviceId ?? '', d.parkId ?? '', d.startDate ?? '', d.endDate ?? '', String(d.turbines ?? ''),
     d.supervisorId ?? '', d.plannerId ?? '', d.coordinatorId ?? '', [...(d.technicianIds ?? [])].sort(),
+    d.name ?? '', d.clientId ?? '', d.turbinesPlanned ?? '',
   ]);
+
+/**
+ * Campos que el asistente guarda. En alta (`baseline` ausente) van todos. En edición `baseline` es el proyecto tal como
+ * se cargó: el nombre se regenera solo si cambia el servicio o el parque, el cliente solo si cambia el parque y los WTG
+ * solo si cambió el número; si no, se omiten y la base conserva los suyos.
+ */
+export const projectFields = (draft, { service, park }, baseline) => {
+  const parkChanged = !baseline || draft.parkId !== baseline.parkId;
+  const serviceChanged = !baseline || draft.serviceId !== baseline.serviceId;
+  const turbinesChanged = !baseline || String(draft.turbines ?? '') !== String(baseline.turbines ?? '');
+  return {
+    ...((parkChanged || serviceChanged) && { name: `${service.name} · ${park.name}` }),
+    ...(parkChanged && { clientId: park.clientId }),
+    windFarmId: park.id,
+    serviceId: service.id,
+    supervisorId: draft.supervisorId || null,
+    plannerId: draft.plannerId || null,
+    coordinatorId: draft.coordinatorId || null,
+    startDate: draft.startDate,
+    endDate: draft.endDate,
+    ...(turbinesChanged && { turbines: Number(draft.turbines) }),
+    technicianIds: draft.technicianIds,
+  };
+};
 
 /** Unidad de avance: la reparación de palas se mide por reparación; todo lo demás, por máquina (WTG). */
 export const avanceUnit = (service) =>

@@ -29,10 +29,11 @@ const DETAIL_SELECT = `
   planner:collaborators!projects_backoffice_planner_id_fkey(${PERSON}),
   coordinator:collaborators!projects_backoffice_coordinator_id_fkey(${PERSON}),
   technicians:project_technicians(is_active, collaborator:collaborators(${PERSON}))`;
-// Proyecto como borrador del asistente (modo edición): solo ids, sin nombres.
+// Proyecto como borrador del asistente (modo edición): ids, más el nombre, el cliente y el texto de WTG guardados
+// (se conservan al guardar si no cambia lo que los origina).
 const DRAFT_SELECT = `
-  id, code, status, service_id, wind_farm_id, start_date, end_date, turbines_planned_norm, turbines_involved,
-  supervisor_id, planner_id, coordinator_id, technicians:project_technicians(collaborator_id, is_active)`;
+  id, code, name, client_id, status, service_id, wind_farm_id, start_date, end_date, turbines_planned, turbines_planned_norm,
+  turbines_involved, supervisor_id, planner_id, coordinator_id, technicians:project_technicians(collaborator_id, is_active)`;
 const NOT_FOUND = 'No encontramos este proyecto.';
 
 // Códigos con los que la base avisa que una función aún no existe (PGRST202 en PostgREST v12; 42883 en Postgres).
@@ -65,10 +66,12 @@ const toRow = (r) => ({
     .map((t) => ({ id: t.collaborator.id, name: t.collaborator.full_name ?? DASH })),
 });
 
-// Columnas que el asistente captura (alta y edición). Nunca incluye código, estado ni aprobaciones.
+// Columnas que el asistente captura (alta y edición). Nunca incluye código, estado ni aprobaciones. Nombre, cliente y
+// WTG solo se escriben si vienen en el borrador: en edición el asistente los omite cuando no cambió lo que los origina,
+// y la base conserva los suyos (nombres propios de legados, cliente distinto al del parque, WTG como texto libre).
 const editableColumns = (draft) => ({
-  name: draft.name,
-  client_id: draft.clientId ?? null,
+  ...(draft.name !== undefined && { name: draft.name }),
+  ...(draft.clientId !== undefined && { client_id: draft.clientId ?? null }),
   wind_farm_id: draft.windFarmId ?? null,
   service_id: draft.serviceId ?? null,
   supervisor_id: draft.supervisorId ?? null,
@@ -77,7 +80,7 @@ const editableColumns = (draft) => ({
   start_date: draft.startDate ?? null,
   end_date: draft.endDate ?? null,
   // La base guarda los WTG planeados como texto (`turbines_planned`) y un trigger calcula `turbines_planned_norm`.
-  turbines_planned: draft.turbines != null ? String(draft.turbines) : null,
+  ...(draft.turbines !== undefined && { turbines_planned: draft.turbines != null ? String(draft.turbines) : null }),
 });
 
 const failOn = ({ error }, fallback) => {
@@ -364,6 +367,10 @@ const repository = {
       plannerId: data.planner_id ?? '',
       coordinatorId: data.coordinator_id ?? '',
       technicianIds: (data.technicians ?? []).filter((t) => t?.is_active !== false && t?.collaborator_id).map((t) => t.collaborator_id),
+      // Lo guardado, tal cual: el asistente lo conserva si no cambian servicio, parque o WTG.
+      name: data.name ?? '',
+      clientId: data.client_id ?? '',
+      turbinesPlanned: data.turbines_planned ?? '',
       status: data.status ?? null,
       code: data.code ?? DASH,
     };

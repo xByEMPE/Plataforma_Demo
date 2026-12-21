@@ -4,7 +4,7 @@ import { render, screen, fireEvent, waitFor, act, within } from '@testing-librar
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import '@/i18n/i18n';
 import ProjectWizardPage from './ProjectWizardPage';
-import { INITIAL_DRAFT, validateStep, avanceUnit } from './projectWizardLogic';
+import { INITIAL_DRAFT, validateStep, avanceUnit, draftFingerprint } from './projectWizardLogic';
 
 import { nextProjectCode } from '@/data/repositories/projectCode';
 
@@ -101,6 +101,12 @@ describe('lógica del asistente', () => {
   it('paso 4 exige supervisor y planner', () => {
     expect(validateStep('team', draft(), ctx)).toHaveLength(2);
     expect(validateStep('team', draft({ supervisorId: 'c1', plannerId: 'c2' }), ctx)).toEqual([]);
+  });
+
+  it('la huella del borrador de edición cambia si en la base cambian nombre, cliente o el texto de WTG', () => {
+    const base = draft({ serviceId: 's-rep', parkId: 'f1', name: 'Supervisión Salvacon', clientId: 'cl1', turbinesPlanned: '12' });
+    expect(draftFingerprint({ ...base })).toBe(draftFingerprint(base));
+    ['name', 'clientId', 'turbinesPlanned'].forEach((k) => expect(draftFingerprint({ ...base, [k]: 'otro' })).not.toBe(draftFingerprint(base)));
   });
 
   it('avanceUnit: reparación de palas se mide por reparación; lo demás por máquina', () => {
@@ -300,6 +306,16 @@ describe('ProjectWizardPage', () => {
     const EDIT_DRAFT = {
       step: 'service', serviceId: 's-rep', parkId: 'f1', startDate: '2026-12-01', endDate: '2027-01-15', turbines: '12',
       supervisorId: 'c1', plannerId: 'c2', coordinatorId: '', technicianIds: ['c3'], status: 'programado', code: 'PE-0150-26',
+      // Nombre propio y cliente distinto al dueño del parque (proyecto legado): editar otra cosa no debe tocarlos.
+      name: 'Supervisión Salvacon 2021', clientId: 'cl-legado', turbinesPlanned: '12',
+    };
+    const goToTeamFromLocation = () => {
+      next();
+      next();
+    };
+    const goToTeam = () => {
+      next();
+      goToTeamFromLocation();
     };
     const renderEdit = () =>
       render(
@@ -335,14 +351,70 @@ describe('ProjectWizardPage', () => {
       expect(screen.queryByRole('button', { name: 'Enviar a planeación' })).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
       expect(await screen.findByText('detalle del proyecto')).toBeInTheDocument();
+      // Sin cambio de servicio, parque ni WTG: nombre, cliente y WTG no se mandan (la base conserva los suyos).
       expect(mocks.repo.updateProject).toHaveBeenCalledWith(PID, {
-        name: 'Reparación de palas · P.E. Sierra Norte', clientId: 'cl1', windFarmId: 'f1', serviceId: 's-rep', supervisorId: 'c1',
-        plannerId: 'c2', coordinatorId: null, startDate: '2026-12-01', endDate: '2027-01-15', turbines: 12, technicianIds: ['c4'],
+        windFarmId: 'f1', serviceId: 's-rep', supervisorId: 'c1',
+        plannerId: 'c2', coordinatorId: null, startDate: '2026-12-01', endDate: '2027-01-15', technicianIds: ['c4'],
       });
       expect(mocks.repo.createProject).not.toHaveBeenCalled();
       expect(mocks.repo.listCodesForYear).not.toHaveBeenCalled();
       expect(nextProjectCode).not.toHaveBeenCalled();
       expect(localStorage.getItem(EDIT_KEY)).toBeNull();
+    });
+
+    it('editar solo fechas no renombra, no cambia el cliente ni reescribe el texto de WTG', async () => {
+      mocks.repo.getProjectDraft.mockResolvedValue({ ...EDIT_DRAFT, turbines: '3', turbinesPlanned: 'WTG 03, 07 y 12' });
+      renderEdit();
+      await screen.findByLabelText('Servicio');
+      next();
+      next();
+      choose('Fecha de fin', '2027-02-28');
+      next();
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+      await screen.findByText('detalle del proyecto');
+      const fields = mocks.repo.updateProject.mock.calls[0][1];
+      expect(fields).toMatchObject({ endDate: '2027-02-28', windFarmId: 'f1', serviceId: 's-rep' });
+      ['name', 'clientId', 'turbines'].forEach((k) => expect(fields).not.toHaveProperty(k));
+    });
+
+    it('cambiar el número de WTG sí lo manda', async () => {
+      renderEdit();
+      await screen.findByLabelText('Servicio');
+      next();
+      next();
+      choose('Aerogeneradores asignados', '10');
+      next();
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+      await screen.findByText('detalle del proyecto');
+      const fields = mocks.repo.updateProject.mock.calls[0][1];
+      expect(fields.turbines).toBe(10);
+      ['name', 'clientId'].forEach((k) => expect(fields).not.toHaveProperty(k));
+    });
+
+    it('cambiar el parque genera nombre nuevo y toma el cliente del parque', async () => {
+      renderEdit();
+      await screen.findByLabelText('Servicio');
+      next();
+      choose('Parque', 'f2');
+      goToTeamFromLocation();
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+      await screen.findByText('detalle del proyecto');
+      expect(mocks.repo.updateProject.mock.calls[0][1]).toMatchObject({
+        name: 'Reparación de palas · P.E. Altiplano', clientId: 'cl2', windFarmId: 'f2',
+      });
+    });
+
+    it('cambiar solo el servicio genera nombre nuevo y conserva el cliente', async () => {
+      renderEdit();
+      await screen.findByLabelText('Servicio');
+      choose('Servicio', 's-mtto');
+      goToTeam();
+      choose('Planner de mantenimiento', 'c2');
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+      await screen.findByText('detalle del proyecto');
+      const fields = mocks.repo.updateProject.mock.calls[0][1];
+      expect(fields).toMatchObject({ name: 'Mantenimiento correctivo · P.E. Sierra Norte', serviceId: 's-mtto' });
+      expect(fields).not.toHaveProperty('clientId');
     });
 
     it('proyecto concluido por URL directa', async () => {

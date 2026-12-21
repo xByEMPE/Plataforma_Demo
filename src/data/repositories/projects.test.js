@@ -413,8 +413,9 @@ describe('getProjectDraft', () => {
   it('devuelve el proyecto como borrador del asistente, con técnicos activos, código y estado', async () => {
     state.responses.projects_backoffice = {
       data: {
-        id: ID, code: 'PE-0163-26', status: 'programado', service_id: 's1', wind_farm_id: 'f1', start_date: '2026-12-01', end_date: '2027-01-15',
-        turbines_planned_norm: 12, turbines_involved: null, supervisor_id: 'sup', planner_id: 'pl', coordinator_id: null,
+        id: ID, code: 'PE-0163-26', name: 'Supervisión Salvacon', client_id: 'cl1', status: 'programado', service_id: 's1', wind_farm_id: 'f1',
+        start_date: '2026-12-01', end_date: '2027-01-15', turbines_planned: '12', turbines_planned_norm: 12, turbines_involved: null,
+        supervisor_id: 'sup', planner_id: 'pl', coordinator_id: null,
         technicians: [{ collaborator_id: 't1', is_active: true }, { collaborator_id: 't2', is_active: false }, { collaborator_id: 't3', is_active: null }],
       },
       error: null,
@@ -422,12 +423,25 @@ describe('getProjectDraft', () => {
     expect(await repo.getProjectDraft(ID)).toEqual({
       step: 'service', serviceId: 's1', parkId: 'f1', startDate: '2026-12-01', endDate: '2027-01-15', turbines: '12',
       supervisorId: 'sup', plannerId: 'pl', coordinatorId: '', technicianIds: ['t1', 't3'], status: 'programado', code: 'PE-0163-26',
+      name: 'Supervisión Salvacon', clientId: 'cl1', turbinesPlanned: '12',
     });
+    const select = opsOf(callsOf('projects_backoffice')[0], 'select')[0][1];
+    ['name', 'client_id', 'turbines_planned,'].forEach((col) => expect(select).toContain(col));
+  });
+
+  it('conserva el texto original de turbines_planned aunque no sea un número', async () => {
+    state.responses.projects_backoffice = {
+      data: { id: ID, code: 'PE-0001-21', status: 'programado', turbines_planned: 'WTG 03, 07 y 12', turbines_planned_norm: null, turbines_involved: 3 },
+      error: null,
+    };
+    expect(await repo.getProjectDraft(ID)).toMatchObject({ turbines: '3', turbinesPlanned: 'WTG 03, 07 y 12' });
   });
 
   it('campos nulos quedan vacíos (no "null")', async () => {
     state.responses.projects_backoffice = { data: { id: ID, code: null, status: 'planificacion', technicians: null }, error: null };
-    expect(await repo.getProjectDraft(ID)).toMatchObject({ serviceId: '', parkId: '', startDate: '', turbines: '', technicianIds: [], code: '—' });
+    expect(await repo.getProjectDraft(ID)).toMatchObject({
+      serviceId: '', parkId: '', startDate: '', turbines: '', technicianIds: [], code: '—', name: '', clientId: '', turbinesPlanned: '',
+    });
   });
 });
 
@@ -455,6 +469,16 @@ describe('updateProject', () => {
     });
     ['code', 'status', 'workflow_state', 'commercial_approved_at', 'planning_approved_at'].forEach((k) => expect(payload).not.toHaveProperty(k));
     expect(opsOf(updateOf(), 'eq')).toContainEqual(['eq', 'id', ID]);
+  });
+
+  it('sin nombre, cliente ni WTG en el borrador no los escribe (se conservan los de la base)', async () => {
+    state.responses.projects_backoffice = project();
+    state.responses.project_technicians = technicians([]);
+    const { name, clientId, turbines, ...onlyDates } = draft; // eslint-disable-line no-unused-vars
+    await repo.updateProject(ID, { ...onlyDates, startDate: '2026-12-05' });
+    const payload = opsOf(updateOf(), 'update')[0][1];
+    ['name', 'client_id', 'turbines_planned'].forEach((k) => expect(payload).not.toHaveProperty(k));
+    expect(payload).toMatchObject({ start_date: '2026-12-05', wind_farm_id: 'f1', service_id: 's1' });
   });
 
   it('updateProject desactiva técnicos quitados e inserta los nuevos', async () => {
