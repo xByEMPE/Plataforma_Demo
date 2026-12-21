@@ -49,20 +49,20 @@ const AdminRegistryRoute = () => {
   );
 };
 
-// Inicio: Mi panel, salvo el rol efectivo («Ver como rol») con otra pantalla de inicio (Dirección → Proyectos).
+// Inicio: Mi panel, salvo el rol efectivo («Ver como rol») con otra pantalla de inicio (Dirección → Proyectos). La única
+// otra pantalla de inicio es Proyectos: sin su permiso (p. ej. una base sin per_10) se queda en Mi panel, nunca un 403.
 // Va dentro de PermissionGuard: no decide hasta tener el rol.
 const HomeRoute = () => {
-  const { effectiveRoleKey } = usePermissions();
+  const { effectiveRoleKey, can } = usePermissions();
   const home = homePathFor(effectiveRoleKey);
-  return home === '/' ? <MyPanelPage /> : <Navigate to={home} replace />;
+  return home === '/' || !can(SECTION_PERMISSIONS.proyectos) ? <MyPanelPage /> : <Navigate to={home} replace />;
 };
 
-// Enlaces viejos a /progress: a Proyectos; si el rol efectivo no ve Proyectos, a su inicio (nunca un 403 por un marcador).
-// Va dentro de PermissionGuard: no decide hasta tener el rol.
+// Enlaces viejos a /progress: a Proyectos; si el rol efectivo no ve Proyectos, al inicio (HomeRoute elige la pantalla
+// que sí puede ver; nunca un 403 por un marcador). Va dentro de PermissionGuard: no decide hasta tener el rol.
 const ProgressRedirect = () => {
-  const { effectiveRoleKey, can } = usePermissions();
-  const to = can(SECTION_PERMISSIONS.proyectos) ? '/operaciones/proyectos' : homePathFor(effectiveRoleKey);
-  return <Navigate to={to} replace />;
+  const { can } = usePermissions();
+  return <Navigate to={can(SECTION_PERMISSIONS.proyectos) ? '/operaciones/proyectos' : '/'} replace />;
 };
 
 // Con la sesión ya lista, el contexto de permisos vuelve a pedir rol, permisos y registros (si arrancó antes, el menú

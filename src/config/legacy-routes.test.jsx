@@ -78,6 +78,13 @@ const asRole = (effectiveRoleKey, { realRoleKey = effectiveRoleKey } = {}) => {
   };
 };
 
+// El rol con un permiso menos (p. ej. una base donde aún no se aplicó per_10).
+const withoutPermission = (roleKey, permission) => {
+  asRole(roleKey);
+  const permissions = mocks.ctx.permissions.filter((p) => p !== permission);
+  mocks.ctx = { ...mocks.ctx, permissions, can: (p) => canPerm(permissions, p) };
+};
+
 const renderAt = (entry) =>
   render(
     <MemoryRouter initialEntries={[entry]}>
@@ -173,6 +180,31 @@ describe('rutas de siempre con el menú por rol (etapa 1)', () => {
     asRole('supervisor', { realRoleKey: 'direccion' });
     renderAt('/');
     expect(await screen.findByText('pagina:mi-panel')).toBeInTheDocument();
+  });
+
+  it('/ con direccion sin menu:projects → Mi panel, no un 403', async () => {
+    withoutPermission('direccion', 'menu:projects');
+    renderAt('/');
+    expect(await screen.findByText('pagina:mi-panel')).toBeInTheDocument();
+    expect(screen.getByTestId('path')).toHaveTextContent(/^\/$/);
+    expect(screen.queryByRole('heading', { name: /No tienes permiso/ })).toBeNull();
+  });
+
+  it('/progress con direccion sin menu:projects → Mi panel, no un 403', async () => {
+    withoutPermission('direccion', 'menu:projects');
+    renderAt('/progress');
+    expect(await screen.findByText('pagina:mi-panel')).toBeInTheDocument();
+    expect(screen.getByTestId('path')).toHaveTextContent(/^\/$/);
+  });
+
+  it('/operaciones/revision: personal que solo lee lo publicado (hse) va a su inicio, no a un 403', async () => {
+    asRole('hse');
+    expect(menuPermissionsFor('hse')).toContain('repair_reviews:read_published');
+    expect(menuPermissionsFor('hse')).not.toContain('repair_reviews:approve');
+    renderAt('/operaciones/revision');
+    expect(await screen.findByText('pagina:mi-panel')).toBeInTheDocument();
+    expect(screen.getByTestId('path')).toHaveTextContent(/^\/$/);
+    expect(screen.queryByRole('heading', { name: /No tienes permiso/ })).toBeNull();
   });
 
   it('mientras se resuelven los permisos, / no redirige todavía', async () => {
