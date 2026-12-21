@@ -18,6 +18,7 @@ import { cn } from '@/lib/utils';
 import { useProjectList } from './useProjectList';
 import { useProjectsProgress } from './useProjectsProgress';
 import ProgressCell from './ProgressCell';
+import { InspectionRow } from './InspectionRows';
 import { noteFor } from './projectView';
 
 const EMPTY_TEXT = Object.freeze({
@@ -26,7 +27,17 @@ const EMPTY_TEXT = Object.freeze({
   concluidos: 'No hay proyectos concluidos.',
 });
 const TITLE = Object.freeze({ activos: 'Activos', planeados: 'Planeados', concluidos: 'Concluidos' });
-const COLUMNS = Object.freeze(['Código', 'Proyecto', 'Cliente', 'Línea', 'Estado', 'Avance', 'Técnicos', 'Horas ayer · semana']);
+const COLUMNS = Object.freeze([
+  { id: 'code', label: 'Código' },
+  { id: 'project', label: 'Proyecto' },
+  { id: 'client', label: 'Cliente' },
+  { id: 'line', label: 'Línea' },
+  { id: 'status', label: 'Estado' },
+  { id: 'progress', label: 'Avance' },
+  { id: 'technicians', label: 'Técnicos' },
+  { id: 'hours', label: 'Horas ayer · semana' },
+]);
+const NO_INSPECTIONS = Object.freeze([]);
 
 const ProjectRow = ({ row, progress, progressLoading, showTechnicians }) => {
   const note = noteFor(row);
@@ -92,8 +103,13 @@ const ProjectRow = ({ row, progress, progressLoading, showTechnicians }) => {
  *   page?: number, pageSize?: number, onPage?: (p: number) => void, onPageSize?: (n: number) => void
  * }} props
  * `showTechnicians=false` (vista del cliente) quita la columna Técnicos y sus nombres.
+ * `inspections`: inspecciones de la plataforma anterior ya filtradas para este grupo; van después de los proyectos
+ * del backoffice (en la última página de Concluidos) y piden su avance por fila (`approvedOnly` para el cliente).
  */
-const ProjectGroup = ({ group, line, search, clientId, year, ownerEmail, enabled = true, collapsed, onToggle, own = false, showTechnicians = true, page = 1, pageSize = 100, onPage, onPageSize }) => {
+const ProjectGroup = ({
+  group, line, search, clientId, year, ownerEmail, enabled = true, collapsed, onToggle, own = false, showTechnicians = true,
+  page = 1, pageSize = 100, onPage, onPageSize, inspections = NO_INSPECTIONS, approvedOnly = false,
+}) => {
   useTranslation();
   const headingId = useId();
   const paged = group === 'concluidos';
@@ -103,8 +119,10 @@ const ProjectGroup = ({ group, line, search, clientId, year, ownerEmail, enabled
   );
   // Una consulta de avance por grupo con los ids de la página visible (se repite solo si cambian los ids)
   const { progress, loading: progressLoading } = useProjectsProgress(rows.map((r) => r.id));
-  const columns = showTechnicians ? COLUMNS : COLUMNS.filter((c) => c !== 'Técnicos');
+  const columns = showTechnicians ? COLUMNS : COLUMNS.filter((c) => c.id !== 'technicians');
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  // Las inspecciones no se paginan todavía: van tras la última página de proyectos del backoffice.
+  const legacy = !paged || page >= totalPages ? inspections : NO_INSPECTIONS;
 
   // Página fuera de rango (p. ej. tras filtrar): vuelve a la última que existe.
   useEffect(() => {
@@ -113,7 +131,7 @@ const ProjectGroup = ({ group, line, search, clientId, year, ownerEmail, enabled
 
   const from = total === 0 ? 0 : (page - 1) * pageSize + 1;
   const to = Math.min(page * pageSize, total);
-  const state = status === 'loading' && rows.length === 0 ? 'loading' : status === 'error' ? 'error' : rows.length === 0 ? 'empty' : 'ready';
+  const state = status === 'loading' && rows.length === 0 ? 'loading' : status === 'error' ? 'error' : rows.length + legacy.length === 0 ? 'empty' : 'ready';
   const emptyText = own ? 'No tienes proyectos asignados en este grupo.' : clientId || year ? 'Ningún proyecto coincide con los filtros.' : search ? 'Ningún proyecto coincide con la búsqueda.' : EMPTY_TEXT[group];
 
   return (
@@ -127,7 +145,7 @@ const ProjectGroup = ({ group, line, search, clientId, year, ownerEmail, enabled
         >
           <ChevronDown size={16} aria-hidden="true" className={cn('transition-transform', collapsed && '-rotate-90')} />
           {tx(TITLE[group])}
-          <span className="rounded-full bg-line-subtle px-2 text-xs font-bold text-ink-muted">{status === 'ready' || rows.length ? total : '…'}</span>
+          <span className="rounded-full bg-line-subtle px-2 text-xs font-bold text-ink-muted">{status === 'ready' || rows.length ? total + inspections.length : '…'}</span>
         </button>
       </h2>
       {collapsed ? null : (
@@ -144,9 +162,9 @@ const ProjectGroup = ({ group, line, search, clientId, year, ownerEmail, enabled
               <table className="min-w-full">
                 <thead>
                   <tr className="border-b border-line-subtle">
-                    {columns.map((h) => (
-                      <th key={h} scope="col" className={TH}>
-                        {tx(h)}
+                    {columns.map((c) => (
+                      <th key={c.id} scope="col" className={TH}>
+                        {tx(c.label)}
                       </th>
                     ))}
                     <th scope="col" className={TH}><span className="sr-only">{tx('Abrir')}</span></th>
@@ -160,6 +178,15 @@ const ProjectGroup = ({ group, line, search, clientId, year, ownerEmail, enabled
                       progress={progress[row.id]}
                       progressLoading={progressLoading}
                       showTechnicians={showTechnicians}
+                    />
+                  ))}
+                  {legacy.map((project) => (
+                    <InspectionRow
+                      key={`inspeccion-${project.id}`}
+                      project={project}
+                      showTechnicians={showTechnicians}
+                      approvedOnly={approvedOnly}
+                      colSpan={columns.length + 1}
                     />
                   ))}
                 </tbody>

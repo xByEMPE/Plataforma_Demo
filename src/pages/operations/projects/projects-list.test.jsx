@@ -13,6 +13,10 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/contexts/PermissionsContext', () => ({ usePermissions: () => mocks.ctx }));
 vi.mock('@/data/repositories/projectsRepository', () => ({ getProjectsRepository: () => mocks.repo }));
 vi.mock('@/lib/supabase', () => ({ supabase: { auth: { getUser: async () => ({ data: { user: { email: mocks.email } } }) } } }));
+// Las inspecciones de la plataforma anterior tienen su propia prueba (inspection-rows.test.jsx).
+vi.mock('@/data/repositories/inspectionProjectsRepository', () => ({
+  listInspectionProjects: async () => [], getInspectionProgress: async () => null, getInspectionTurbines: async () => ({ turbines: [], progressRows: [] }),
+}));
 
 const life = (group, label = 'En ejecución', pill = 'progress', id = 'ejecucion') => ({ id, label, group, pill });
 const mk = (over = {}) => ({

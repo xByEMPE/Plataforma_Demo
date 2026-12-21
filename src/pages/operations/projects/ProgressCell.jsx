@@ -4,7 +4,7 @@ import { tx } from '@/i18n/tx';
 import ProgressBar from '@/components/ui/ProgressBar';
 
 /** Hay avance que mostrar: porcentaje numérico y un total mayor que cero (sin daños o mantenimiento → no). */
-const hasProgress = (value) => Boolean(value) && Number.isFinite(value.pct) && Number(value.total) > 0;
+export const hasProgress = (value) => Boolean(value) && Number.isFinite(value.pct) && Number(value.total) > 0;
 
 /**
  * Celda «Avance» de la lista de Proyectos: barra con porcentaje y «hechos de total». Mientras llega muestra un

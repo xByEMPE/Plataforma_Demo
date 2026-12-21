@@ -12,7 +12,6 @@ const SRC = path.resolve(__dirname, '..');
 const MIGRATED_FILES = [
   'pages/DashboardPage.jsx',
   'pages/ReportsPortalPage.jsx',
-  'pages/GeneralProgressPage.jsx',
   'pages/ProjectsPage.jsx',
   'pages/WindFarmsPage.jsx',
   'pages/DataCapturePage.jsx',
@@ -40,6 +39,7 @@ const MIGRATED_FILES = [
   'components/DeleteProjectDialog.jsx',
   'pages/operations/projects/ProgressCell.jsx',
   'pages/operations/projects/ProjectGroup.jsx',
+  'pages/operations/projects/InspectionRows.jsx',
   'components/projects/formKit.jsx',
   'components/reportViewer/viewerKit.jsx',
   'components/reportViewer/ImageCarousel.jsx',

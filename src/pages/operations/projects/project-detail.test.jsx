@@ -91,6 +91,15 @@ describe('vista del cliente', () => {
     expect(screen.queryByText('Técnicos')).toBeNull();
   });
 
+  it('avance con total 0 y pct null → «Sin avance registrado», nunca «null%»', async () => {
+    mocks.repo.getProjectProgress.mockResolvedValue({ [ID]: { done: 0, total: 0, unit: 'reparación', pct: null } });
+    renderAt(`/operaciones/proyectos/${ID}`);
+    const aside = await screen.findByRole('complementary');
+    expect(await within(aside).findByText('Sin avance registrado')).toBeInTheDocument();
+    expect(aside.textContent).not.toMatch(/null%|NaN/);
+    expect(within(aside).queryByRole('progressbar')).toBeNull();
+  });
+
   it('el cliente sigue viendo el avance del proyecto', async () => {
     mocks.repo.getProjectProgress.mockResolvedValue({ [ID]: { done: 3, total: 4, unit: 'reparación', pct: 75 } });
     renderAt(`/operaciones/proyectos/${ID}`);

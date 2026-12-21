@@ -13,6 +13,7 @@ import OfflineBanner from '@/components/feedback/OfflineBanner';
 import { BTN_PRIMARY, INPUT } from '@/lib/classes';
 import { cn } from '@/lib/utils';
 import ProjectGroup from './ProjectGroup';
+import { filterInspections, useInspectionProjects } from './InspectionRows';
 import { LINE_LOCK, OWN_ROLES, ROLE_BANNERS } from './projectView';
 
 const LINES = ['Todas', 'Palas', 'Mantenimiento'];
@@ -46,6 +47,15 @@ const ProjectsListPage = () => {
   const [ownerEmail, setOwnerEmail] = useState(undefined);
 
   const line = lock || chosenLine;
+  // Inspecciones con dron y LPS de la plataforma anterior: una consulta; los filtros se aplican aquí.
+  const allInspections = useInspectionProjects();
+  const inspections = filterInspections(allInspections, {
+    line,
+    search,
+    clientId,
+    clientName: clients.find((c) => c.id === clientId)?.name ?? null,
+    year,
+  });
 
   useEffect(() => {
     const id = setTimeout(() => {
@@ -204,6 +214,8 @@ const ProjectsListPage = () => {
           enabled={!own || ownerEmail !== undefined}
           own={own}
           showTechnicians={!isClient}
+          inspections={inspections.filter((p) => p.group === group)}
+          approvedOnly={Boolean(isClient)}
           collapsed={Boolean(collapsed[group])}
           onToggle={() => setCollapsed((c) => ({ ...c, [group]: !c[group] }))}
           page={page}
