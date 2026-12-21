@@ -46,7 +46,9 @@ RESET ROLE;
 SELECT set_config('request.jwt.claims', '{"sub":"ffaf29ed-4ad2-47ae-8caf-9b7009ded6c6","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
-  ASSERT public.my_permissions() = ARRAY['inspections:read', 'repair_reviews:read_published'], 'T3 el cliente no recibe solo lo suyo';
+  -- menu:* desde per_10 (permisos de menú; modelo/permisos_menu.mjs)
+  ASSERT public.my_permissions() = ARRAY['inspections:read', 'menu:projects', 'menu:reports_portal', 'repair_reviews:read_published'],
+         'T3 el cliente no recibe solo lo suyo';
 END $$;
 RESET ROLE;
 

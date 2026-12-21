@@ -56,8 +56,11 @@ BEGIN
   ) AS e(role_key, perms) LOOP
     SELECT coalesce(array_agg(p ORDER BY p COLLATE "C"), '{}') INTO got
       FROM (SELECT module_code || ':' || action AS p FROM public.role_permissions
-             WHERE role_key = r.role_key AND module_code <> ALL (ARRAY['personal_data', 'staffing', 'leave', 'equipment', 'warehouse'])) x;  -- módulos de bloques posteriores (rh_07, rh_08, rh_10, rh_11, alm_01)
-    ASSERT got = r.perms, format('T2 %s no coincide con catalog.js', r.role_key);
+             WHERE role_key = r.role_key AND module_code <> ALL (ARRAY['personal_data', 'staffing', 'leave', 'equipment', 'warehouse', 'menu'])) x;  -- módulos de bloques posteriores (rh_07, rh_08, rh_10, rh_11, alm_01, per_10)
+    -- per_10 quita repairs:capture a Calidad (MENU_REVOKES de modelo/permisos_menu.mjs); la lista generada no se toca
+    ASSERT got = (SELECT coalesce(array_agg(p ORDER BY p COLLATE "C"), '{}') FROM unnest(r.perms) p
+                   WHERE NOT (r.role_key = 'quality' AND p = 'repairs:capture')),
+           format('T2 %s no coincide con catalog.js', r.role_key);
   END LOOP;
 END $$;
 

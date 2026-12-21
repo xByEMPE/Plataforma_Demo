@@ -1,0 +1,165 @@
+-- Pruebas de supabase/proposals/per_10_menus_por_rol.sql. Todo se revierte (ROLLBACK).
+-- En seco (antes de aplicar):
+--   (sed 's/^COMMIT;$/-- (en seco)/' supabase/proposals/per_10_menus_por_rol.sql; sed '' docker/local-db/tests/76_per_10_menus_por_rol.sql) \
+--     | docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f -
+-- Ya aplicada (por stdin):
+--   docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < docker/local-db/tests/76_per_10_menus_por_rol.sql
+-- Cuentas del seed ficticio (docker/local-db/seed_ficticio_portal.sql): client@vindgroup.test (contacto de cliente) y
+-- supervisor@vindgroup.test. Lo esperado se calcula aparte, como postgres (sin RLS).
+
+BEGIN;
+
+-- T1 permisos de menú: exactamente las filas de docker/local-db/modelo/permisos_menu.mjs (MENU_GRANTS) -------------------------
+DO $$
+DECLARE r record; roles text[];
+BEGIN
+  ASSERT EXISTS (SELECT 1 FROM public.app_modules WHERE code = 'menu'), 'T1 falta el módulo menu';
+  ASSERT (SELECT array_agg(action ORDER BY action) FROM public.module_actions WHERE module_code = 'menu')
+       = ARRAY['catalogs', 'my_repair_reports', 'projects', 'reports_portal', 'wtg_generator'], 'T1 las acciones del módulo menu no son las 5';
+  FOR r IN SELECT * FROM (VALUES
+    ('projects',          ARRAY['client', 'comercial', 'coord_palas', 'direccion', 'gestor_doc', 'hr_admin', 'planner_mtto',
+                                'planner_palas', 'supervisor', 'ti_dev', 'ti_lead']),
+    ('reports_portal',    ARRAY['client', 'comercial', 'coord_palas', 'direccion', 'planner_mtto', 'planner_palas', 'supervisor',
+                                'ti_dev', 'ti_lead']),
+    ('wtg_generator',     ARRAY['planner_palas', 'ti_dev', 'ti_lead']),
+    ('catalogs',          ARRAY['almacen', 'coord_palas', 'planner_mtto', 'planner_palas', 'quality', 'ti_dev', 'ti_lead']),
+    ('my_repair_reports', ARRAY['auxiliar', 'repairer'])
+  ) AS x(accion, esperados) LOOP
+    SELECT array_agg(role_key ORDER BY role_key) INTO roles
+      FROM public.role_permissions WHERE module_code = 'menu' AND action = r.accion;
+    ASSERT roles = r.esperados, format('T1 menu:%s lo tienen %s y debería ser %s', r.accion, roles, r.esperados);
+  END LOOP;
+END $$;
+
+-- T2 Calidad ya no captura reparaciones, pero conserva Proyectos y la revisión ------------------------------------------------
+DO $$ BEGIN
+  ASSERT NOT EXISTS (SELECT 1 FROM public.role_permissions WHERE role_key = 'quality' AND module_code = 'repairs' AND action = 'capture'),
+         'T2 Calidad sigue con repairs:capture';
+  ASSERT EXISTS (SELECT 1 FROM public.role_permissions WHERE role_key = 'quality' AND module_code = 'projects' AND action = 'read'),
+         'T2 Calidad perdió projects:read';
+  ASSERT EXISTS (SELECT 1 FROM public.role_permissions WHERE role_key = 'quality' AND module_code = 'repair_reviews' AND action = 'approve'),
+         'T2 Calidad perdió repair_reviews:approve';
+  ASSERT (SELECT count(*) FROM public.role_permissions WHERE module_code = 'repairs' AND action = 'capture') > 0,
+         'T2 se borró repairs:capture de otros roles';
+END $$;
+
+-- Caso del cliente: empresa A = la que más proyectos tiene con daños, técnicos y responsables; B = otra con daños. El contacto
+-- de client@vindgroup.test se pasa a A (se revierte al final).
+SELECT set_config('t.cliente', (SELECT id::text FROM auth.users WHERE email = 'client@vindgroup.test'), true),
+       set_config('t.empresa_a', (SELECT p.client_id::text FROM public.projects_backoffice p
+                                   WHERE p.client_id IS NOT NULL AND num_nonnulls(p.planner_id, p.supervisor_id, p.coordinator_id) > 0
+                                     AND EXISTS (SELECT 1 FROM public.repair_damages d WHERE d.project_id = p.id)
+                                     AND EXISTS (SELECT 1 FROM public.project_technicians t WHERE t.project_id = p.id)
+                                   GROUP BY p.client_id ORDER BY count(*) DESC, p.client_id LIMIT 1), true);
+SELECT set_config('t.empresa_b', (SELECT p.client_id::text FROM public.projects_backoffice p
+                                   WHERE p.client_id IS NOT NULL AND p.client_id::text <> current_setting('t.empresa_a')
+                                     AND EXISTS (SELECT 1 FROM public.repair_damages d WHERE d.project_id = p.id)
+                                   GROUP BY p.client_id ORDER BY count(*) DESC, p.client_id LIMIT 1), true);
+SELECT set_config('t.proy_a', (SELECT array_agg(id ORDER BY id)::text FROM public.projects_backoffice
+                                 WHERE client_id::text = current_setting('t.empresa_a')), true),
+       set_config('t.proy_b', (SELECT array_agg(id ORDER BY id)::text FROM public.projects_backoffice
+                                 WHERE client_id::text = current_setting('t.empresa_b')), true);
+SELECT set_config('t.tec_a', (SELECT count(*)::text FROM public.project_technicians
+                               WHERE project_id = ANY (current_setting('t.proy_a')::uuid[])), true),
+       set_config('t.resp_a', (SELECT count(DISTINCT c.id)::text FROM public.projects_backoffice p
+                                JOIN public.collaborators c ON c.id IN (p.planner_id, p.supervisor_id, p.coordinator_id)
+                                WHERE p.id = ANY (current_setting('t.proy_a')::uuid[])), true),
+       set_config('t.hechos_a', (SELECT count(*) FILTER (WHERE status = 'finalizado')::text FROM public.repair_damages
+                                  WHERE project_id = ANY (current_setting('t.proy_a')::uuid[])), true),
+       set_config('t.total_a', (SELECT count(*)::text FROM public.repair_damages
+                                 WHERE project_id = ANY (current_setting('t.proy_a')::uuid[])), true);
+
+DO $$ BEGIN
+  ASSERT current_setting('t.cliente') <> '', 'datos: falta la cuenta client@vindgroup.test (seed ficticio)';
+  ASSERT current_setting('t.empresa_a') <> '' AND current_setting('t.empresa_b') <> '', 'datos: faltan empresas con proyectos y daños';
+  ASSERT current_setting('t.tec_a')::int > 0 AND current_setting('t.resp_a')::int > 0, 'datos: la empresa A no tiene técnicos ni responsables';
+  ASSERT current_setting('t.total_a')::int > 0, 'datos: la empresa A no tiene daños';
+  ASSERT EXISTS (SELECT 1 FROM public.company_contacts WHERE user_id = current_setting('t.cliente')::uuid AND is_active),
+         'datos: el cliente no es contacto activo de ninguna empresa';
+END $$;
+
+UPDATE public.company_contacts SET company_id = current_setting('t.empresa_a')::uuid
+ WHERE user_id = current_setting('t.cliente')::uuid;
+
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.cliente'), 'email', 'client@vindgroup.test',
+                                                          'role', 'authenticated')::text, true);
+SET LOCAL ROLE authenticated;
+
+-- T3 el cliente ve los proyectos de su empresa (A) y ninguno de B; el avance le da los conteos de A -----------------------------
+DO $$
+DECLARE a uuid[] := current_setting('t.proy_a')::uuid[]; b uuid[] := current_setting('t.proy_b')::uuid[];
+        filas bigint; hechos bigint; total bigint;
+BEGIN
+  ASSERT (SELECT count(*) FROM private.visible_project_ids() v WHERE v = ANY (a)) = cardinality(a),
+         'T3 visible_project_ids() no da todos los proyectos de la empresa del cliente';
+  ASSERT NOT EXISTS (SELECT 1 FROM private.visible_project_ids() v WHERE v <> ALL (a)),
+         'T3 visible_project_ids() da al cliente proyectos de otra empresa';
+  ASSERT (SELECT count(*) FROM public.projects_backoffice) = cardinality(a), 'T3 el cliente no lee (solo) los proyectos de su empresa';
+  ASSERT NOT EXISTS (SELECT 1 FROM public.projects_backoffice WHERE id = ANY (b)), 'T3 el cliente lee proyectos de la empresa B';
+  SELECT count(*), coalesce(sum(t.done), 0), coalesce(sum(t.total), 0) INTO filas, hechos, total
+    FROM public.project_repair_progress(a || b) t;
+  ASSERT filas > 0 AND hechos = current_setting('t.hechos_a')::bigint AND total = current_setting('t.total_a')::bigint,
+         format('T3 el avance del cliente da %s/%s y debería dar %s/%s', hechos, total, current_setting('t.hechos_a'), current_setting('t.total_a'));
+  ASSERT NOT EXISTS (SELECT 1 FROM public.project_repair_progress(b) t), 'T3 el cliente recibe el avance de la empresa B';
+END $$;
+
+-- T4 el cliente no lee el equipo: ni técnicos, ni equipos, ni responsables (los embebidos supervisor/planner/coordinator del
+-- front, LIST_SELECT/DETAIL_SELECT de projectsRepository.js, vuelven sin nombre) ----------------------------------------------
+DO $$
+DECLARE a uuid[] := current_setting('t.proy_a')::uuid[];
+BEGIN
+  ASSERT (SELECT count(*) FROM public.project_technicians WHERE project_id = ANY (a)) = 0, 'T4 el cliente lee project_technicians';
+  ASSERT (SELECT count(*) FROM public.project_teams WHERE project_id = ANY (a)) = 0, 'T4 el cliente lee project_teams';
+  ASSERT (SELECT count(*) FROM public.role_assignments WHERE project_id = ANY (a)) = 0, 'T4 el cliente lee role_assignments';
+  ASSERT (SELECT count(*) FROM public.project_role_events WHERE project_id = ANY (a)) = 0, 'T4 el cliente lee project_role_events';
+  ASSERT (SELECT count(*) FROM public.project_role_event_members) = 0, 'T4 el cliente lee project_role_event_members';
+  ASSERT (SELECT count(*) FROM public.team_weekly_notes) = 0, 'T4 el cliente lee team_weekly_notes';
+  ASSERT (SELECT count(*) FROM public.planning_drafts) = 0 AND (SELECT count(*) FROM public.planning_versions) = 0,
+         'T4 el cliente lee la planeación';
+  -- lo que hace el embebido de PostgREST: proyecto visible → colaborador por la llave foránea
+  ASSERT (SELECT count(*) FROM public.projects_backoffice p
+            JOIN public.collaborators c ON c.id IN (p.planner_id, p.supervisor_id, p.coordinator_id)) = 0,
+         'T4 el cliente lee el nombre de supervisor, planner o coordinador';
+  ASSERT (SELECT count(*) FROM public.projects_backoffice p
+            JOIN public.project_technicians pt ON pt.project_id = p.id
+            JOIN public.collaborators c ON c.id = pt.collaborator_id) = 0,
+         'T4 el cliente lee nombres de técnicos';
+END $$;
+RESET ROLE;
+
+-- T4b contacto inactivo → nada
+UPDATE public.company_contacts SET is_active = false WHERE user_id = current_setting('t.cliente')::uuid;
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN
+  ASSERT (SELECT count(*) FROM public.projects_backoffice) = 0, 'T4b un contacto inactivo sigue viendo proyectos';
+END $$;
+RESET ROLE;
+
+-- T5 el supervisor ve lo mismo que con per_07 (línea PALAS, donde es responsable y su equipo) y sí lee los técnicos ------------
+SELECT set_config('t.sup', (SELECT id::text FROM auth.users WHERE email = 'supervisor@vindgroup.test'), true);
+SELECT set_config('t.sup_esperado', (
+  WITH colab AS (SELECT c.id FROM public.collaborators c WHERE c.user_id = current_setting('t.sup')::uuid LIMIT 1),
+       equipo AS (SELECT pt.project_id FROM public.project_technicians pt JOIN public.collaborators c ON c.id = pt.collaborator_id
+                   WHERE pt.team_id IS NOT NULL AND pt.is_active AND c.user_id = current_setting('t.sup')::uuid)
+  SELECT coalesce(array_agg(p.id ORDER BY p.id), '{}')::text FROM public.projects_backoffice p
+   WHERE p.service_line = 'PALAS'
+      OR (SELECT id FROM colab) IN (p.planner_id, p.supervisor_id, p.coordinator_id)
+      OR p.id IN (SELECT project_id FROM equipo)), true);
+SELECT set_config('t.sup_tec', (SELECT count(*)::text FROM public.project_technicians
+                                 WHERE project_id = ANY (current_setting('t.sup_esperado')::uuid[])), true);
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.sup'), 'email', 'supervisor@vindgroup.test',
+                                                          'role', 'authenticated')::text, true);
+SET LOCAL ROLE authenticated;
+DO $$
+DECLARE visto uuid[];
+BEGIN
+  ASSERT current_setting('t.sup') <> '', 'datos: falta la cuenta supervisor@vindgroup.test (seed ficticio)';
+  SELECT coalesce(array_agg(id ORDER BY id), '{}') INTO visto FROM public.projects_backoffice;
+  ASSERT visto = current_setting('t.sup_esperado')::uuid[],
+         format('T5 el supervisor ve %s proyectos y debería ver %s', cardinality(visto), cardinality(current_setting('t.sup_esperado')::uuid[]));
+  ASSERT (SELECT count(*) FROM public.project_technicians) = current_setting('t.sup_tec')::bigint,
+         'T5 el supervisor dejó de leer los técnicos de sus proyectos';
+END $$;
+RESET ROLE;
+
+ROLLBACK;
