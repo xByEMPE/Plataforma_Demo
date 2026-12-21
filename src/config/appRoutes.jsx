@@ -30,8 +30,10 @@ export const APP_ROUTES = Object.freeze([
   route('/operaciones/proyectos/:id/:tab', 'projects:read', 'Detalle de proyecto', 'Información, reportes, documentación y planeación del proyecto.',
     page(() => import('@/pages/operations/projects/ProjectDetailPage'))),
   route('/operaciones/planeacion', 'planning:read', 'Planeación (Gantt)', 'Barras por actividad y aerogenerador, con exportación a PDF.'),
-  route('/operaciones/reportes', 'field_reports:read', 'Reportes diarios y semanales', 'Tabla de reportes con filtros por proyecto, fecha y línea, y descarga individual o por lote.'),
-  route('/operaciones/revision', SECTION_PERMISSIONS.revision, 'Revisión de reparaciones', 'Cola de revisión con vista previa, aprobación y rechazo con motivo.'),
+  route('/operaciones/reportes', 'field_reports:read', 'Reportes diarios y semanales', 'Tabla de reportes con filtros por proyecto, fecha y línea, y descarga individual o por lote.',
+    page(() => import('@/pages/operations/reports/DailyReportsPage'))),
+  route('/operaciones/revision', SECTION_PERMISSIONS.revision, 'Revisión de reparaciones', 'Cola de revisión con vista previa, aprobación y rechazo con motivo.',
+    page(() => import('@/pages/operations/review/RepairReviewPage'))),
   // Comercial
   route('/comercial/aprobaciones', 'projects:approve_commercial', 'Aprobaciones', 'Proyectos en planeación esperando aprobación comercial.'),
   // Documentación

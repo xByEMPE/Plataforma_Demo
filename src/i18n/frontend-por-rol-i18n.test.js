@@ -55,6 +55,8 @@ const FILES = [
   'src/components/admin/AccessOptions.jsx',
   'src/components/admin/TempPasswordDialog.jsx',
   'src/pages/admin/CollaboratorsByPositionSection.jsx',
+  'src/pages/operations/reports/DailyReportsPage.jsx',
+  'src/pages/operations/review/RepairReviewPage.jsx',
 ];
 
 // Textos que llegan a tx() desde constantes (no como literal directo en la llamada).
