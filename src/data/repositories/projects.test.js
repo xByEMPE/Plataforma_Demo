@@ -138,27 +138,44 @@ describe('listProjects', () => {
     expect(opsOf(call, 'is')).toHaveLength(0);
   });
 
-  it('línea Palas filtra por los servicios de palas', async () => {
+  // La línea sale de projects_backoffice.service_line (PALAS | MANTENIMIENTO); solo si viene vacía se usa el servicio.
+  it('línea Palas filtra por service_line y, si falta, por los servicios de palas', async () => {
     state.responses.services = { data: [{ id: 's1' }, { id: 's2' }], error: null };
     state.responses.projects_backoffice = { data: [], count: 0, error: null };
     await repo.listProjects({ group: 'activos', line: 'Palas' });
     const call = callsOf('projects_backoffice')[0];
-    expect(opsOf(call, 'in').find((o) => o[1] === 'service_id')[2]).toEqual(['s1', 's2']);
+    expect(opsOf(call, 'or')[0][1]).toBe('service_line.eq.PALAS,and(service_line.is.null,service_id.in.(s1,s2))');
+    expect(opsOf(call, 'in').find((o) => o[1] === 'service_id')).toBeUndefined();
   });
 
-  it('línea Mantenimiento incluye los proyectos sin servicio', async () => {
+  it('línea Mantenimiento: service_line MANTENIMIENTO o, si falta, sin servicio o con servicio que no es de palas', async () => {
     state.responses.services = { data: [{ id: 's1' }], error: null };
     state.responses.projects_backoffice = { data: [], count: 0, error: null };
     await repo.listProjects({ group: 'activos', line: 'Mantenimiento' });
     const orArg = opsOf(callsOf('projects_backoffice')[0], 'or')[0][1];
-    expect(orArg).toBe('service_id.is.null,service_id.not.in.(s1)');
+    expect(orArg).toBe('service_line.eq.MANTENIMIENTO,and(service_line.is.null,or(service_id.is.null,service_id.not.in.(s1)))');
   });
 
-  it('línea Palas sin servicios de palas devuelve vacío sin consultar proyectos', async () => {
+  it('sin servicios de palas legibles (cliente) la línea se filtra solo por service_line', async () => {
     state.responses.services = { data: [], error: null };
-    const res = await repo.listProjects({ group: 'activos', line: 'Palas' });
-    expect(res).toEqual({ rows: [], total: 0 });
-    expect(callsOf('projects_backoffice')).toHaveLength(0);
+    state.responses.projects_backoffice = { data: [], count: 0, error: null };
+    await repo.listProjects({ group: 'activos', line: 'Palas' });
+    await repo.listProjects({ group: 'activos', line: 'Mantenimiento' });
+    const [palas, mtto] = callsOf('projects_backoffice');
+    expect(opsOf(palas, 'or')[0][1]).toBe('service_line.eq.PALAS');
+    expect(opsOf(mtto, 'or')[0][1]).toBe('service_line.eq.MANTENIMIENTO,service_line.is.null');
+  });
+
+  it('la lista pide service_line y la fila de un cliente sin servicio legible sale con su línea', async () => {
+    state.responses.projects_backoffice = {
+      data: [row({ service: null, service_line: 'PALAS' }), row({ id: 'm', service_line: 'MANTENIMIENTO' }), row({ id: 'n', service_line: null })],
+      count: 3, error: null,
+    };
+    const { rows } = await repo.listProjects({ group: 'activos' });
+    expect(opsOf(callsOf('projects_backoffice')[0], 'select')[0][1]).toMatch(/\bservice_line\b/);
+    // service_line manda sobre la categoría del servicio; vacía → la categoría
+    expect(rows.map((r) => r.line)).toEqual(['Palas', 'Mantenimiento', 'Palas']);
+    expect(rows[0].serviceName).toBe('—');
   });
 
   it('búsqueda: escapa , ( ) % * y busca en código, nombre y parque', async () => {
@@ -232,6 +249,13 @@ describe('getProject', () => {
       team: { supervisor: { name: 'Ricardo Méndez' }, planner: null, coordinator: { name: 'Marco Torres' } },
     });
     expect(p.technicians).toEqual([{ id: 'c1', name: 'Daniel Cruz' }]);
+  });
+
+  it('el detalle pide service_line: un proyecto de palas sin servicio legible (cliente) sale como Palas', async () => {
+    state.responses.projects_backoffice = { data: row({ service: null, service_line: 'PALAS', technicians: [] }), error: null };
+    const p = await repo.getProject('11111111-1111-4111-8111-111111111111');
+    expect(opsOf(callsOf('projects_backoffice')[0], 'select')[0][1]).toMatch(/\bservice_line\b/);
+    expect(p.line).toBe('Palas');
   });
 });
 

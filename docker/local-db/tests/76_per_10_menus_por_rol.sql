@@ -68,8 +68,26 @@ SELECT set_config('t.tec_a', (SELECT count(*)::text FROM public.project_technici
                                   WHERE project_id = ANY (current_setting('t.proy_a')::uuid[])), true),
        set_config('t.total_a', (SELECT count(*)::text FROM public.repair_damages
                                  WHERE project_id = ANY (current_setting('t.proy_a')::uuid[])), true);
+-- Catálogos que cuelgan de los proyectos: los de A, y los de B que no comparte con A. Los parques que el cliente ya leía
+-- por la plataforma anterior (project_access → project_farms, per_09) no cuentan como «de B».
+SELECT set_config('t.svc_a', (SELECT coalesce(array_agg(DISTINCT service_id), '{}')::text FROM public.projects_backoffice
+                               WHERE id = ANY (current_setting('t.proy_a')::uuid[]) AND service_id IS NOT NULL), true),
+       set_config('t.farm_a', (SELECT coalesce(array_agg(DISTINCT wind_farm_id), '{}')::text FROM public.projects_backoffice
+                                WHERE id = ANY (current_setting('t.proy_a')::uuid[]) AND wind_farm_id IS NOT NULL), true);
+SELECT set_config('t.svc_b', (SELECT coalesce(array_agg(DISTINCT service_id), '{}')::text FROM public.projects_backoffice
+                               WHERE id = ANY (current_setting('t.proy_b')::uuid[]) AND service_id IS NOT NULL
+                                 AND service_id <> ALL (current_setting('t.svc_a')::uuid[])), true),
+       set_config('t.farm_b', (SELECT coalesce(array_agg(DISTINCT wind_farm_id), '{}')::text FROM public.projects_backoffice
+                                WHERE id = ANY (current_setting('t.proy_b')::uuid[]) AND wind_farm_id IS NOT NULL
+                                  AND wind_farm_id <> ALL (current_setting('t.farm_a')::uuid[])
+                                  AND wind_farm_id NOT IN (SELECT pf.farm_id FROM public.project_farms pf JOIN public.project_access pa
+                                                             ON pa.project_id = pf.project_id
+                                                           WHERE pa.user_id = current_setting('t.cliente')::uuid)), true);
 
 DO $$ BEGIN
+  ASSERT cardinality(current_setting('t.svc_a')::uuid[]) > 0 AND cardinality(current_setting('t.farm_a')::uuid[]) > 0,
+         'datos: los proyectos de A no tienen servicio ni parque';
+  ASSERT cardinality(current_setting('t.farm_b')::uuid[]) > 0, 'datos: B no tiene parques propios';
   ASSERT current_setting('t.cliente') <> '', 'datos: falta la cuenta client@vindgroup.test (seed ficticio)';
   ASSERT current_setting('t.empresa_a') <> '' AND current_setting('t.empresa_b') <> '', 'datos: faltan empresas con proyectos y daños';
   ASSERT current_setting('t.tec_a')::int > 0 AND current_setting('t.resp_a')::int > 0, 'datos: la empresa A no tiene técnicos ni responsables';
@@ -101,6 +119,32 @@ BEGIN
   ASSERT filas > 0 AND hechos = current_setting('t.hechos_a')::bigint AND total = current_setting('t.total_a')::bigint,
          format('T3 el avance del cliente da %s/%s y debería dar %s/%s', hechos, total, current_setting('t.hechos_a'), current_setting('t.total_a'));
   ASSERT NOT EXISTS (SELECT 1 FROM public.project_repair_progress(b) t), 'T3 el cliente recibe el avance de la empresa B';
+END $$;
+
+-- T3b el cliente lee el nombre de su empresa, de sus parques y de sus servicios (los embebidos client/farm/service del front),
+-- y nada de lo que solo es de otra empresa ------------------------------------------------------------------------------------
+DO $$
+DECLARE svc_a uuid[] := current_setting('t.svc_a')::uuid[]; farm_a uuid[] := current_setting('t.farm_a')::uuid[];
+        svc_b uuid[] := current_setting('t.svc_b')::uuid[]; farm_b uuid[] := current_setting('t.farm_b')::uuid[];
+BEGIN
+  ASSERT (SELECT array_agg(id) FROM public.companies WHERE name IS NOT NULL) = ARRAY[current_setting('t.empresa_a')::uuid],
+         'T3b el cliente no lee solo el nombre de su empresa';
+  ASSERT NOT EXISTS (SELECT 1 FROM public.companies WHERE id = current_setting('t.empresa_b')::uuid), 'T3b el cliente lee la empresa B';
+  ASSERT (SELECT count(*) FROM public.services WHERE id = ANY (svc_a) AND name IS NOT NULL) = cardinality(svc_a),
+         'T3b el cliente no lee los servicios de sus proyectos';
+  ASSERT NOT EXISTS (SELECT 1 FROM public.services WHERE id <> ALL (svc_a)), 'T3b el cliente lee servicios que no son de sus proyectos';
+  ASSERT NOT EXISTS (SELECT 1 FROM public.services WHERE id = ANY (svc_b)), 'T3b el cliente lee servicios de la empresa B';
+  ASSERT (SELECT count(*) FROM public.wind_farms WHERE id = ANY (farm_a) AND name IS NOT NULL) = cardinality(farm_a),
+         'T3b el cliente no lee los parques de sus proyectos';
+  ASSERT NOT EXISTS (SELECT 1 FROM public.wind_farms WHERE id = ANY (farm_b)), 'T3b el cliente lee parques de la empresa B';
+  -- como el embebido del front: proyecto → empresa, parque y servicio con nombre
+  ASSERT NOT EXISTS (SELECT 1 FROM public.projects_backoffice p
+                       LEFT JOIN public.companies c ON c.id = p.client_id
+                       LEFT JOIN public.wind_farms f ON f.id = p.wind_farm_id
+                       LEFT JOIN public.services s ON s.id = p.service_id
+                      WHERE (p.client_id IS NOT NULL AND c.name IS NULL) OR (p.wind_farm_id IS NOT NULL AND f.name IS NULL)
+                         OR (p.service_id IS NOT NULL AND s.name IS NULL)),
+         'T3b un proyecto del cliente sale sin nombre de empresa, parque o servicio';
 END $$;
 
 -- T4 el cliente no lee el equipo: ni técnicos, ni equipos, ni responsables (los embebidos supervisor/planner/coordinator del
@@ -146,7 +190,10 @@ SELECT set_config('t.sup_esperado', (
       OR (SELECT id FROM colab) IN (p.planner_id, p.supervisor_id, p.coordinator_id)
       OR p.id IN (SELECT project_id FROM equipo)), true);
 SELECT set_config('t.sup_tec', (SELECT count(*)::text FROM public.project_technicians
-                                 WHERE project_id = ANY (current_setting('t.sup_esperado')::uuid[])), true);
+                                 WHERE project_id = ANY (current_setting('t.sup_esperado')::uuid[])), true),
+       set_config('t.n_empresas', (SELECT count(*)::text FROM public.companies), true),
+       set_config('t.n_servicios', (SELECT count(*)::text FROM public.services), true),
+       set_config('t.n_parques', (SELECT count(*)::text FROM public.wind_farms), true);
 SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.sup'), 'email', 'supervisor@vindgroup.test',
                                                           'role', 'authenticated')::text, true);
 SET LOCAL ROLE authenticated;
@@ -159,6 +206,10 @@ BEGIN
          format('T5 el supervisor ve %s proyectos y debería ver %s', cardinality(visto), cardinality(current_setting('t.sup_esperado')::uuid[]));
   ASSERT (SELECT count(*) FROM public.project_technicians) = current_setting('t.sup_tec')::bigint,
          'T5 el supervisor dejó de leer los técnicos de sus proyectos';
+  ASSERT (SELECT count(*) FROM public.companies) = current_setting('t.n_empresas')::bigint
+     AND (SELECT count(*) FROM public.services) = current_setting('t.n_servicios')::bigint
+     AND (SELECT count(*) FROM public.wind_farms) = current_setting('t.n_parques')::bigint,
+         'T5 el supervisor (personal) dejó de leer todos los catálogos';
 END $$;
 RESET ROLE;
 

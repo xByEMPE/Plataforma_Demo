@@ -1,5 +1,7 @@
 import { supabase } from '@/lib/supabase';
-import { GROUP_STATUSES, PALAS_CATEGORY, escapeSearch, isLegacyCode, isProjectLocked, lifecycleOf, serviceLine } from './projectLifecycle';
+import {
+  DB_LINE, GROUP_STATUSES, PALAS_CATEGORY, escapeSearch, isLegacyCode, isProjectLocked, lifecycleOf, projectLine, serviceLine,
+} from './projectLifecycle';
 
 // Repositorio de Proyectos sobre `projects_backoffice` (en Docker: el gateway local, no la nube).
 // Las pantallas solo conocen estas funciones; cambiar de fuente no las toca.
@@ -14,14 +16,14 @@ const AWAITING_COMMERCIAL = ['POR_APROBAR_COMERCIAL', 'EN_PLANEACION'];
 const PERSON = 'id, full_name';
 const LIST_SELECT = `
   id, code, name, status, start_date, end_date, actual_end_date, commercial_approved_at, return_reason,
-  turbines_planned_norm, turbines_involved,
+  turbines_planned_norm, turbines_involved, service_line,
   client:companies!projects_backoffice_client_id_fkey(name),
   farm:wind_farms!projects_backoffice_wind_farm_id_fkey(name, turbine_count),
   service:services!projects_backoffice_service_id_fkey(name, category),
   technicians:project_technicians(is_active, collaborator:collaborators(${PERSON}))`;
 const DETAIL_SELECT = `
   id, code, name, status, start_date, end_date, actual_start_date, actual_end_date, planning_approved_at,
-  commercial_approved_at, return_reason, turbines_planned_norm, turbines_involved,
+  commercial_approved_at, return_reason, turbines_planned_norm, turbines_involved, service_line,
   client:companies!projects_backoffice_client_id_fkey(name),
   farm:wind_farms!projects_backoffice_wind_farm_id_fkey(name, turbine_count, city, ...mx_states(state:name), wtg_model, manufacturer),
   service:services!projects_backoffice_service_id_fkey(name, category),
@@ -54,7 +56,7 @@ const toRow = (r) => ({
   wtg: r.turbines_planned_norm ?? r.turbines_involved ?? r.farm?.turbine_count ?? null,
   clientName: r.client?.name ?? DASH,
   serviceName: r.service?.name ?? DASH,
-  line: serviceLine(r.service?.category),
+  line: projectLine(r.service_line, r.service?.category),
   lifecycle: lifecycleOf({ status: r.status, code: r.code, commercialApprovedAt: r.commercial_approved_at }),
   startDate: r.start_date ?? null,
   endDate: r.end_date ?? null,
@@ -132,6 +134,19 @@ const palasServiceIds = async () => {
   return (data ?? []).map((s) => s.id);
 };
 
+/**
+ * Filtro PostgREST (`or`) de una línea: `service_line` de la base y, solo para los proyectos sin ella, la categoría del
+ * servicio (como `projectLine`). Sin servicios de palas legibles (el cliente) queda solo lo de `service_line`.
+ */
+const lineCondition = (line, palasIds) => {
+  const byDb = `service_line.eq.${DB_LINE[line]}`;
+  const ids = palasIds.join(',');
+  if (line === 'Palas') return palasIds.length > 0 ? `${byDb},and(service_line.is.null,service_id.in.(${ids}))` : byDb;
+  return palasIds.length > 0
+    ? `${byDb},and(service_line.is.null,or(service_id.is.null,service_id.not.in.(${ids})))`
+    : `${byDb},service_line.is.null`;
+};
+
 // «Mis proyectos» (reparador/auxiliar): los proyectos donde participa el colaborador con ese correo.
 // Las cuentas no están enlazadas con colaboradores, así que se resuelve por el correo de trabajo del colaborador
 // (la cuenta de acceso se crea con ese mismo correo).
@@ -158,11 +173,7 @@ const repository = {
       if (ownIds.length === 0) return { rows: [], total: 0 };
     }
 
-    let palasIds = null;
-    if (line) {
-      palasIds = await palasServiceIds();
-      if (line === 'Palas' && palasIds.length === 0) return { rows: [], total: 0 };
-    }
+    const lineFilter = DB_LINE[line] ? lineCondition(line, await palasServiceIds()) : null;
 
     const term = escapeSearch(search);
     let farmIds = [];
@@ -180,8 +191,7 @@ const repository = {
     // (los legados por aprobar y los proyectos nuevos que el asistente deja en planeación).
     if (awaitingCommercial) query = query.in('workflow_state', AWAITING_COMMERCIAL).is('commercial_approved_at', null);
     if (ownIds) query = query.in('id', ownIds);
-    if (line === 'Palas') query = query.in('service_id', palasIds);
-    if (line === 'Mantenimiento' && palasIds.length > 0) query = query.or(`service_id.is.null,service_id.not.in.(${palasIds.join(',')})`);
+    if (lineFilter) query = query.or(lineFilter);
     // Cliente (solo un UUID válido) y año de inicio (los proyectos sin fecha de inicio no entran al filtrar por año)
     if (UUID.test(String(clientId ?? ''))) query = query.eq('client_id', clientId);
     const y = Number(year);

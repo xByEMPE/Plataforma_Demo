@@ -16,19 +16,23 @@
 --    que solo lee el personal (private.is_staff()); el cliente no es personal, así que esos embebidos le llegan vacíos (lo
 --    comprueba la prueba).
 --    Siguen abiertas al cliente, para la ficha del proyecto: project_turbines, project_wind_farms, project_non_working_days.
+-- 4b) El cliente lee el nombre de su empresa, sus parques y sus servicios (empresas, parques y servicios eran solo del personal):
+--    políticas SELECT nuevas, solo con rol client y solo las filas a las que apuntan sus proyectos visibles.
+-- Idempotente: se puede volver a correr completa (ON CONFLICT, CREATE OR REPLACE, DROP POLICY IF EXISTS).
 --
 -- Pruebas: docker/local-db/tests/76_per_10_menus_por_rol.sql
 
 BEGIN;
 
 -- 1) Permisos de menú ----------------------------------------------------------------------------------------------------------
-INSERT INTO public.app_modules (code, name, hub) VALUES ('menu', 'Menú del portal', 'sis');
+INSERT INTO public.app_modules (code, name, hub) VALUES ('menu', 'Menú del portal', 'sis') ON CONFLICT DO NOTHING;
 INSERT INTO public.module_actions (module_code, action, description) VALUES
   ('menu', 'projects',          'Ver Proyectos en el menú'),
   ('menu', 'reports_portal',    'Ver el Portal de reportes en el menú'),
   ('menu', 'wtg_generator',     'Ver el Generador WTG en el menú'),
   ('menu', 'catalogs',          'Ver Catálogos en el menú'),
-  ('menu', 'my_repair_reports', 'Ver Mis informes de reparación en el menú');
+  ('menu', 'my_repair_reports', 'Ver Mis informes de reparación en el menú')
+ON CONFLICT DO NOTHING;
 
 INSERT INTO public.role_permissions (role_key, module_code, action)
 SELECT r.role_key, 'menu', g.action
@@ -41,7 +45,8 @@ SELECT r.role_key, 'menu', g.action
     ('catalogs',          ARRAY['ti_lead', 'ti_dev', 'planner_palas', 'planner_mtto', 'coord_palas', 'quality', 'almacen']),
     ('my_repair_reports', ARRAY['repairer', 'auxiliar'])
   ) AS g(action, roles)
-  CROSS JOIN LATERAL unnest(g.roles) AS r(role_key);
+  CROSS JOIN LATERAL unnest(g.roles) AS r(role_key)
+ON CONFLICT DO NOTHING;
 
 -- 2) Calidad ya no captura reparaciones (MENU_REVOKES) ----------------------------------------------------------------------------
 DELETE FROM public.role_permissions WHERE role_key = 'quality' AND module_code = 'repairs' AND action = 'capture';
@@ -93,6 +98,21 @@ ALTER POLICY "planning_drafts_select" ON public.planning_drafts
 ALTER POLICY "planning_versions_select" ON public.planning_versions
   USING (project_id IN (SELECT private.visible_project_ids()) AND NOT (SELECT private.has_role('client')));
 
+-- 4b) El cliente lee los catálogos que cuelgan de SUS proyectos (empresa, parque, servicio) ---------------------------------------
+-- Políticas permisivas nuevas, solo para el rol client: las de los demás roles (is_staff, project_farms) quedan igual.
+DROP POLICY IF EXISTS "companies_select_client" ON public.companies;
+CREATE POLICY "companies_select_client" ON public.companies FOR SELECT TO authenticated
+  USING ((SELECT private.has_role('client'))
+         AND id IN (SELECT p.client_id FROM public.projects_backoffice p WHERE p.id IN (SELECT private.visible_project_ids())));
+DROP POLICY IF EXISTS "services_select_client" ON public.services;
+CREATE POLICY "services_select_client" ON public.services FOR SELECT TO authenticated
+  USING ((SELECT private.has_role('client'))
+         AND id IN (SELECT p.service_id FROM public.projects_backoffice p WHERE p.id IN (SELECT private.visible_project_ids())));
+DROP POLICY IF EXISTS "farms_select_client" ON public.wind_farms;
+CREATE POLICY "farms_select_client" ON public.wind_farms FOR SELECT TO authenticated
+  USING ((SELECT private.has_role('client'))
+         AND id IN (SELECT p.wind_farm_id FROM public.projects_backoffice p WHERE p.id IN (SELECT private.visible_project_ids())));
+
 -- 5) Seguro: el personal sigue leyendo a colaboradores sin el rol cliente; las escrituras no se abren al cliente --------------------
 DO $$ BEGIN
   ASSERT (SELECT qual FROM pg_policies WHERE schemaname = 'public' AND tablename = 'collaborators' AND policyname = 'collaborators_select')
@@ -104,6 +124,6 @@ END $$;
 COMMIT;
 
 -- Reversa (solo Docker): volver a crear visible_project_ids() como en per_07 (sin la rama cliente), regresar las 8 políticas a
--- su USING de per_07 / la de role_assignments a «is_team_member(team_id) OR project_id IN visible_project_ids()», volver a dar
--- ('quality', 'repairs', 'capture') y borrar el módulo menu (DELETE FROM public.app_modules WHERE code = 'menu' borra en
--- cascada sus acciones y role_permissions).
+-- su USING de per_07 / la de role_assignments a «is_team_member(team_id) OR project_id IN visible_project_ids()», borrar
+-- companies_select_client, services_select_client y farms_select_client, volver a dar ('quality', 'repairs', 'capture') y
+-- borrar el módulo menu (DELETE FROM public.app_modules WHERE code = 'menu' borra en cascada sus acciones y role_permissions).

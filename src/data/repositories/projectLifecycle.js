@@ -22,6 +22,16 @@ export const isLegacyCode = (code) => !PROJECT_CODE.test(String(code ?? ''));
 export const PALAS_CATEGORY = 'Servicios de palas';
 export const serviceLine = (category) => (category === PALAS_CATEGORY ? 'Palas' : 'Mantenimiento');
 
+/** Valores de `projects_backoffice.service_line` (CHECK de la base) → línea en pantalla. */
+const LINE_BY_DB = { PALAS: 'Palas', MANTENIMIENTO: 'Mantenimiento' };
+export const DB_LINE = { Palas: 'PALAS', Mantenimiento: 'MANTENIMIENTO' };
+
+/**
+ * Línea de un proyecto: la de la base (`service_line`), que no depende de poder leer el servicio (el cliente no lee el
+ * catálogo completo). Sin `service_line` → la categoría del servicio, como antes.
+ */
+export const projectLine = (dbLine, category) => LINE_BY_DB[dbLine] ?? serviceLine(category);
+
 /**
  * Ciclo de vida de un proyecto a partir de su estado real.
  * @param {{ status?: string|null, code?: string|null, commercialApprovedAt?: string|null }} [row]
