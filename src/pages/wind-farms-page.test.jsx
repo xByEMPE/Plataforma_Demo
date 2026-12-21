@@ -52,7 +52,7 @@ vi.mock('@/lib/supabase', () => ({
   },
 }));
 vi.mock('./shared/data', () => ({ fetchWindFarms: () => Promise.resolve({ data: mocks.farms, error: null }) }));
-vi.mock('@/components/windFarms/WindFarmsMap', () => ({ default: () => <div data-testid="mapa" /> }));
+vi.mock('@/components/windFarms/WindFarmsMap', () => ({ default: ({ farms }) => <div data-testid="mapa">{farms.map((f) => f.name).join('|')}</div> }));
 vi.mock('@/components/ui/use-toast', () => ({ toast: mocks.toast }));
 vi.mock('@/i18n/tx', () => ({
   tx: (s, vars) => (vars ? s.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, k) => vars[k] ?? '') : s),
@@ -104,6 +104,59 @@ describe('WindFarmsPage: tarjeta y catálogo', () => {
     expect(within(mesa).getByText('Operativo')).toHaveAttribute('data-status', 'done');
     expect(within(await cardOf('PARQUE VIEJO')).getByText('No operativo')).toHaveAttribute('data-status', 'cancelled');
     expect(within(await cardOf('SOLO TEXTO')).queryByText(/Operativo/)).toBeNull(); // sin estado: no hay píldora
+  });
+});
+
+describe('WindFarmsPage: lista por defecto y pestaña de ubicación', () => {
+  const CON_COORDS = farm('f4', 'CON COORDENADAS', { lat: 25.5, lon: -98.2 });
+
+  it('abre en «Lista» con todos los parques', async () => {
+    mocks.farms = [CON_COORDS, VIEJO];
+    render(<WindFarmsPage />);
+    expect(await cardOf('CON COORDENADAS')).toBeInTheDocument();
+    expect(await cardOf('PARQUE VIEJO')).toBeInTheDocument();
+    expect(screen.getByRole('tablist')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /Lista/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: /Ubicación geográfica/ })).toHaveAttribute('aria-selected', 'false');
+    expect(screen.queryByTestId('mapa')).toBeNull();
+  });
+
+  it('el parque sin coordenadas lo dice en su renglón', async () => {
+    mocks.farms = [CON_COORDS, VIEJO];
+    render(<WindFarmsPage />);
+    expect(within(await cardOf('PARQUE VIEJO')).getByText('Sin coordenadas')).toBeInTheDocument();
+    expect(within(await cardOf('CON COORDENADAS')).queryByText('Sin coordenadas')).toBeNull();
+  });
+
+  it('«Ubicación geográfica» muestra el mapa solo con los parques con coordenadas', async () => {
+    mocks.farms = [CON_COORDS, VIEJO];
+    render(<WindFarmsPage />);
+    await cardOf('PARQUE VIEJO');
+    fireEvent.click(screen.getByRole('tab', { name: /Ubicación geográfica/ }));
+    expect(screen.getByTestId('mapa')).toHaveTextContent('CON COORDENADAS');
+    expect(screen.getByTestId('mapa')).not.toHaveTextContent('PARQUE VIEJO');
+    expect(screen.getByRole('tab', { name: /Ubicación geográfica/ })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('no hay contadores de coordenadas', async () => {
+    mocks.farms = [CON_COORDS, VIEJO];
+    render(<WindFarmsPage />);
+    await cardOf('PARQUE VIEJO');
+    expect(screen.queryByText(/parques (con|sin) coordenadas/)).toBeNull();
+    expect(screen.queryByText(/en mapa/)).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: /Ubicación geográfica/ }));
+    expect(screen.queryByText(/parques (con|sin) coordenadas/)).toBeNull();
+    expect(screen.queryByText(/en mapa/)).toBeNull();
+  });
+
+  it('la búsqueda filtra la lista completa', async () => {
+    mocks.farms = [CON_COORDS, VIEJO, LA_MESA];
+    render(<WindFarmsPage />);
+    await cardOf('PARQUE VIEJO');
+    fireEvent.change(screen.getByLabelText('Buscar parque'), { target: { value: 'con coord' } });
+    expect(screen.getByRole('heading', { level: 3, name: 'CON COORDENADAS' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 3, name: 'PARQUE VIEJO' })).toBeNull();
+    expect(screen.queryByRole('heading', { level: 3, name: 'LA MESA' })).toBeNull();
   });
 });
 

@@ -454,17 +454,17 @@ const WindFarmsPage = () => {
     }
   };
 
-  // Con coordenadas van al mapa (filtro solo por nombre); sin coordenadas se quedan en la lista.
   // Valores ya usados por otros parques (desarrollador, esquema de mercado): sugerencias del formulario
   const suggestions = useMemo(() => {
     const distinct = (key) => [...new Set(farms.map((f) => f[key]).filter(Boolean))].sort((a, b) => a.localeCompare(b, "es", { sensitivity: "base" }));
     return { developer: distinct("developer"), market_scheme: distinct("market_scheme") };
   }, [farms]);
-  const located = useMemo(() => farms.filter((f) => f.lat != null && f.lon != null), [farms]);
-  const pending = useMemo(() => farms.filter((f) => f.lat == null || f.lon == null), [farms]);
-  // Lista y mapa buscan solo por nombre.
-  const visibleFarms = useMemo(() => filterFarms(pending, search, ["name"]), [pending, search]);
-  const mapFarms = useMemo(() => filterFarms(located, search, ["name"]), [located, search]);
+  // La lista muestra todos los parques; el mapa solo los que tienen coordenadas. Ambos buscan solo por nombre.
+  const visibleFarms = useMemo(() => filterFarms(farms, search, ["name"]), [farms, search]);
+  const mapFarms = useMemo(
+    () => visibleFarms.filter((f) => f.lat != null && f.lon != null),
+    [visibleFarms],
+  );
 
   // Quién entra lo decide el RegistryGuard del registro «pe» (my_registry_access, la misma regla que la RLS).
   return (
@@ -553,21 +553,30 @@ const WindFarmsPage = () => {
                     <h2 id="existing-wf-title" className={OVERLINE}>
                       {tx("Parques existentes")}
                     </h2>
-                    <p className="mt-1 text-xs tabular-nums text-ink-muted">
-                      {view === "map"
-                        ? `${located.length} / ${farms.length} ${tx("parques con coordenadas")}`
-                        : `${pending.length} / ${farms.length} ${tx("parques sin coordenadas")}`}
-                    </p>
                   </div>
-                  <div role="group" aria-label={tx("Vista")} className="inline-flex rounded-md border border-line-subtle p-0.5">
+                  <div
+                    role="tablist"
+                    aria-label={tx("Vista")}
+                    className="inline-flex rounded-md border border-line-subtle p-0.5"
+                    onKeyDown={(e) => {
+                      if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+                      e.preventDefault();
+                      const next = e.key === "Home" ? "list" : e.key === "End" ? "map" : view === "list" ? "map" : "list";
+                      setView(next);
+                      document.getElementById(`wf-tab-${next}`)?.focus();
+                    }}
+                  >
                     {[
                       { key: "list", label: tx("Lista"), icon: List },
-                      { key: "map", label: tx("Mapa"), icon: MapIcon },
+                      { key: "map", label: tx("Ubicación geográfica"), icon: MapIcon },
                     ].map((opt) => (
                       <button
                         key={opt.key}
+                        id={`wf-tab-${opt.key}`}
                         type="button"
-                        aria-pressed={view === opt.key}
+                        role="tab"
+                        aria-selected={view === opt.key}
+                        tabIndex={view === opt.key ? 0 : -1}
                         onClick={() => setView(opt.key)}
                         className={`inline-flex items-center gap-1.5 rounded-sm px-3 py-1.5 text-xs font-medium transition-colors ${FOCUS} ${
                           view === opt.key ? "bg-brand/10 text-brand" : "text-ink-muted hover:text-ink"
@@ -597,8 +606,6 @@ const WindFarmsPage = () => {
                   <EmptyState>{tx("Aún no hay parques eólicos registrados.")}</EmptyState>
                 ) : view === "map" ? (
                   <WindFarmsMap farms={mapFarms} onEdit={openEdit} />
-                ) : pending.length === 0 ? (
-                  <EmptyState>{tx("Todos los parques tienen ubicación y están en el mapa.")}</EmptyState>
                 ) : visibleFarms.length === 0 ? (
                   <EmptyState>{tx("Ningún parque coincide con la búsqueda")}</EmptyState>
                 ) : (

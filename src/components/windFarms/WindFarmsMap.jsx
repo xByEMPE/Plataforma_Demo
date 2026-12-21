@@ -39,7 +39,6 @@ const WindFarmsMap = ({ farms, onEdit, styleKey = DEFAULT_MAP_STYLE }) => {
     [farms],
   );
   const selected = positioned.find((f) => f.id === selectedId) || null;
-  const unlocated = farms.length - positioned.length;
 
   // Si el parque fijado ya no está en el conjunto visible, se cierra la tarjeta
   useEffect(() => {
@@ -79,11 +78,6 @@ const WindFarmsMap = ({ farms, onEdit, styleKey = DEFAULT_MAP_STYLE }) => {
 
   return (
     <div className="space-y-3">
-      <p className="text-xs tabular-nums text-ink-muted">
-        {positioned.length} {tx('en mapa')}
-        {unlocated > 0 && ` · ${unlocated} ${tx('sin ubicación')}`}
-      </p>
-
       {positioned.length === 0 ? (
         <EmptyState icon={MapPinOff}>{tx('Ningún parque con ubicación coincide con la búsqueda')}</EmptyState>
       ) : (
