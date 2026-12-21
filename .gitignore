@@ -115,3 +115,6 @@ docker/local-db/backups/
 
 # Exportaciones de datos (no versionar)
 exports/
+
+# Datos de la plataforma vieja (Salvacon): trabajo local, nunca al repositorio
+docker/salvacon/
