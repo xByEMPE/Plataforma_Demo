@@ -10,16 +10,17 @@ const card = (name) => screen.getByRole('article', { name });
 describe('Revisión de reparaciones (mockup)', () => {
   it('muestra la cola con avance, fotos del proceso y materiales', () => {
     render(<RepairReviewPage />);
-    const c = card('D-001 · Laminado');
+    const c = card('D-001 · Laminación De Fibra De Vidrio');
     expect(within(c).getByText('50%')).toBeInTheDocument();
-    expect(within(c).getByText('D-001 Laminado 1')).toBeInTheDocument();
+    expect(within(c).getByText('D-001 Laminación inicial')).toBeInTheDocument();
+    expect(within(c).getByText('D-001 Laminación final')).toBeInTheDocument();
     expect(within(c).queryByText('D-001 Llegada')).not.toBeInTheDocument();
     expect(within(c).queryByText('D-001 Reemplazada')).not.toBeInTheDocument();
     expect(within(c).getByText(/Resina epóxica/)).toBeInTheDocument();
     expect(within(c).queryByText(/Lija 80/)).not.toBeInTheDocument(); // consumo anulado
   });
 
-  it('las fotos se filtran por damage_id Y tipo de foto', () => {
+  it('las fotos se filtran por daño, proceso y tipo de evidencia de proceso (1–4), solo activas', () => {
     const ids = photosForRun(REPAIR_PHOTOS, PROCESS_RUNS[0]).map((p) => p.id);
     expect(ids).toEqual(['rp-1', 'rp-2']);
     expect(photosForRun(REPAIR_PHOTOS, PROCESS_RUNS[1]).map((p) => p.id)).toEqual(['rp-4']);
@@ -27,7 +28,7 @@ describe('Revisión de reparaciones (mockup)', () => {
 
   it('aprobar bloquea el proceso (D6)', () => {
     render(<RepairReviewPage />);
-    const c = card('D-001 · Laminado');
+    const c = card('D-001 · Laminación De Fibra De Vidrio');
     fireEvent.click(within(c).getByRole('button', { name: 'Aprobar' }));
     expect(within(c).getByText('Aprobado')).toBeInTheDocument();
     expect(within(c).queryByRole('button', { name: 'Aprobar' })).not.toBeInTheDocument();
@@ -36,7 +37,7 @@ describe('Revisión de reparaciones (mockup)', () => {
 
   it('rechazar exige motivo y lo muestra', () => {
     render(<RepairReviewPage />);
-    const c = card('D-002 · Lijado');
+    const c = card('D-002 · Eliminación Del Gel Coat');
     fireEvent.click(within(c).getByRole('button', { name: 'Rechazar' }));
     const confirm = within(c).getByRole('button', { name: 'Confirmar rechazo' });
     expect(confirm).toBeDisabled();

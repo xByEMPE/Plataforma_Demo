@@ -2,14 +2,14 @@ import { describe, it, expect } from 'vitest';
 import { getVisibleHubs } from '@/config/navigation';
 import { USERS_PERMISSIONS, can } from '@/lib/permissions/catalog';
 // Permisos de cada rol tal como los entrega la base con my_permissions() (validados + permisos de menú, etapa 1)
-import { menuPermissionsFor as permissionsFor } from '../../docker/local-db/modelo/permisos_menu.mjs';
+import { menuPermissionsFor } from '../../docker/local-db/modelo/permisos_menu.mjs';
 import { areaForRoute, areaValues, buildAreaOptions } from './supportAreas';
 
 // Igual que SupportNewTicketPage: las secciones del menú del rol y «Gestión de usuarios» si tiene algún permiso de usuarios
 const optionsFor = (roleKey, registryIds = []) =>
   buildAreaOptions(
-    getVisibleHubs({ permissions: permissionsFor(roleKey), roleKey, registryIds }),
-    { canManageUsers: can(permissionsFor(roleKey), USERS_PERMISSIONS) },
+    getVisibleHubs({ permissions: menuPermissionsFor(roleKey), roleKey, registryIds }),
+    { canManageUsers: can(menuPermissionsFor(roleKey), USERS_PERMISSIONS) },
   );
 
 describe('buildAreaOptions: solo lo que cada rol ve en su menú', () => {

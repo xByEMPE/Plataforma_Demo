@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/contexts/PermissionsContext', () => ({
   PermissionsProvider: ({ children }) => children,
   usePermissions: () => mocks.ctx,
+  useOptionalPermissions: () => mocks.ctx,
 }));
 vi.mock('@/lib/supabase', () => ({
   supabase: {
@@ -63,6 +64,7 @@ vi.mock('@/pages/WtgGeneratorPage', () => mocks.stub('generador-wtg'));
 vi.mock('@/pages/operations/ProjectProgressPage', () => mocks.stub('avances'));
 vi.mock('@/pages/admin/AdminRegistryPage', () => mocks.stub('registro'));
 vi.mock('@/pages/operations/projects/ProjectsListPage', () => mocks.stub('proyectos'));
+vi.mock('@/pages/quality/RepairReportsPage', () => mocks.stub('reportes-reparacion'));
 
 const asRole = (effectiveRoleKey, { realRoleKey = effectiveRoleKey } = {}) => {
   const permissions = menuPermissionsFor(effectiveRoleKey);
@@ -99,6 +101,30 @@ describe('rutas de siempre con el menú por rol (etapa 1)', () => {
     renderAt({ pathname: '/progress', state: { selectedProject: { id: 'p1', name: 'Parque X' } } });
     expect(await screen.findByText('pagina:proyectos')).toBeInTheDocument();
     expect(screen.getByTestId('path')).toHaveTextContent(/^\/operaciones\/proyectos$/);
+  });
+
+  it('/progress con un rol sin Proyectos (quality) va a su inicio, no a un 403', async () => {
+    asRole('quality');
+    expect(menuPermissionsFor('quality')).not.toContain('menu:projects');
+    renderAt('/progress');
+    expect(await screen.findByText('pagina:mi-panel')).toBeInTheDocument();
+    expect(screen.getByTestId('path')).toHaveTextContent(/^\/$/);
+  });
+
+  it('/operaciones/revision: el personal con permiso va a Calidad › Por revisar', async () => {
+    asRole('quality');
+    renderAt('/operaciones/revision');
+    expect(await screen.findByText('pagina:reportes-reparacion')).toBeInTheDocument();
+    expect(screen.getByTestId('path')).toHaveTextContent(/^\/calidad\/reportes\/por-revisar$/);
+  });
+
+  it('/operaciones/revision: el cliente ve la revisión de solo lectura, sin Aprobar ni Rechazar', async () => {
+    asRole('client');
+    renderAt('/operaciones/revision');
+    expect(await screen.findAllByRole('article')).not.toHaveLength(0);
+    expect(screen.getByTestId('path')).toHaveTextContent(/^\/operaciones\/revision$/);
+    expect(screen.queryByRole('button', { name: 'Aprobar' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Rechazar' })).toBeNull();
   });
 
   it('/reports-portal sin menu:reports_portal → ForbiddenPage; con él, el portal', async () => {

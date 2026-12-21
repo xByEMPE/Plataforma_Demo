@@ -1493,5 +1493,10 @@
   "Confirmar rechazo": "Confirm rejection",
   "No se pudo cargar la cola de revisión": "The review queue could not be loaded",
   "No hay procesos pendientes de revisión": "No processes pending review",
-  "Datos de muestra: aprobar y rechazar no se guardan todavía.": "Sample data: approvals and rejections are not saved yet."
+  "Datos de muestra: aprobar y rechazar no se guardan todavía.": "Sample data: approvals and rejections are not saved yet.",
+  "Revisa los procesos enviados a Calidad y consulta los informes aprobados.": "Review the processes sent to Quality and browse the approved reports.",
+  "Por revisar": "To review",
+  "Archivo": "Archive",
+  "Cliente → Año → Mes → aerogenerador": "Client → Year → Month → wind turbine",
+  "Aún no hay informes aprobados": "There are no approved reports yet"
 }

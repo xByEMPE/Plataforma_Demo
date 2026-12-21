@@ -2,6 +2,7 @@ import React, { Suspense, lazy } from 'react';
 import { Navigate } from 'react-router-dom';
 import { SECTION_PERMISSIONS } from '@/lib/permissions/catalog';
 import Skeleton from '@/components/feedback/Skeleton';
+import { usePermissions } from '@/contexts/PermissionsContext';
 
 // Pantalla con carga diferida: no se evalúa (ni su cliente de datos) hasta que se visita la ruta.
 const page = (factory) => {
@@ -15,10 +16,18 @@ const page = (factory) => {
 
 // Rutas nuevas del spec de front-end por rol. Cada una declara su permiso `modulo:accion` y, mientras su pantalla
 // no exista, muestra «En desarrollo» con lo que mostrará. Una pantalla terminada se conecta con `element`.
-// (Las rutas existentes —/progress, /projects, /reports-portal, /capture, /wtg-generator, /centro-admin/:id,
+// (Las rutas existentes —/projects, /reports-portal, /capture, /wtg-generator, /centro-admin/:id,
 // /dev/auditoria— conservan su guard en App.jsx.) Una sección del menú y su ruta piden el mismo permiso
 // (SECTION_PERMISSIONS): nada de «menú oculto, ruta abierta».
 const route = (path, permission, title, description, element) => ({ path, permission, title, description, element });
+
+// «Revisión de reparaciones»: el personal trabaja en Calidad › Reportes de reparación; el cliente conserva la vista de
+// solo lectura de lo publicado.
+const ReviewRoute = () => {
+  const { isClient } = usePermissions();
+  return isClient ? REVIEW_PAGE : <Navigate to="/calidad/reportes/por-revisar" replace />;
+};
+const REVIEW_PAGE = page(() => import('@/pages/operations/review/RepairReviewPage'));
 
 export const APP_ROUTES = Object.freeze([
   // Operaciones
@@ -33,8 +42,9 @@ export const APP_ROUTES = Object.freeze([
   route('/operaciones/planeacion', 'planning:read', 'Planeación (Gantt)', 'Barras por actividad y aerogenerador, con exportación a PDF.'),
   route('/operaciones/reportes', 'field_reports:read', 'Reportes diarios y semanales', 'Tabla de reportes con filtros por proyecto, fecha y línea, y descarga individual o por lote.',
     page(() => import('@/pages/operations/reports/DailyReportsPage'))),
-  route('/operaciones/revision', SECTION_PERMISSIONS.revision, 'Revisión de reparaciones', 'Cola de revisión con vista previa, aprobación y rechazo con motivo.',
-    page(() => import('@/pages/operations/review/RepairReviewPage'))),
+  // Basta uno de los dos: el cliente lee lo publicado; quien aprueba (Calidad) llega y se redirige a su pantalla
+  route('/operaciones/revision', [SECTION_PERMISSIONS.revision, SECTION_PERMISSIONS.calrep], 'Revisión de reparaciones', 'Cola de revisión con vista previa, aprobación y rechazo con motivo.',
+    <ReviewRoute />),
   // Comercial
   route('/comercial/aprobaciones', 'projects:approve_commercial', 'Aprobaciones', 'Proyectos en planeación esperando aprobación comercial.'),
   // Documentación
@@ -43,7 +53,10 @@ export const APP_ROUTES = Object.freeze([
   route('/documentacion/colaboradores', 'documents:read', 'Colaboradores', 'Documentos por persona.'),
   route('/documentacion/drive', 'documents:read', 'Drive', 'Carpetas compartidas de documentación.'),
   // Calidad
-  route('/calidad/reportes', SECTION_PERMISSIONS.calrep, 'Reportes de reparación', 'Árbol Cliente, Año, Mes y aerogenerador.'),
+  route('/calidad/reportes', SECTION_PERMISSIONS.calrep, 'Reportes de reparación', 'Árbol Cliente, Año, Mes y aerogenerador.',
+    page(() => import('@/pages/quality/RepairReportsPage'))),
+  route('/calidad/reportes/:tab', SECTION_PERMISSIONS.calrep, 'Reportes de reparación', 'Árbol Cliente, Año, Mes y aerogenerador.',
+    page(() => import('@/pages/quality/RepairReportsPage'))),
   route('/calidad/kpi', 'quality:read', 'KPI de calidad', 'Indicadores por cliente, parque y tipo de servicio.'),
   route('/calidad/control-reparaciones', 'quality:read', 'Control de reparaciones', 'Tabla de control de calidad por reparación.'),
   route('/calidad/documentos', 'quality:read', 'Documentos controlados', 'Versión vigente, historial y descarga.'),

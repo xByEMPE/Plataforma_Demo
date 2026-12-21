@@ -12,12 +12,12 @@ import * as F from '@/data/fixtures/repairReview.fixture';
 
 // MOCKUP: aprobar/rechazar cambian solo el estado local. Al conectar la base, esto será el RPC de revisión de calidad.
 const STATUS_LABEL = { ENVIADO_A_CALIDAD: 'Pendiente de revisión', APROBADO: 'Aprobado', RECHAZADO: 'Rechazado' };
-const PROCESS_PHOTO_TYPE = 2; // tipo «proceso»; las fotos de llegada (tipo 1) nunca se mezclan
+const PROCESS_PHOTO_TYPES = [1, 2, 3, 4]; // evidencia de proceso; los tipos 5–10 (llegada/evaluación previa) nunca se mezclan
 const MIN_REASON = 10;
 
-/** Fotos de un proceso: mismo daño Y mismo tipo de foto, solo activas. */
-export const photosForRun = (photos, run, photoTypeId = PROCESS_PHOTO_TYPE) =>
-  photos.filter((p) => p.is_active && p.damage_id === run.damage_id && p.photo_type_id === photoTypeId && p.process_id === run.process_id);
+/** Fotos de un proceso: activas, mismo daño, mismo proceso y tipo de evidencia de proceso (1–4). */
+export const photosForRun = (photos, run, photoTypeIds = PROCESS_PHOTO_TYPES) =>
+  photos.filter((p) => p.is_active && p.damage_id === run.damage_id && p.process_id === run.process_id && photoTypeIds.includes(p.photo_type_id));
 
 const Pill = ({ children }) => (
   <span className="inline-block rounded-full border border-line-subtle px-2 py-0.5 text-xs font-semibold">{children}</span>
@@ -89,7 +89,7 @@ const RunCard = ({ run, canReview, onApprove, onReject }) => {
 };
 
 /** Operaciones › Revisión de reparaciones (MOCKUP con datos de muestra y acciones locales). */
-const RepairReviewPage = ({ state = 'ready', runs: initialRuns = F.PROCESS_RUNS, canReview: canReviewProp }) => {
+const RepairReviewPage = ({ state = 'ready', runs: initialRuns = F.PROCESS_RUNS, canReview: canReviewProp, embedded = false }) => {
   useTranslation();
   const perms = useOptionalPermissions();
   // Solo quien tiene repair_reviews:approve ve las acciones (el cliente solo lee lo publicado).
@@ -108,14 +108,24 @@ const RepairReviewPage = ({ state = 'ready', runs: initialRuns = F.PROCESS_RUNS,
   ));
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6 p-4 text-ink sm:p-8">
-      <OfflineBanner />
-      <PageHeader
-        icon={<ClipboardCheck size={24} />}
-        overline={tx('Operaciones')}
-        title={tx('Revisión de reparaciones')}
-        description={tx('Datos de muestra: aprobar y rechazar no se guardan todavía.')}
-      />
+    <div className={embedded ? 'space-y-6 text-ink' : 'mx-auto max-w-5xl space-y-6 p-4 text-ink sm:p-8'}>
+      {embedded ? (
+        // Dentro de «Reportes de reparación» (Calidad): la página ya tiene su h1, aquí solo el título de la cola
+        <div>
+          <h2 className="text-lg font-semibold">{tx('Revisión de reparaciones')}</h2>
+          <p className="text-sm text-ink-muted">{tx('Datos de muestra: aprobar y rechazar no se guardan todavía.')}</p>
+        </div>
+      ) : (
+        <>
+          <OfflineBanner />
+          <PageHeader
+            icon={<ClipboardCheck size={24} />}
+            overline={tx('Operaciones')}
+            title={tx('Revisión de reparaciones')}
+            description={tx('Datos de muestra: aprobar y rechazar no se guardan todavía.')}
+          />
+        </>
+      )}
       <div className="space-y-4">{body}</div>
     </div>
   );

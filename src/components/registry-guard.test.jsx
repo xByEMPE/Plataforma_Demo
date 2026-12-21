@@ -33,7 +33,8 @@ const renderAt = (path) =>
     </MemoryRouter>,
   );
 
-const perms = (registries, extra = {}) => ({ loading: false, registriesLoading: false, registries, ...extra });
+// Por omisión la cuenta tiene el permiso de menú de catálogos (menu:catalogs)
+const perms = (registries, extra = {}) => ({ loading: false, registriesLoading: false, registries, can: () => true, ...extra });
 const HR = ['cliente', 'rh', 'vehiculos'];
 const AVISO = /No tienes acceso a ese módulo|You do not have access to that module/;
 
@@ -55,6 +56,19 @@ describe('RegistryGuard', () => {
     expect(screen.getByTestId('vista')).toHaveTextContent('cliente'); // aterrizaje de hr
     expect(mocks.toast).toHaveBeenCalledTimes(1);
     expect(mocks.toast).toHaveBeenCalledWith({ title: expect.stringMatching(AVISO) });
+  });
+
+  it('sin menu:catalogs aterriza solo en un registro que puede abrir («rh»), nunca en un catálogo bloqueado', () => {
+    mocks.perms = perms(HR, { can: (p) => p !== 'menu:catalogs' });
+    renderAt('/centro-admin/indicadores');
+    expect(screen.getByTestId('vista')).toHaveTextContent('rh');
+  });
+
+  it('sin menu:catalogs y sin «rh»: va a «/»', () => {
+    mocks.perms = perms(['cliente', 'vehiculos'], { can: () => false });
+    renderAt('/centro-admin/indicadores');
+    expect(screen.queryByTestId('vista')).toBeNull();
+    expect(screen.getByTestId('where')).toHaveTextContent(/^\/$/);
   });
 
   it('id inexistente: se trata como prohibido', () => {

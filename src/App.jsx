@@ -57,6 +57,14 @@ const HomeRoute = () => {
   return home === '/' ? <MyPanelPage /> : <Navigate to={home} replace />;
 };
 
+// Enlaces viejos a /progress: a Proyectos; si el rol efectivo no ve Proyectos, a su inicio (nunca un 403 por un marcador).
+// Va dentro de PermissionGuard: no decide hasta tener el rol.
+const ProgressRedirect = () => {
+  const { effectiveRoleKey, can } = usePermissions();
+  const to = can(SECTION_PERMISSIONS.proyectos) ? '/operaciones/proyectos' : homePathFor(effectiveRoleKey);
+  return <Navigate to={to} replace />;
+};
+
 // Con la sesión ya lista, el contexto de permisos vuelve a pedir rol, permisos y registros (si arrancó antes, el menú
 // quedaba solo con «Mi panel» hasta recargar). Antes, si la sesión guardada es de un usuario que ya no existe, se cierra.
 const refreshRoleWhenSessionReady = () => {
@@ -253,7 +261,11 @@ const App = () => {
               state.selectedProject) llegan ahí */}
           <Route
             path="/progress"
-            element={isAuthenticated ? <Navigate to="/operaciones/proyectos" replace /> : <Navigate to="/login" />}
+            element={isAuthenticated ? (
+              <PermissionGuard>
+                <ProgressRedirect />
+              </PermissionGuard>
+            ) : <Navigate to="/login" />}
           />
           {/* Captura LPS y editor de reportes: cualquier cuenta de personal (los técnicos asignados trabajan ahí y la base
               filtra lo que ven) */}

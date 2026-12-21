@@ -57,6 +57,7 @@ const FILES = [
   'src/pages/admin/CollaboratorsByPositionSection.jsx',
   'src/pages/operations/reports/DailyReportsPage.jsx',
   'src/pages/operations/review/RepairReviewPage.jsx',
+  'src/pages/quality/RepairReportsPage.jsx',
 ];
 
 // Textos que llegan a tx() desde constantes (no como literal directo en la llamada).
