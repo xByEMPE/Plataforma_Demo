@@ -46,7 +46,7 @@ const ProjectDetailPage = () => {
   useTranslation();
   const { id, tab } = useParams();
   const navigate = useNavigate();
-  const { can } = usePermissions();
+  const { can, isClient } = usePermissions();
   const [state, setState] = useState({ status: 'loading', project: null, error: '' });
   const [progress, setProgress] = useState(null);
 
@@ -79,7 +79,8 @@ const ProjectDetailPage = () => {
     );
   }
 
-  const tabs = project ? TABS.filter((t) => !t.onlyPalas || project.line === 'Palas') : [];
+  // El cliente solo tiene Información: cualquier otra pestaña de la URL cae ahí.
+  const tabs = !project ? [] : isClient ? TABS.filter((t) => t.id === 'info') : TABS.filter((t) => !t.onlyPalas || project.line === 'Palas');
   const active = tabs.some((t) => t.id === tab) ? tab : 'info';
   const life = project?.lifecycle;
 
@@ -136,7 +137,7 @@ const ProjectDetailPage = () => {
           tabs={tabs.map((t) => ({ id: t.id, label: tx(t.label) }))}
           activeTab={active}
           onTab={(next) => navigate(`/operaciones/proyectos/${project.id}/${next}`)}
-          aside={<ProjectAside project={project} progress={progress} />}
+          aside={<ProjectAside project={project} progress={progress} showTeam={!isClient} />}
         >
           {active === 'info' ? <ProjectInfoTab project={project} /> : <ProjectPendingTab tab={active} />}
         </DetailTemplate>

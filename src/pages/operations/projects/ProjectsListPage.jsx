@@ -25,10 +25,11 @@ const DEBOUNCE_MS = 300;
  */
 const ProjectsListPage = () => {
   useTranslation();
-  const { effectiveRoleKey, can } = usePermissions();
+  const { effectiveRoleKey, can, isClient } = usePermissions();
   const lock = LINE_LOCK[effectiveRoleKey];
   const own = OWN_ROLES.includes(effectiveRoleKey);
-  const canWrite = can('projects:write');
+  // El cliente (rol efectivo) nunca crea proyectos ni ve quién los atiende.
+  const canWrite = can('projects:write') && !isClient;
 
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
@@ -202,6 +203,7 @@ const ProjectsListPage = () => {
           ownerEmail={own ? ownerEmail || undefined : undefined}
           enabled={!own || ownerEmail !== undefined}
           own={own}
+          showTechnicians={!isClient}
           collapsed={Boolean(collapsed[group])}
           onToggle={() => setCollapsed((c) => ({ ...c, [group]: !c[group] }))}
           page={page}

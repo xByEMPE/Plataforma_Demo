@@ -102,6 +102,109 @@ describe('ProjectsListPage: filtros Cliente y Año', () => {
   });
 });
 
+describe('ProjectsListPage: avance por proyecto', () => {
+  const rowOf = async (code) => (await screen.findByText(code)).closest('tr');
+  const progressCalls = () => mocks.repo.getProjectProgress.mock.calls.map((c) => c[0]);
+
+  it('cada proyecto muestra su avance: columna Avance, «75%», «3 de 4» y barra accesible', async () => {
+    mocks.repo.getProjectProgress.mockImplementation(async (ids) =>
+      Object.fromEntries(ids.map((id) => [id, id === 'p1' ? { done: 3, total: 4, unit: 'reparación', pct: 75 } : null])));
+    setup();
+    const row = await rowOf('PE-0821-26');
+    expect(await within(row).findByText('75%')).toBeInTheDocument();
+    expect(within(row).getByText('3 de 4')).toBeInTheDocument();
+    const bar = within(row).getByRole('progressbar');
+    expect(bar).toHaveAttribute('aria-valuenow', '75');
+    expect(bar).toHaveAttribute('aria-valuemin', '0');
+    expect(bar).toHaveAttribute('aria-valuemax', '100');
+    expect(within(section('Activos')).getAllByRole('columnheader').map((h) => h.textContent)).toContain('Avance');
+  });
+
+  it('sin avance (null, total 0 con pct null, mantenimiento sin entrada) → «Sin avance registrado», nunca 0% ni NaN', async () => {
+    mocks.repo.listProjects.mockImplementation(async ({ group }) => (group === 'activos'
+      ? {
+        rows: [
+          mk({ id: 'a', code: 'PE-0001-26' }),
+          mk({ id: 'b', code: 'PE-0002-26' }),
+          mk({ id: 'm', code: 'PE-0003-26', line: 'Mantenimiento', serviceName: 'Mantenimiento preventivo' }),
+        ],
+        total: 3,
+      }
+      : { rows: [], total: 0 }));
+    mocks.repo.getProjectProgress.mockResolvedValue({ a: null, b: { done: 0, total: 0, unit: 'reparación', pct: null } });
+    setup();
+    for (const code of ['PE-0001-26', 'PE-0002-26', 'PE-0003-26']) {
+      const row = await rowOf(code);
+      expect(await within(row).findByText('Sin avance registrado')).toBeInTheDocument();
+      expect(within(row).queryByRole('progressbar')).toBeNull();
+    }
+    const text = section('Activos').textContent;
+    expect(text).not.toMatch(/\b0%/);
+    expect(text).not.toMatch(/NaN/);
+  });
+
+  it('mientras llega el avance muestra un marcador neutro, no 0%', async () => {
+    mocks.repo.getProjectProgress.mockImplementation(() => new Promise(() => {}));
+    setup();
+    const row = await rowOf('PE-0821-26');
+    expect(within(row).getByText('Cargando avance')).toBeInTheDocument();
+    expect(within(row).queryByText(/0%/)).toBeNull();
+    expect(within(row).queryByText('Sin avance registrado')).toBeNull();
+  });
+
+  it('una sola llamada por grupo, con los ids de su página', async () => {
+    setup();
+    await screen.findByText('PE-0821-26');
+    await screen.findByText('SLV-2024-117');
+    await waitFor(() => expect(progressCalls()).toHaveLength(3));
+    expect(progressCalls()).toEqual(expect.arrayContaining([['p1', 'p2'], ['p3'], ['p4']]));
+    // re-render sin cambio de ids (colapsar y abrir) no vuelve a pedir
+    const btn = screen.getByRole('button', { name: /Planeados/ });
+    fireEvent.click(btn);
+    fireEvent.click(btn);
+    await screen.findByText('PE-0829-26');
+    expect(progressCalls()).toHaveLength(3);
+  });
+
+  it('al cambiar de página (ids nuevos) vuelve a pedir el avance', async () => {
+    mocks.repo.listProjects.mockImplementation(async ({ group, page }) => {
+      if (group !== 'concluidos') return { rows: [], total: 0 };
+      return { rows: [mk({ id: page === 1 ? 'c1' : 'c2', code: page === 1 ? 'PE-0101-25' : 'PE-0102-25' })], total: 60 };
+    });
+    setup();
+    const concl = await screen.findByRole('region', { name: /Concluidos/ });
+    await within(concl).findByText('PE-0101-25');
+    fireEvent.click(within(concl).getByRole('button', { name: 'Página siguiente' }));
+    await within(concl).findByText('PE-0102-25');
+    await waitFor(() => expect(progressCalls()).toContainEqual(['c2']));
+    expect(progressCalls().filter((ids) => ids.includes('c1'))).toHaveLength(1);
+  });
+
+  it('un error al pedir el avance no rompe la lista: cada celda dice «Sin avance registrado» y se registra', async () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    mocks.repo.getProjectProgress.mockRejectedValue(new Error('rpc caída'));
+    setup();
+    const row = await rowOf('PE-0821-26');
+    expect(await within(row).findByText('Sin avance registrado')).toBeInTheDocument();
+    expect(screen.queryAllByRole('alert')).toHaveLength(0);
+    expect(spy).toHaveBeenCalled();
+    spy.mockRestore();
+  });
+});
+
+describe('ProjectsListPage: vista del cliente', () => {
+  it('sin botón Nuevo proyecto, sin columna Técnicos ni nombres de técnicos (aunque el permiso diga que sí)', async () => {
+    setup('client', true);
+    await screen.findByText('PE-0821-26');
+    expect(screen.queryByRole('link', { name: /Nuevo proyecto/ })).toBeNull();
+    const heads = within(section('Activos')).getAllByRole('columnheader').map((h) => h.textContent);
+    expect(heads).not.toContain('Técnicos');
+    expect(heads).toContain('Avance');
+    expect(document.body.innerHTML).not.toContain('Daniel Cruz');
+    expect(screen.queryByText('Sin asignar')).toBeNull();
+  });
+});
+
 describe('ProjectsListPage', () => {
   it('muestra el total real y agrupa en Activos, Planeados y Concluidos', async () => {
     setup();
@@ -124,7 +227,7 @@ describe('ProjectsListPage', () => {
     setup();
     await screen.findByText('PE-0821-26');
     const heads = within(section('Activos')).getAllByRole('columnheader').map((h) => h.textContent);
-    expect(heads).toEqual(['Código', 'Proyecto', 'Cliente', 'Línea', 'Estado', 'Técnicos', 'Horas ayer · semana', 'Abrir']);
+    expect(heads).toEqual(['Código', 'Proyecto', 'Cliente', 'Línea', 'Estado', 'Avance', 'Técnicos', 'Horas ayer · semana', 'Abrir']);
     within(section('Activos')).getAllByRole('columnheader').forEach((h) => expect(h).toHaveAttribute('scope', 'col'));
   });
 

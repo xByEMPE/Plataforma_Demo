@@ -62,6 +62,43 @@ describe('botón Editar', () => {
   });
 });
 
+describe('vista del cliente', () => {
+  const TEAM_NAMES = ['Ricardo Méndez', 'Ana Vega', 'Luis Ortega', 'Daniel Cruz', 'Sofía Ramos'];
+  beforeEach(() => {
+    mocks.ctx = { loading: false, isClient: true, can: () => true };
+    mocks.repo.getProject.mockResolvedValue(project({
+      status: 'en_ejecucion',
+      team: { supervisor: { id: 's', name: 'Ricardo Méndez' }, planner: { id: 'p', name: 'Ana Vega' }, coordinator: { id: 'c', name: 'Luis Ortega' } },
+    }));
+  });
+
+  it('con enlace directo a /diarios ve solo la pestaña Información y su contenido', async () => {
+    renderAt(`/operaciones/proyectos/${ID}/diarios`);
+    const panel = await screen.findByRole('tabpanel');
+    const tabs = screen.getAllByRole('tab');
+    expect(tabs).toHaveLength(1);
+    expect(tabs[0]).toHaveTextContent('Información');
+    expect(tabs[0]).toHaveAttribute('aria-selected', 'true');
+    expect(within(panel).getByText('San Fernando, Tamaulipas')).toBeInTheDocument();
+    expect(screen.queryByText(/se está desarrollando/)).toBeNull();
+  });
+
+  it.each(['diarios', 'semanal', 'docs', 'plan', 'insp', 'info'])('en /%s no aparece ningún nombre del equipo', async (tab) => {
+    renderAt(`/operaciones/proyectos/${ID}/${tab}`);
+    await screen.findByRole('tabpanel');
+    TEAM_NAMES.forEach((name) => expect(document.body.innerHTML).not.toContain(name));
+    expect(screen.queryByText('Equipo')).toBeNull();
+    expect(screen.queryByText('Técnicos')).toBeNull();
+  });
+
+  it('el cliente sigue viendo el avance del proyecto', async () => {
+    mocks.repo.getProjectProgress.mockResolvedValue({ [ID]: { done: 3, total: 4, unit: 'reparación', pct: 75 } });
+    renderAt(`/operaciones/proyectos/${ID}`);
+    const aside = await screen.findByRole('complementary');
+    await waitFor(() => expect(within(aside).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '75'));
+  });
+});
+
 describe('ProjectDetailPage', () => {
   it('muestra código, nombre, línea, estado y el ciclo de vida del proyecto', async () => {
     renderAt(`/operaciones/proyectos/${ID}`);

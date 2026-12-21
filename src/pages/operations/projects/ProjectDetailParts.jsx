@@ -71,8 +71,11 @@ const Person = ({ role, person }) => (
   </div>
 );
 
-/** Panel lateral: avance (real solo para reparaciones) y equipo. */
-export const ProjectAside = ({ project, progress }) => {
+/**
+ * Panel lateral: avance (real solo para reparaciones) y equipo. `showTeam=false` (vista del cliente) quita la tarjeta
+ * Equipo: ni supervisor, planner, coordinador ni técnicos.
+ */
+export const ProjectAside = ({ project, progress, showTeam = true }) => {
   useTranslation();
   return (
     <div className="flex flex-col gap-4">
@@ -89,21 +92,23 @@ export const ProjectAside = ({ project, progress }) => {
           <p className="text-sm text-ink-muted">{tx('Avance: En desarrollo para este tipo de proyecto.')}</p>
         )}
       </BentoCard>
-      <BentoCard flat className="p-4">
-        <h2 className="mb-1 text-xs font-bold uppercase tracking-wider text-ink-muted">{tx('Equipo')}</h2>
-        <Person role="Supervisor" person={project.team.supervisor} />
-        <Person role="Planner" person={project.team.planner} />
-        <Person role="Coordinador" person={project.team.coordinator} />
-        <div className="pt-3">
-          <p className="mb-2 text-sm text-ink-muted">{tx('Técnicos')}</p>
-          <AvatarStack people={project.technicians} max={8} />
-          <ul className="mt-2 flex flex-col gap-0.5 text-sm text-ink">
-            {project.technicians.map((t) => (
-              <li key={t.id}>{t.name}</li>
-            ))}
-          </ul>
-        </div>
-      </BentoCard>
+      {showTeam ? (
+        <BentoCard flat className="p-4">
+          <h2 className="mb-1 text-xs font-bold uppercase tracking-wider text-ink-muted">{tx('Equipo')}</h2>
+          <Person role="Supervisor" person={project.team.supervisor} />
+          <Person role="Planner" person={project.team.planner} />
+          <Person role="Coordinador" person={project.team.coordinator} />
+          <div className="pt-3">
+            <p className="mb-2 text-sm text-ink-muted">{tx('Técnicos')}</p>
+            <AvatarStack people={project.technicians} max={8} />
+            <ul className="mt-2 flex flex-col gap-0.5 text-sm text-ink">
+              {project.technicians.map((t) => (
+                <li key={t.id}>{t.name}</li>
+              ))}
+            </ul>
+          </div>
+        </BentoCard>
+      ) : null}
     </div>
   );
 };

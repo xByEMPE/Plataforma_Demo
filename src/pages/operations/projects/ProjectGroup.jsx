@@ -16,6 +16,8 @@ import { TH } from '@/pages/admin/adminStyles';
 import { FOCUS_RING } from '@/lib/classes';
 import { cn } from '@/lib/utils';
 import { useProjectList } from './useProjectList';
+import { useProjectsProgress } from './useProjectsProgress';
+import ProgressCell from './ProgressCell';
 import { noteFor } from './projectView';
 
 const EMPTY_TEXT = Object.freeze({
@@ -24,8 +26,9 @@ const EMPTY_TEXT = Object.freeze({
   concluidos: 'No hay proyectos concluidos.',
 });
 const TITLE = Object.freeze({ activos: 'Activos', planeados: 'Planeados', concluidos: 'Concluidos' });
+const COLUMNS = Object.freeze(['Código', 'Proyecto', 'Cliente', 'Línea', 'Estado', 'Avance', 'Técnicos', 'Horas ayer · semana']);
 
-const ProjectRow = ({ row }) => {
+const ProjectRow = ({ row, progress, progressLoading, showTechnicians }) => {
   const note = noteFor(row);
   const navigate = useNavigate();
   const to = `/operaciones/proyectos/${row.id}`;
@@ -63,8 +66,13 @@ const ProjectRow = ({ row }) => {
         {note ? <p className="mt-1 text-xs text-ink-muted">{note}</p> : null}
       </td>
       <td className="px-4 py-3">
-        <AvatarStack people={row.technicians} />
+        <ProgressCell value={progress} loading={progressLoading} />
       </td>
+      {showTechnicians ? (
+        <td className="px-4 py-3">
+          <AvatarStack people={row.technicians} />
+        </td>
+      ) : null}
       <td className="whitespace-nowrap px-4 py-3 text-sm text-ink-muted" title={tx('Sin datos todavía')}>
         —
       </td>
@@ -80,11 +88,12 @@ const ProjectRow = ({ row }) => {
  * consulta por su cuenta; Concluidos se pagina.
  * @param {{
  *   group: 'activos'|'planeados'|'concluidos', line?: string, search?: string, clientId?: string, year?: number, ownerEmail?: string, enabled?: boolean,
- *   collapsed: boolean, onToggle: () => void, own?: boolean,
+ *   collapsed: boolean, onToggle: () => void, own?: boolean, showTechnicians?: boolean,
  *   page?: number, pageSize?: number, onPage?: (p: number) => void, onPageSize?: (n: number) => void
  * }} props
+ * `showTechnicians=false` (vista del cliente) quita la columna Técnicos y sus nombres.
  */
-const ProjectGroup = ({ group, line, search, clientId, year, ownerEmail, enabled = true, collapsed, onToggle, own = false, page = 1, pageSize = 100, onPage, onPageSize }) => {
+const ProjectGroup = ({ group, line, search, clientId, year, ownerEmail, enabled = true, collapsed, onToggle, own = false, showTechnicians = true, page = 1, pageSize = 100, onPage, onPageSize }) => {
   useTranslation();
   const headingId = useId();
   const paged = group === 'concluidos';
@@ -92,6 +101,9 @@ const ProjectGroup = ({ group, line, search, clientId, year, ownerEmail, enabled
     { group, line, search: search || undefined, clientId: clientId || undefined, year: year || undefined, ownerEmail, page: paged ? page : 1, pageSize },
     enabled,
   );
+  // Una consulta de avance por grupo con los ids de la página visible (se repite solo si cambian los ids)
+  const { progress, loading: progressLoading } = useProjectsProgress(rows.map((r) => r.id));
+  const columns = showTechnicians ? COLUMNS : COLUMNS.filter((c) => c !== 'Técnicos');
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
   // Página fuera de rango (p. ej. tras filtrar): vuelve a la última que existe.
@@ -132,7 +144,7 @@ const ProjectGroup = ({ group, line, search, clientId, year, ownerEmail, enabled
               <table className="min-w-full">
                 <thead>
                   <tr className="border-b border-line-subtle">
-                    {['Código', 'Proyecto', 'Cliente', 'Línea', 'Estado', 'Técnicos', 'Horas ayer · semana'].map((h) => (
+                    {columns.map((h) => (
                       <th key={h} scope="col" className={TH}>
                         {tx(h)}
                       </th>
@@ -142,7 +154,13 @@ const ProjectGroup = ({ group, line, search, clientId, year, ownerEmail, enabled
                 </thead>
                 <tbody>
                   {rows.map((row) => (
-                    <ProjectRow key={row.id} row={row} />
+                    <ProjectRow
+                      key={row.id}
+                      row={row}
+                      progress={progress[row.id]}
+                      progressLoading={progressLoading}
+                      showTechnicians={showTechnicians}
+                    />
                   ))}
                 </tbody>
               </table>

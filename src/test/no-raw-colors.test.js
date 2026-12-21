@@ -38,6 +38,8 @@ const MIGRATED_FILES = [
   'pages/ReportViewerPage.jsx',
   'components/Header.jsx',
   'components/DeleteProjectDialog.jsx',
+  'pages/operations/projects/ProgressCell.jsx',
+  'pages/operations/projects/ProjectGroup.jsx',
   'components/projects/formKit.jsx',
   'components/reportViewer/viewerKit.jsx',
   'components/reportViewer/ImageCarousel.jsx',
