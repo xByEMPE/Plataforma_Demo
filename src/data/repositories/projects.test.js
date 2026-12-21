@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { getProjectsRepository } from './projectsRepository';
+import { isProjectLocked } from './projectLifecycle';
 
 // Cliente falso encadenable: registra cada llamada y responde según la tabla consultada.
 const state = vi.hoisted(() => ({ calls: [], responses: {}, rpc: vi.fn() }));
@@ -386,5 +387,126 @@ describe('createProject', () => {
     state.responses.projects_backoffice = { data: { id: 'new-id' }, error: null };
     await repo.createProject({ ...draft, technicianIds: [] });
     expect(callsOf('project_technicians')).toHaveLength(0);
+  });
+});
+
+describe('isProjectLocked', () => {
+  it('finalizado, cancelado y rechazado están bloqueados; el resto no', () => {
+    ['finalizado', 'cancelado', 'rechazado'].forEach((s) => expect(isProjectLocked(s)).toBe(true));
+    ['planificacion', 'programado', 'en_ejecucion', 'pausado', null, undefined].forEach((s) => expect(isProjectLocked(s)).toBe(false));
+  });
+});
+
+describe('getProjectDraft', () => {
+  const ID = '11111111-1111-4111-8111-111111111111';
+
+  it('id no UUID → null sin consultar', async () => {
+    expect(await repo.getProjectDraft('no-uuid')).toBeNull();
+    expect(state.calls).toHaveLength(0);
+  });
+
+  it('proyecto inexistente → null', async () => {
+    state.responses.projects_backoffice = { data: null, error: null };
+    expect(await repo.getProjectDraft(ID)).toBeNull();
+  });
+
+  it('devuelve el proyecto como borrador del asistente, con técnicos activos, código y estado', async () => {
+    state.responses.projects_backoffice = {
+      data: {
+        id: ID, code: 'PE-0163-26', status: 'programado', service_id: 's1', wind_farm_id: 'f1', start_date: '2026-12-01', end_date: '2027-01-15',
+        turbines_planned_norm: 12, turbines_involved: null, supervisor_id: 'sup', planner_id: 'pl', coordinator_id: null,
+        technicians: [{ collaborator_id: 't1', is_active: true }, { collaborator_id: 't2', is_active: false }, { collaborator_id: 't3', is_active: null }],
+      },
+      error: null,
+    };
+    expect(await repo.getProjectDraft(ID)).toEqual({
+      step: 'service', serviceId: 's1', parkId: 'f1', startDate: '2026-12-01', endDate: '2027-01-15', turbines: '12',
+      supervisorId: 'sup', plannerId: 'pl', coordinatorId: '', technicianIds: ['t1', 't3'], status: 'programado', code: 'PE-0163-26',
+    });
+  });
+
+  it('campos nulos quedan vacíos (no "null")', async () => {
+    state.responses.projects_backoffice = { data: { id: ID, code: null, status: 'planificacion', technicians: null }, error: null };
+    expect(await repo.getProjectDraft(ID)).toMatchObject({ serviceId: '', parkId: '', startDate: '', turbines: '', technicianIds: [], code: '—' });
+  });
+});
+
+describe('updateProject', () => {
+  const ID = '11111111-1111-4111-8111-111111111111';
+  const draft = {
+    name: 'Reparación · P.E. Sierra Norte', clientId: 'cl1', windFarmId: 'f1', serviceId: 's1', supervisorId: 'sup', plannerId: 'pl',
+    coordinatorId: null, startDate: '2026-12-01', endDate: '2027-01-15', turbines: 12, technicianIds: ['b', 'c'],
+  };
+  // projects_backoffice: la lectura del estado devuelve `status`; el update devuelve la fila guardada.
+  const project = (status = 'programado') => (call) =>
+    opsOf(call, 'update').length ? { data: [{ id: ID }], error: null } : { data: { id: ID, status }, error: null };
+  const technicians = (rows) => (call) =>
+    opsOf(call, 'update').length || opsOf(call, 'insert').length ? { data: null, error: null } : { data: rows, error: null };
+  const updateOf = () => callsOf('projects_backoffice').find((c) => opsOf(c, 'update').length);
+
+  it('updateProject no toca aprobaciones ni código', async () => {
+    state.responses.projects_backoffice = project();
+    state.responses.project_technicians = technicians([]);
+    await repo.updateProject(ID, draft);
+    const payload = opsOf(updateOf(), 'update')[0][1];
+    expect(payload).toEqual({
+      name: 'Reparación · P.E. Sierra Norte', client_id: 'cl1', wind_farm_id: 'f1', service_id: 's1', supervisor_id: 'sup', planner_id: 'pl',
+      coordinator_id: null, start_date: '2026-12-01', end_date: '2027-01-15', turbines_planned: '12',
+    });
+    ['code', 'status', 'workflow_state', 'commercial_approved_at', 'planning_approved_at'].forEach((k) => expect(payload).not.toHaveProperty(k));
+    expect(opsOf(updateOf(), 'eq')).toContainEqual(['eq', 'id', ID]);
+  });
+
+  it('updateProject desactiva técnicos quitados e inserta los nuevos', async () => {
+    state.responses.projects_backoffice = project();
+    state.responses.project_technicians = technicians([{ collaborator_id: 'a', is_active: true }, { collaborator_id: 'b', is_active: true }]);
+    await repo.updateProject(ID, draft);
+    const writes = callsOf('project_technicians').filter((c) => opsOf(c, 'update').length || opsOf(c, 'insert').length);
+    const off = writes.find((c) => opsOf(c, 'update')[0]?.[1]?.is_active === false);
+    expect(opsOf(off, 'eq')).toContainEqual(['eq', 'project_id', ID]);
+    expect(opsOf(off, 'in')).toContainEqual(['in', 'collaborator_id', ['a']]);
+    const ins = writes.find((c) => opsOf(c, 'insert').length);
+    expect(opsOf(ins, 'insert')[0][1]).toEqual([{ project_id: ID, collaborator_id: 'c' }]);
+    expect(writes.find((c) => opsOf(c, 'update')[0]?.[1]?.is_active === true)).toBeUndefined(); // b intacto
+    expect(writes).toHaveLength(2);
+  });
+
+  it('updateProject reactiva a un técnico que estuvo en el proyecto', async () => {
+    state.responses.projects_backoffice = project();
+    state.responses.project_technicians = technicians([{ collaborator_id: 'b', is_active: true }, { collaborator_id: 'c', is_active: false }]);
+    await repo.updateProject(ID, draft);
+    const writes = callsOf('project_technicians').filter((c) => opsOf(c, 'update').length || opsOf(c, 'insert').length);
+    expect(writes).toHaveLength(1);
+    expect(opsOf(writes[0], 'update')[0][1]).toEqual({ is_active: true });
+    expect(opsOf(writes[0], 'in')).toContainEqual(['in', 'collaborator_id', ['c']]);
+  });
+
+  it('updateProject rechaza un proyecto finalizado', async () => {
+    state.responses.projects_backoffice = project('finalizado');
+    await expect(repo.updateProject(ID, draft)).rejects.toThrow('Proyecto concluido: no se puede editar');
+    expect(updateOf()).toBeUndefined();
+    expect(callsOf('project_technicians')).toHaveLength(0);
+  });
+
+  it('el update solo aplica si el proyecto sigue sin concluir; si no guarda ninguna fila, falla', async () => {
+    state.responses.projects_backoffice = (call) =>
+      opsOf(call, 'update').length ? { data: [], error: null } : { data: { id: ID, status: 'programado' }, error: null };
+    await expect(repo.updateProject(ID, draft)).rejects.toThrow(/No se pudo guardar/);
+    expect(opsOf(updateOf(), 'not')).toContainEqual(['not', 'status', 'in', '(finalizado,cancelado,rechazado)']);
+    expect(callsOf('project_technicians')).toHaveLength(0);
+  });
+
+  it('proyecto inexistente o id inválido se rechaza sin actualizar', async () => {
+    state.responses.projects_backoffice = { data: null, error: null };
+    await expect(repo.updateProject(ID, draft)).rejects.toThrow(/No encontramos este proyecto/);
+    await expect(repo.updateProject('no-uuid', draft)).rejects.toThrow(/No encontramos este proyecto/);
+    expect(updateOf()).toBeUndefined();
+  });
+
+  it('un error al guardar técnicos se propaga', async () => {
+    state.responses.projects_backoffice = project();
+    state.responses.project_technicians = (call) =>
+      opsOf(call, 'insert').length ? { data: null, error: { message: 'violates foreign key' } } : { data: [], error: null };
+    await expect(repo.updateProject(ID, draft)).rejects.toThrow(/foreign key/);
   });
 });

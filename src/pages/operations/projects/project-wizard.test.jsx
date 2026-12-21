@@ -6,12 +6,20 @@ import '@/i18n/i18n';
 import ProjectWizardPage from './ProjectWizardPage';
 import { INITIAL_DRAFT, validateStep, avanceUnit } from './projectWizardLogic';
 
+import { nextProjectCode } from '@/data/repositories/projectCode';
+
 const mocks = vi.hoisted(() => ({
   repo: {
     listServices: vi.fn(), listParks: vi.fn(), listCollaborators: vi.fn(), listCodesForYear: vi.fn(), createProject: vi.fn(),
+    getProjectDraft: vi.fn(), updateProject: vi.fn(),
   },
 }));
 vi.mock('@/data/repositories/projectsRepository', () => ({ getProjectsRepository: () => mocks.repo }));
+// nextProjectCode real, espiado: en edición nunca se recalcula el código.
+vi.mock('@/data/repositories/projectCode', async (importOriginal) => {
+  const actual = await importOriginal();
+  return { ...actual, nextProjectCode: vi.fn(actual.nextProjectCode) };
+});
 
 const YY = String(new Date().getFullYear() % 100).padStart(2, '0'); // el código usa el año en curso
 const SERVICES = [
@@ -66,6 +74,7 @@ beforeEach(() => {
   mocks.repo.listCollaborators.mockResolvedValue(PEOPLE);
   mocks.repo.listCodesForYear.mockResolvedValue([`PE-162-${YY}`, `PE-160-${YY}`]);
   mocks.repo.createProject.mockResolvedValue('new-id');
+  vi.mocked(nextProjectCode).mockClear();
 });
 afterEach(() => localStorage.clear());
 
@@ -282,6 +291,111 @@ describe('ProjectWizardPage', () => {
       await waitFor(() => expect(mocks.repo.createProject).toHaveBeenCalledTimes(1));
       await act(async () => resolve('new-id'));
       expect(mocks.repo.createProject).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('modo edición', () => {
+    const PID = '11111111-1111-4111-8111-111111111111';
+    const EDIT_KEY = `vnd-draft:project-wizard-edit:${PID}`;
+    const EDIT_DRAFT = {
+      step: 'service', serviceId: 's-rep', parkId: 'f1', startDate: '2026-12-01', endDate: '2027-01-15', turbines: '12',
+      supervisorId: 'c1', plannerId: 'c2', coordinatorId: '', technicianIds: ['c3'], status: 'programado', code: 'PE-0150-26',
+    };
+    const renderEdit = () =>
+      render(
+        <MemoryRouter initialEntries={[`/operaciones/proyectos/${PID}/editar`]}>
+          <Routes>
+            <Route path="/operaciones/proyectos/:id/editar" element={<ProjectWizardPage mode="edit" />} />
+            <Route path="/operaciones/proyectos/:id" element={<p>detalle del proyecto</p>} />
+          </Routes>
+        </MemoryRouter>,
+      );
+
+    beforeEach(() => {
+      mocks.repo.getProjectDraft.mockResolvedValue(EDIT_DRAFT);
+      mocks.repo.updateProject.mockResolvedValue(undefined);
+    });
+
+    it('modo edición llega lleno y guarda con updateProject', async () => {
+      renderEdit();
+      expect(await screen.findByLabelText('Servicio')).toHaveValue('s-rep');
+      expect(screen.getByRole('heading', { level: 1, name: 'Editar proyecto' })).toBeInTheDocument();
+      expect(within(screen.getByRole('complementary')).getByText('PE-0150-26')).toBeInTheDocument();
+      expect(mocks.repo.getProjectDraft).toHaveBeenCalledWith(PID);
+      next();
+      expect(screen.getByLabelText('Parque')).toHaveValue('f1');
+      next();
+      expect(screen.getByLabelText('Fecha de inicio')).toHaveValue('2026-12-01');
+      expect(screen.getByLabelText('Aerogeneradores asignados')).toHaveValue(12);
+      next();
+      expect(screen.getByLabelText('Supervisor')).toHaveValue('c1');
+      expect(screen.getByRole('checkbox', { name: 'Daniel Cruz' })).toBeChecked();
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Daniel Cruz' }));
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Sofía Ramos' }));
+      expect(screen.queryByRole('button', { name: 'Enviar a planeación' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+      expect(await screen.findByText('detalle del proyecto')).toBeInTheDocument();
+      expect(mocks.repo.updateProject).toHaveBeenCalledWith(PID, {
+        name: 'Reparación de palas · P.E. Sierra Norte', clientId: 'cl1', windFarmId: 'f1', serviceId: 's-rep', supervisorId: 'c1',
+        plannerId: 'c2', coordinatorId: null, startDate: '2026-12-01', endDate: '2027-01-15', turbines: 12, technicianIds: ['c4'],
+      });
+      expect(mocks.repo.createProject).not.toHaveBeenCalled();
+      expect(mocks.repo.listCodesForYear).not.toHaveBeenCalled();
+      expect(nextProjectCode).not.toHaveBeenCalled();
+      expect(localStorage.getItem(EDIT_KEY)).toBeNull();
+    });
+
+    it('proyecto concluido por URL directa', async () => {
+      mocks.repo.getProjectDraft.mockResolvedValue({ ...EDIT_DRAFT, status: 'finalizado' });
+      renderEdit();
+      expect(await screen.findByText('Este proyecto está concluido y no se puede editar.')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Guardar cambios' })).toBeNull();
+      expect(screen.queryByLabelText('Servicio')).toBeNull();
+      expect(screen.getByRole('link', { name: /Volver al proyecto/ })).toHaveAttribute('href', `/operaciones/proyectos/${PID}`);
+    });
+
+    it('proyecto inexistente: "no encontrado", nunca un asistente vacío', async () => {
+      mocks.repo.getProjectDraft.mockResolvedValue(null);
+      renderEdit();
+      expect(await screen.findByText('No encontramos este proyecto.')).toBeInTheDocument();
+      expect(screen.queryByLabelText('Servicio')).toBeNull();
+    });
+
+    it('error al leer el proyecto: banner con Reintentar, sin asistente vacío', async () => {
+      mocks.repo.getProjectDraft.mockRejectedValueOnce(new Error('permission denied')).mockResolvedValueOnce(EDIT_DRAFT);
+      renderEdit();
+      expect(await screen.findByRole('alert')).toHaveTextContent(/permission denied/);
+      expect(screen.queryByLabelText('Servicio')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+      expect(await screen.findByLabelText('Servicio')).toHaveValue('s-rep');
+    });
+
+    it('error de updateProject muestra el banner y no navega', async () => {
+      mocks.repo.updateProject.mockRejectedValueOnce(new Error('Proyecto concluido: no se puede editar'));
+      renderEdit();
+      await screen.findByLabelText('Servicio');
+      next();
+      next();
+      next();
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent(/Proyecto concluido/);
+      expect(screen.queryByText('detalle del proyecto')).toBeNull();
+    });
+
+    describe('autoguardado en edición', () => {
+      beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
+      afterEach(() => vi.useRealTimers());
+
+      it('usa su propia clave y no mezcla con el borrador de alta', async () => {
+        localStorage.setItem('vnd-draft:project-wizard', JSON.stringify({ version: 1, value: { ...INITIAL_DRAFT, serviceId: 's-mtto' } }));
+        renderEdit();
+        expect(await screen.findByLabelText('Servicio')).toHaveValue('s-rep');
+        next();
+        choose('Parque', 'f2');
+        await act(async () => { await vi.advanceTimersByTimeAsync(600); });
+        expect(JSON.parse(localStorage.getItem(EDIT_KEY)).value.parkId).toBe('f2');
+        expect(JSON.parse(localStorage.getItem('vnd-draft:project-wizard')).value.serviceId).toBe('s-mtto');
+      });
     });
   });
 

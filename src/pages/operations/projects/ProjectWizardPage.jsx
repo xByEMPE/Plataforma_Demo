@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { FolderKanban } from 'lucide-react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { ArrowLeft, FolderKanban } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { tx } from '@/i18n/tx';
 import { getProjectsRepository } from '@/data/repositories/projectsRepository';
+import { isProjectLocked } from '@/data/repositories/projectLifecycle';
 import { nextProjectCode } from '@/data/repositories/projectCode';
 import { useAutosaveDraft } from '@/hooks/useAutosaveDraft';
 import PageHeader from '@/components/layout/PageHeader';
@@ -13,7 +14,9 @@ import BentoCard from '@/components/ui/BentoCard';
 import PageState from '@/components/feedback/PageState';
 import Skeleton from '@/components/feedback/Skeleton';
 import OfflineBanner from '@/components/feedback/OfflineBanner';
-import { BTN_DANGER } from '@/lib/classes';
+import EmptyState from '@/components/ui/EmptyState';
+import { BTN_DANGER, FOCUS_RING } from '@/lib/classes';
+import { cn } from '@/lib/utils';
 import { INITIAL_DRAFT, WIZARD_STEPS, WIZARD_VERSION, avanceUnit, stepErrors, validateStep } from './projectWizardLogic';
 import { DatesStep, LocationStep, ServiceStep, TeamStep } from './ProjectWizardSteps';
 
@@ -26,15 +29,33 @@ const SummaryRow = ({ k, v }) => (
   </div>
 );
 
+const WizardHeader = ({ title, subtitle }) => (
+  <div className="p-4 pb-0 sm:p-6 sm:pb-0 lg:p-8 lg:pb-0">
+    <PageHeader overline={tx('Operaciones')} icon={<FolderKanban />} title={title} subtitle={subtitle} />
+    <div className="mt-4">
+      <OfflineBanner />
+    </div>
+  </div>
+);
+
+const BackLink = ({ to, children }) => (
+  <Link to={to} className={cn('inline-flex items-center gap-1.5 text-sm text-ink-muted hover:text-ink', FOCUS_RING)}>
+    <ArrowLeft size={14} aria-hidden="true" />
+    {children}
+  </Link>
+);
+
 /**
- * Nuevo proyecto: asistente de 4 pasos con autoguardado local. Los catálogos (servicios, parques, personal) salen de
- * la base; al enviar, el proyecto queda en Planeación. Recargar a mitad no pierde lo capturado.
+ * Asistente de 4 pasos con autoguardado local (alta o edición). Los catálogos (servicios, parques, personal) salen de
+ * la base. Sin `project` crea el proyecto en Planeación; con `project` ({ id, code }) guarda los cambios de ese
+ * proyecto sin tocar su código ni sus aprobaciones. Recargar a mitad no pierde lo capturado.
  */
-const ProjectWizardPage = () => {
+const WizardScreen = ({ storageKey, initialDraft, project }) => {
   useTranslation();
   const navigate = useNavigate();
   const repo = getProjectsRepository();
-  const { value: draft, setValue, savedAt, status: saveStatus, clear } = useAutosaveDraft('project-wizard', INITIAL_DRAFT, { version: WIZARD_VERSION });
+  const editing = Boolean(project);
+  const { value: draft, setValue, savedAt, status: saveStatus, clear } = useAutosaveDraft(storageKey, initialDraft, { version: WIZARD_VERSION });
   const [catalog, setCatalog] = useState({ status: 'loading', services: [], parks: [], people: [], codes: [], error: '' });
   const [submitError, setSubmitError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -43,11 +64,12 @@ const ProjectWizardPage = () => {
 
   const load = useCallback(() => {
     setCatalog((c) => ({ ...c, status: 'loading', error: '' }));
-    Promise.all([repo.listServices(), repo.listParks(), repo.listCollaborators(), repo.listCodesForYear(year)])
+    // En edición el código ya existe: no se piden los códigos del año.
+    Promise.all([repo.listServices(), repo.listParks(), repo.listCollaborators(), editing ? [] : repo.listCodesForYear(year)])
       .then(([services, parks, people, codes]) => setCatalog({ status: 'ready', services, parks, people, codes, error: '' }))
       .catch((e) => setCatalog((c) => ({ ...c, status: 'error', error: e?.message || '' })));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [year]);
+  }, [year, editing]);
   useEffect(() => load(), [load]);
 
   const set = (patch) => setValue((prev) => ({ ...prev, ...patch }));
@@ -58,7 +80,7 @@ const ProjectWizardPage = () => {
   const step = WIZARD_STEPS[stepIndex];
   const errors = useMemo(() => stepErrors(step, draft, ctx), [step, draft, service, park]); // eslint-disable-line react-hooks/exhaustive-deps
   const blocked = errors.missing.length + errors.invalid.length > 0;
-  const code = nextProjectCode(catalog.codes, year);
+  const code = editing ? project.code : nextProjectCode(catalog.codes, year);
 
   const canGoTo = (id) => {
     const target = WIZARD_STEPS.indexOf(id);
@@ -71,9 +93,7 @@ const ProjectWizardPage = () => {
     setSubmitting(true);
     setSubmitError('');
     try {
-      const freshCodes = await repo.listCodesForYear(year);
-      const id = await repo.createProject({
-        code: nextProjectCode(freshCodes, year),
+      const fields = {
         name: `${service.name} · ${park.name}`,
         clientId: park.clientId,
         windFarmId: park.id,
@@ -85,11 +105,18 @@ const ProjectWizardPage = () => {
         endDate: draft.endDate,
         turbines: Number(draft.turbines),
         technicianIds: draft.technicianIds,
-      });
+      };
+      let id = project?.id;
+      if (editing) {
+        await repo.updateProject(id, fields);
+      } else {
+        const freshCodes = await repo.listCodesForYear(year);
+        id = await repo.createProject({ code: nextProjectCode(freshCodes, year), ...fields });
+      }
       clear();
       navigate(`/operaciones/proyectos/${id}`);
     } catch (e) {
-      setSubmitError(e?.message || tx('No se pudo crear el proyecto.'));
+      setSubmitError(e?.message || (editing ? tx('No se pudo guardar el proyecto.') : tx('No se pudo crear el proyecto.')));
     } finally {
       busy.current = false;
       setSubmitting(false);
@@ -112,9 +139,9 @@ const ProjectWizardPage = () => {
         <SummaryRow k="Fechas" v={draft.startDate && draft.endDate ? `${draft.startDate} → ${draft.endDate}` : ''} />
         <SummaryRow k="Aerogeneradores" v={draft.turbines ? `${draft.turbines}${park?.turbineCount ? ` / ${park.turbineCount}` : ''}` : ''} />
         <SummaryRow k="Avance por" v={tx(avanceUnit(service))} />
-        <SummaryRow k="Estado al enviar" v={tx('Planeación')} />
+        {editing ? null : <SummaryRow k="Estado al enviar" v={tx('Planeación')} />}
       </dl>
-      <p className="mt-2 text-xs text-ink-muted">{tx('El código definitivo se asigna al enviar.')}</p>
+      {editing ? null : <p className="mt-2 text-xs text-ink-muted">{tx('El código definitivo se asigna al enviar.')}</p>}
     </BentoCard>
   );
 
@@ -127,12 +154,7 @@ const ProjectWizardPage = () => {
 
   return (
     <div>
-      <div className="p-4 pb-0 sm:p-6 sm:pb-0 lg:p-8 lg:pb-0">
-        <PageHeader overline={tx('Operaciones')} icon={<FolderKanban />} title={tx('Nuevo proyecto')} subtitle={tx(STEP_LABELS[step])} />
-        <div className="mt-4">
-          <OfflineBanner />
-        </div>
-      </div>
+      <WizardHeader title={editing ? tx('Editar proyecto') : tx('Nuevo proyecto')} subtitle={tx(STEP_LABELS[step])} />
       <PageState
         status={catalog.status === 'ready' ? 'ready' : catalog.status}
         error={catalog.error}
@@ -145,7 +167,7 @@ const ProjectWizardPage = () => {
           onStep={(id) => canGoTo(id) && set({ step: id })}
           onBack={onBack}
           onNext={onNext}
-          nextLabel={stepIndex === WIZARD_STEPS.length - 1 ? tx('Enviar a planeación') : undefined}
+          nextLabel={stepIndex === WIZARD_STEPS.length - 1 ? (editing ? tx('Guardar cambios') : tx('Enviar a planeación')) : undefined}
           nextDisabled={blocked || submitting}
           summary={summary}
           autosave={<AutosaveIndicator savedAt={savedAt} status={saveStatus} />}
@@ -164,5 +186,62 @@ const ProjectWizardPage = () => {
     </div>
   );
 };
+
+/**
+ * Editar proyecto: carga el proyecto como borrador y abre el asistente lleno. Si no existe o falla la lectura no se
+ * muestra un asistente vacío (crearía un duplicado); un proyecto concluido solo muestra el aviso.
+ */
+const EditProjectWizard = () => {
+  useTranslation();
+  const { id } = useParams();
+  const [state, setState] = useState({ status: 'loading', project: null, error: '' });
+
+  const load = useCallback(() => {
+    let cancelled = false;
+    setState((s) => ({ ...s, status: 'loading', error: '' }));
+    getProjectsRepository()
+      .getProjectDraft(id)
+      .then((project) => !cancelled && setState({ status: project ? 'ready' : 'missing', project, error: '' }))
+      .catch((e) => !cancelled && setState((s) => ({ ...s, status: 'error', error: e?.message || '' })));
+    return () => {
+      cancelled = true;
+    };
+  }, [id]);
+  useEffect(() => load(), [load]);
+
+  const { status, project, error } = state;
+  if (status === 'ready') {
+    const { status: projectStatus, code, ...draft } = project;
+    if (!isProjectLocked(projectStatus)) {
+      return <WizardScreen key={id} storageKey={`project-wizard-edit:${id}`} initialDraft={draft} project={{ id, code }} />;
+    }
+  }
+
+  return (
+    <div>
+      <WizardHeader title={tx('Editar proyecto')} subtitle={project?.code} />
+      {status === 'missing' || status === 'ready' ? (
+        <div className="flex flex-col items-center gap-4 p-8">
+          <EmptyState>
+            {status === 'missing' ? tx('No encontramos este proyecto.') : tx('Este proyecto está concluido y no se puede editar.')}
+          </EmptyState>
+          {status === 'missing' ? (
+            <BackLink to="/operaciones/proyectos">{tx('Volver a Proyectos')}</BackLink>
+          ) : (
+            <BackLink to={`/operaciones/proyectos/${id}`}>{tx('Volver al proyecto')}</BackLink>
+          )}
+        </div>
+      ) : (
+        <PageState status={status} error={error} onRetry={load} skeleton={<Skeleton lines={8} className="p-8" />}>
+          {null}
+        </PageState>
+      )}
+    </div>
+  );
+};
+
+/** Nuevo proyecto (`mode="create"`) o editar uno existente (`mode="edit"`, id de la URL). */
+const ProjectWizardPage = ({ mode = 'create' }) =>
+  mode === 'edit' ? <EditProjectWizard /> : <WizardScreen storageKey="project-wizard" initialDraft={INITIAL_DRAFT} />;
 
 export default ProjectWizardPage;

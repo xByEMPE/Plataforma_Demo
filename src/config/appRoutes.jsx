@@ -5,11 +5,11 @@ import Skeleton from '@/components/feedback/Skeleton';
 import { usePermissions } from '@/contexts/PermissionsContext';
 
 // Pantalla con carga diferida: no se evalúa (ni su cliente de datos) hasta que se visita la ruta.
-const page = (factory) => {
+const page = (factory, props) => {
   const Page = lazy(factory);
   return (
     <Suspense fallback={<Skeleton lines={6} className="p-8" />}>
-      <Page />
+      <Page {...props} />
     </Suspense>
   );
 };
@@ -37,6 +37,9 @@ export const APP_ROUTES = Object.freeze([
     page(() => import('@/pages/operations/projects/ProjectWizardPage'))),
   route('/operaciones/proyectos/:id', SECTION_PERMISSIONS.proyectos, 'Detalle de proyecto', 'Información, reportes, documentación y planeación del proyecto.',
     page(() => import('@/pages/operations/projects/ProjectDetailPage'))),
+  // Ruta estática: React Router la prefiere sobre /:id/:tab.
+  route('/operaciones/proyectos/:id/editar', 'projects:write', 'Editar proyecto', 'Asistente lleno con los datos del proyecto; conserva código y aprobaciones.',
+    page(() => import('@/pages/operations/projects/ProjectWizardPage'), { mode: 'edit' })),
   route('/operaciones/proyectos/:id/:tab', SECTION_PERMISSIONS.proyectos, 'Detalle de proyecto', 'Información, reportes, documentación y planeación del proyecto.',
     page(() => import('@/pages/operations/projects/ProjectDetailPage'))),
   route('/operaciones/planeacion', 'planning:read', 'Planeación (Gantt)', 'Barras por actividad y aerogenerador, con exportación a PDF.'),

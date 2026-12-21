@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, FolderKanban } from 'lucide-react';
+import { ArrowLeft, FolderKanban, Pencil } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { tx } from '@/i18n/tx';
 import { getProjectsRepository } from '@/data/repositories/projectsRepository';
+import { isProjectLocked } from '@/data/repositories/projectLifecycle';
+import { usePermissions } from '@/contexts/PermissionsContext';
 import DetailTemplate from '@/components/templates/DetailTemplate';
 import PageHeader from '@/components/layout/PageHeader';
 import LifecycleStepper from '@/components/ui/LifecycleStepper';
@@ -14,7 +16,7 @@ import EmptyState from '@/components/ui/EmptyState';
 import PageState from '@/components/feedback/PageState';
 import Skeleton from '@/components/feedback/Skeleton';
 import OfflineBanner from '@/components/feedback/OfflineBanner';
-import { FOCUS_RING } from '@/lib/classes';
+import { BTN_SECONDARY, FOCUS_RING } from '@/lib/classes';
 import { cn } from '@/lib/utils';
 import { ProjectAside, ProjectInfoTab, ProjectPendingTab } from './ProjectDetailParts';
 import { shortDate } from './projectView';
@@ -44,6 +46,7 @@ const ProjectDetailPage = () => {
   useTranslation();
   const { id, tab } = useParams();
   const navigate = useNavigate();
+  const { can } = usePermissions();
   const [state, setState] = useState({ status: 'loading', project: null, error: '' });
   const [progress, setProgress] = useState(null);
 
@@ -106,6 +109,12 @@ const ProjectDetailPage = () => {
                       <Pill bordered className="border-line-medium text-ink-muted">
                         {tx('LEGADO')}
                       </Pill>
+                    ) : null}
+                    {can('projects:write') && !isProjectLocked(project.status) ? (
+                      <Link to={`/operaciones/proyectos/${project.id}/editar`} className={BTN_SECONDARY}>
+                        <Pencil size={16} aria-hidden="true" />
+                        {tx('Editar')}
+                      </Link>
                     ) : null}
                   </>
                 }

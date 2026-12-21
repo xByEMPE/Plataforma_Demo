@@ -42,6 +42,19 @@ describe('appRoutes', () => {
     expect(permissionOf('/campo/reparaciones/:damageId')).toBe('menu:my_repair_reports');
   });
 
+  it('editar proyecto pide projects:write y gana a /:id/:tab', () => {
+    const edit = APP_ROUTES.find((r) => r.path === '/operaciones/proyectos/:id/editar');
+    expect(edit?.permission).toBe('projects:write');
+    render(
+      <MemoryRouter initialEntries={['/operaciones/proyectos/abc/editar']}>
+        <Routes>
+          {APP_ROUTES.map((r) => <Route key={r.path} path={r.path} element={<p>{`ruta ${r.path}`}</p>} />)}
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(screen.getByText('ruta /operaciones/proyectos/:id/editar')).toBeInTheDocument();
+  });
+
   it('no hay rutas duplicadas', () => {
     const paths = APP_ROUTES.map((r) => r.path);
     expect(new Set(paths).size).toBe(paths.length);

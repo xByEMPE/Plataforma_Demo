@@ -7,6 +7,9 @@ export const GROUP_STATUSES = Object.freeze({
   concluidos: ['finalizado', 'cancelado', 'rechazado'],
 });
 
+/** Un proyecto concluido (finalizado, cancelado o rechazado) ya no se edita. */
+export const isProjectLocked = (status) => GROUP_STATUSES.concluidos.includes(status);
+
 const PROJECT_CODE = /^PE-\d+-\d{2}$/;
 
 /** Los códigos que no tienen el formato PE-N-AA vienen del sistema anterior (Salvacon) y se marcan LEGADO. */

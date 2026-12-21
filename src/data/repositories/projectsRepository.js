@@ -1,5 +1,5 @@
 import { supabase } from '@/lib/supabase';
-import { GROUP_STATUSES, PALAS_CATEGORY, escapeSearch, isLegacyCode, lifecycleOf, serviceLine } from './projectLifecycle';
+import { GROUP_STATUSES, PALAS_CATEGORY, escapeSearch, isLegacyCode, isProjectLocked, lifecycleOf, serviceLine } from './projectLifecycle';
 
 // Repositorio de Proyectos sobre `projects_backoffice` (en Docker: el gateway local, no la nube).
 // Las pantallas solo conocen estas funciones; cambiar de fuente no las toca.
@@ -29,6 +29,11 @@ const DETAIL_SELECT = `
   planner:collaborators!projects_backoffice_planner_id_fkey(${PERSON}),
   coordinator:collaborators!projects_backoffice_coordinator_id_fkey(${PERSON}),
   technicians:project_technicians(is_active, collaborator:collaborators(${PERSON}))`;
+// Proyecto como borrador del asistente (modo edición): solo ids, sin nombres.
+const DRAFT_SELECT = `
+  id, code, status, service_id, wind_farm_id, start_date, end_date, turbines_planned_norm, turbines_involved,
+  supervisor_id, planner_id, coordinator_id, technicians:project_technicians(collaborator_id, is_active)`;
+const NOT_FOUND = 'No encontramos este proyecto.';
 
 // Códigos con los que la base avisa que una función aún no existe (PGRST202 en PostgREST v12; 42883 en Postgres).
 const MISSING_FUNCTION = ['PGRST202', '42883'];
@@ -59,6 +64,51 @@ const toRow = (r) => ({
     .filter((t) => t?.is_active !== false && t?.collaborator?.id)
     .map((t) => ({ id: t.collaborator.id, name: t.collaborator.full_name ?? DASH })),
 });
+
+// Columnas que el asistente captura (alta y edición). Nunca incluye código, estado ni aprobaciones.
+const editableColumns = (draft) => ({
+  name: draft.name,
+  client_id: draft.clientId ?? null,
+  wind_farm_id: draft.windFarmId ?? null,
+  service_id: draft.serviceId ?? null,
+  supervisor_id: draft.supervisorId ?? null,
+  planner_id: draft.plannerId ?? null,
+  coordinator_id: draft.coordinatorId ?? null,
+  start_date: draft.startDate ?? null,
+  end_date: draft.endDate ?? null,
+  // La base guarda los WTG planeados como texto (`turbines_planned`) y un trigger calcula `turbines_planned_norm`.
+  turbines_planned: draft.turbines != null ? String(draft.turbines) : null,
+});
+
+const failOn = ({ error }, fallback) => {
+  if (error) throw new Error(error.message || fallback);
+};
+
+/**
+ * Deja los técnicos del proyecto como `wanted`, comparando contra TODAS sus filas (activas e inactivas): los quitados
+ * se desactivan, los que estuvieron y vuelven se reactivan y los nuevos se insertan. Nunca se borran filas.
+ */
+const syncTechnicians = async (projectId, wanted) => {
+  const { data } = unwrap(await supabase.from('project_technicians').select('collaborator_id, is_active').eq('project_id', projectId));
+  const active = new Set();
+  const known = new Set();
+  (data ?? []).forEach((t) => {
+    known.add(t.collaborator_id);
+    if (t.is_active !== false) active.add(t.collaborator_id);
+  });
+  const want = new Set(wanted ?? []);
+  const off = [...active].filter((id) => !want.has(id));
+  const back = [...want].filter((id) => known.has(id) && !active.has(id));
+  const added = [...want].filter((id) => !known.has(id));
+  const setActive = (ids, isActive) =>
+    supabase.from('project_technicians').update({ is_active: isActive }).eq('project_id', projectId).in('collaborator_id', ids);
+  const msg = 'No se pudo actualizar el equipo';
+  if (off.length > 0) failOn(await setActive(off, false), msg);
+  if (back.length > 0) failOn(await setActive(back, true), msg);
+  if (added.length > 0) {
+    failOn(await supabase.from('project_technicians').insert(added.map((id) => ({ project_id: projectId, collaborator_id: id }))), msg);
+  }
+};
 
 const joinPlace = (city, state) => [city, state].filter(Boolean).join(', ') || DASH;
 
@@ -159,6 +209,7 @@ const repository = {
     if (!data) return null;
     return {
       ...toRow(data),
+      status: data.status ?? null,
       parkLocation: joinPlace(data.farm?.city, data.farm?.state),
       model: data.farm?.wtg_model ?? DASH,
       manufacturer: data.farm?.manufacturer ?? DASH,
@@ -275,22 +326,7 @@ const repository = {
     const { data } = unwrap(
       await supabase
         .from('projects_backoffice')
-        .insert({
-          code: draft.code,
-          name: draft.name,
-          client_id: draft.clientId ?? null,
-          wind_farm_id: draft.windFarmId ?? null,
-          service_id: draft.serviceId ?? null,
-          supervisor_id: draft.supervisorId ?? null,
-          planner_id: draft.plannerId ?? null,
-          coordinator_id: draft.coordinatorId ?? null,
-          start_date: draft.startDate ?? null,
-          end_date: draft.endDate ?? null,
-          // La base guarda los WTG planeados como texto (`turbines_planned`) y un trigger calcula `turbines_planned_norm`.
-          turbines_planned: draft.turbines != null ? String(draft.turbines) : null,
-          status: 'planificacion',
-          workflow_state: 'EN_PLANEACION',
-        })
+        .insert({ code: draft.code, ...editableColumns(draft), status: 'planificacion', workflow_state: 'EN_PLANEACION' })
         .select('id')
         .single(),
     );
@@ -306,6 +342,53 @@ const repository = {
       }
     }
     return projectId;
+  },
+
+  /**
+   * Proyecto como borrador del asistente (modo edición), con los técnicos activos, su código y su estado.
+   * Un id que no es UUID o no existe → null.
+   */
+  async getProjectDraft(id) {
+    if (!UUID.test(String(id ?? ''))) return null;
+    const { data } = unwrap(await supabase.from('projects_backoffice').select(DRAFT_SELECT).eq('id', id).maybeSingle());
+    if (!data) return null;
+    const turbines = data.turbines_planned_norm ?? data.turbines_involved;
+    return {
+      step: 'service',
+      serviceId: data.service_id ?? '',
+      parkId: data.wind_farm_id ?? '',
+      startDate: data.start_date ?? '',
+      endDate: data.end_date ?? '',
+      turbines: turbines != null ? String(turbines) : '',
+      supervisorId: data.supervisor_id ?? '',
+      plannerId: data.planner_id ?? '',
+      coordinatorId: data.coordinator_id ?? '',
+      technicianIds: (data.technicians ?? []).filter((t) => t?.is_active !== false && t?.collaborator_id).map((t) => t.collaborator_id),
+      status: data.status ?? null,
+      code: data.code ?? DASH,
+    };
+  },
+
+  /**
+   * Guarda los cambios del asistente en un proyecto existente. Conserva código, estado y aprobaciones (no se envían).
+   * Un proyecto concluido no se edita: se rechaza antes de escribir y el update además exige que siga sin concluir.
+   */
+  async updateProject(id, draft) {
+    if (!UUID.test(String(id ?? ''))) throw new Error(NOT_FOUND);
+    const { data: current } = unwrap(await supabase.from('projects_backoffice').select('id, status').eq('id', id).maybeSingle());
+    if (!current) throw new Error(NOT_FOUND);
+    if (isProjectLocked(current.status)) throw new Error('Proyecto concluido: no se puede editar');
+    const { data: saved } = unwrap(
+      await supabase
+        .from('projects_backoffice')
+        .update(editableColumns(draft))
+        .eq('id', id)
+        .not('status', 'in', `(${GROUP_STATUSES.concluidos.join(',')})`)
+        .select('id'),
+    );
+    // Sin filas guardadas: la RLS no lo permitió o el proyecto se concluyó mientras se editaba.
+    if (!saved?.length) throw new Error('No se pudo guardar el proyecto: sin permiso o ya está concluido.');
+    await syncTechnicians(id, draft.technicianIds);
   },
 };
 

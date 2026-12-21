@@ -5,8 +5,9 @@ import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom';
 import '@/i18n/i18n';
 import ProjectDetailPage from './ProjectDetailPage';
 
-const mocks = vi.hoisted(() => ({ repo: { getProject: vi.fn(), getProjectProgress: vi.fn() } }));
+const mocks = vi.hoisted(() => ({ repo: { getProject: vi.fn(), getProjectProgress: vi.fn() }, ctx: {} }));
 vi.mock('@/data/repositories/projectsRepository', () => ({ getProjectsRepository: () => mocks.repo }));
+vi.mock('@/contexts/PermissionsContext', () => ({ usePermissions: () => mocks.ctx }));
 
 const ID = '11111111-1111-4111-8111-111111111111';
 const project = (over = {}) => ({
@@ -35,6 +36,30 @@ const renderAt = (path) =>
 beforeEach(() => {
   mocks.repo.getProject.mockReset().mockResolvedValue(project());
   mocks.repo.getProjectProgress.mockReset().mockResolvedValue({});
+  mocks.ctx = { loading: false, can: (p) => p === 'projects:write' };
+});
+
+describe('botón Editar', () => {
+  it('visible con projects:write y proyecto no concluido; lleva a la edición', async () => {
+    mocks.repo.getProject.mockResolvedValue(project({ status: 'en_ejecucion' }));
+    renderAt(`/operaciones/proyectos/${ID}`);
+    expect(await screen.findByRole('link', { name: /^Editar$/ })).toHaveAttribute('href', `/operaciones/proyectos/${ID}/editar`);
+  });
+
+  it('oculto sin permiso de escritura', async () => {
+    mocks.ctx = { loading: false, can: () => false };
+    mocks.repo.getProject.mockResolvedValue(project({ status: 'en_ejecucion' }));
+    renderAt(`/operaciones/proyectos/${ID}`);
+    await screen.findByRole('heading', { level: 1 });
+    expect(screen.queryByRole('link', { name: /^Editar$/ })).toBeNull();
+  });
+
+  it.each(['finalizado', 'cancelado', 'rechazado'])('oculto con proyecto concluido (%s)', async (status) => {
+    mocks.repo.getProject.mockResolvedValue(project({ status }));
+    renderAt(`/operaciones/proyectos/${ID}`);
+    await screen.findByRole('heading', { level: 1 });
+    expect(screen.queryByRole('link', { name: /^Editar$/ })).toBeNull();
+  });
 });
 
 describe('ProjectDetailPage', () => {
