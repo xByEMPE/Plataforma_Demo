@@ -39,7 +39,7 @@ $$;
 
 SET LOCAL session_replication_role = replica;
 UPDATE public.projects_backoffice SET status = 'en_ejecucion', start_date = '2031-01-01', actual_start_date = '2031-01-01',
-       end_date = '2031-12-31', actual_end_date = NULL, access_method = 'Cuerdas', time_zone = 'America/Mexico_City'
+       end_date = '2031-12-31', actual_end_date = NULL, access_method_code = 'cuerdas', time_zone = 'America/Mexico_City'
  WHERE id = current_setting('t.p3')::uuid;
 UPDATE public.project_teams SET mobilized_on = NULL, demobilized_on = NULL WHERE id = current_setting('t.eq')::uuid;
 -- solo JOSE y FER en el proyecto durante mayo

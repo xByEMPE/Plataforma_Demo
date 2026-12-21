@@ -1,4 +1,4 @@
--- ops_04_acceso_y_marca_segun_modelo.sql  (PROPUESTA — en seco en avances-norm-db; no aplicada)
+-- ops_04_acceso_y_marca_segun_modelo.sql  (APLICADO 2026-12-21 en avances-norm-db; respaldo previo docker/local-db/backups/pre_ops04_avances-norm-db_20261221.dump)
 -- Pedido del usuario (21-dic): que Docker quede igual al diagrama relacional V7 («modelo vigente 3FN + catálogos»).
 -- La comparación V7 ↔ Docker encontró 4 columnas distintas; las 190 tablas del diagrama ya existen.
 -- SOLO Docker (ensayo en avances-norm-db). Nunca se aplica en Supabase nube sin aprobación.
