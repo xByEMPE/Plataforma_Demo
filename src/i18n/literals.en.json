@@ -1534,5 +1534,9 @@
   "Sin mediciones registradas": "No measurements recorded",
   "Mediciones LPS": "LPS measurements",
   "Foto de identificación": "Identification photo",
-  "Foto de identificación de {{name}}": "Identification photo of {{name}}"
+  "Foto de identificación de {{name}}": "Identification photo of {{name}}",
+  "Proyecto aprobado": "Project approved",
+  "Proyecto devuelto a planeación": "Project returned to planning",
+  "No se pudo guardar la decisión.": "The decision could not be saved.",
+  "Devuelto por comercial: {{motivo}}": "Returned by sales: {{motivo}}"
 }

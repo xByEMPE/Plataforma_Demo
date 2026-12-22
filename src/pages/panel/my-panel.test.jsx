@@ -9,7 +9,7 @@ import MyPanelPage from './MyPanelPage';
 
 const mocks = vi.hoisted(() => ({
   ctx: {}, today: new Date('2026-12-10T12:00:00'), toast: vi.fn(),
-  repo: { listProjects: vi.fn(), getProjectProgress: vi.fn(), getProject: vi.fn() },
+  repo: { listProjects: vi.fn(), getProjectProgress: vi.fn(), getProject: vi.fn(), decideCommercialApproval: vi.fn() },
 }));
 vi.mock('@/contexts/PermissionsContext', () => ({ usePermissions: () => mocks.ctx }));
 vi.mock('./useToday', async (orig) => ({ ...(await orig()), useToday: () => mocks.today }));
@@ -41,6 +41,7 @@ beforeEach(() => {
   mocks.repo.listProjects.mockReset().mockResolvedValue({ rows: [row()], total: 1 });
   mocks.repo.getProjectProgress.mockReset().mockResolvedValue({});
   mocks.repo.getProject.mockReset().mockResolvedValue(null);
+  mocks.repo.decideCommercialApproval.mockReset().mockResolvedValue(undefined);
 });
 
 describe('MyPanelPage', () => {
@@ -227,15 +228,57 @@ describe('Cola de aprobación comercial (proyectos en Planeación reales)', () =
     expect(within(preview).getByText('Correctivo de multiplicadora')).toBeInTheDocument();
   });
 
-  it('Aprobar avisa En desarrollo y no escribe en la base', async () => {
-    setup('comercial');
+  const openFirst = async () => {
     fireEvent.click((await screen.findAllByRole('button', { name: 'Revisar' }))[0]);
     await screen.findByRole('region', { name: /Vista previa/ });
+  };
+
+  it('Aprobar guarda la aprobación, avisa y el proyecto sale de la cola', async () => {
+    setup('comercial');
+    await openFirst();
     fireEvent.click(screen.getByRole('button', { name: 'Aprobar' }));
-    expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ title: expect.stringMatching(/se está desarrollando/) }));
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Proyecto aprobado' })));
+    expect(mocks.repo.decideCommercialApproval).toHaveBeenCalledWith('c1', true);
+    await waitFor(() => expect(screen.queryByText('Reparación de palas temporada 2027')).toBeNull());
+    expect(screen.getByText('Correctivo de multiplicadora')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Revisar' })).toHaveLength(1);
   });
 
-  it('Rechazar exige motivo y, con él, avisa En desarrollo sin escribir', async () => {
+  it('un error al decidir avisa con el mensaje y el proyecto sigue en la cola', async () => {
+    mocks.repo.decideCommercialApproval.mockRejectedValue(new Error('El proyecto no está esperando aprobación comercial'));
+    setup('comercial');
+    await openFirst();
+    fireEvent.click(screen.getByRole('button', { name: 'Aprobar' }));
+    await waitFor(() =>
+      expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ description: 'El proyecto no está esperando aprobación comercial' })));
+    expect(screen.getAllByRole('button', { name: 'Revisar' })).toHaveLength(2);
+    expect(screen.getByRole('button', { name: 'Aprobar' })).not.toBeDisabled();
+  });
+
+  it('mientras se guarda los botones se deshabilitan: doble clic = una sola llamada', async () => {
+    let finish;
+    mocks.repo.decideCommercialApproval.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    setup('comercial');
+    await openFirst();
+    const approve = screen.getByRole('button', { name: 'Aprobar' });
+    fireEvent.click(approve);
+    fireEvent.click(approve);
+    expect(approve).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Rechazar' })).toBeDisabled();
+    expect(mocks.repo.decideCommercialApproval).toHaveBeenCalledTimes(1);
+    finish();
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Proyecto aprobado' })));
+  });
+
+  it('el título largo se ve completo (sin truncar) y el código aparece como dato secundario', async () => {
+    const long = 'Reparación de palas temporada 2027 con inspección de borde de ataque y bajada de pararrayos en todos los aerogeneradores';
+    mocks.repo.listProjects.mockResolvedValue({ rows: [{ ...planning[0], name: long }], total: 1 });
+    setup('comercial');
+    expect(await screen.findByText(long)).not.toHaveClass('truncate');
+    expect(screen.getByText(/PE-0829-26 · Eólica del Golfo · P\.E\. Sierra Norte/)).not.toHaveClass('truncate');
+  });
+
+  it('Rechazar exige motivo y, con él, devuelve el proyecto a planeación', async () => {
     setup('comercial');
     fireEvent.click((await screen.findAllByRole('button', { name: 'Revisar' }))[0]);
     await screen.findByRole('region', { name: /Vista previa/ });
@@ -246,8 +289,10 @@ describe('Cola de aprobación comercial (proyectos en Planeación reales)', () =
     expect(mocks.toast).not.toHaveBeenCalled();
     fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Falta el alcance del cliente' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Rechazar' }));
-    await waitFor(() => expect(mocks.toast).toHaveBeenCalled());
-    expect(Object.keys(mocks.repo)).toEqual(['listProjects', 'getProjectProgress', 'getProject']);
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Proyecto devuelto a planeación' })));
+    expect(mocks.repo.decideCommercialApproval).toHaveBeenCalledWith('c1', false, 'Falta el alcance del cliente');
+    expect(mocks.repo.decideCommercialApproval).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.queryByText('Reparación de palas temporada 2027')).toBeNull());
   });
 
   it('cola vacía muestra el estado vacío', async () => {

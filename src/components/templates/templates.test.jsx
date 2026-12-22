@@ -114,6 +114,14 @@ describe('ReviewQueueTemplate', () => {
     render(<ReviewQueueTemplate queue={<p>cola</p>} preview={null} empty="Elige un elemento" />);
     expect(screen.getByText('Elige un elemento')).toBeInTheDocument();
   });
+
+  it('queueWidth="wide" ensancha la cola a 520px; por omisión queda en 360px', () => {
+    const { container, rerender } = render(<ReviewQueueTemplate queue={<p>cola</p>} queueWidth="wide" />);
+    expect(container.firstChild).toHaveClass('lg:grid-cols-[minmax(0,520px)_minmax(0,1fr)]');
+    expect(container.firstChild).not.toHaveClass('lg:grid-cols-[minmax(0,360px)_minmax(0,1fr)]');
+    rerender(<ReviewQueueTemplate queue={<p>cola</p>} />);
+    expect(container.firstChild).toHaveClass('lg:grid-cols-[minmax(0,360px)_minmax(0,1fr)]');
+  });
 });
 
 describe('TreeBrowserTemplate', () => {

@@ -35,7 +35,8 @@ const DETAIL_SELECT = `
 // (se conservan al guardar si no cambia lo que los origina).
 const DRAFT_SELECT = `
   id, code, name, client_id, status, service_id, wind_farm_id, start_date, end_date, turbines_planned, turbines_planned_norm,
-  turbines_involved, supervisor_id, planner_id, coordinator_id, technicians:project_technicians(collaborator_id, is_active)`;
+  turbines_involved, supervisor_id, planner_id, coordinator_id, workflow_state, return_reason,
+  technicians:project_technicians(collaborator_id, is_active)`;
 const NOT_FOUND = 'No encontramos este proyecto.';
 
 // Códigos con los que la base avisa que una función aún no existe (PGRST202 en PostgREST v12; 42883 en Postgres).
@@ -189,8 +190,14 @@ const repository = {
       .select(LIST_SELECT, { count: 'exact' })
       .in('status', GROUP_STATUSES[group] ?? GROUP_STATUSES.concluidos);
     // Cola de aprobación comercial: sin aprobación aplicada y en el flujo que espera esa decisión
-    // (los legados por aprobar y los proyectos nuevos que el asistente deja en planeación).
-    if (awaitingCommercial) query = query.in('workflow_state', AWAITING_COMMERCIAL).is('commercial_approved_at', null);
+    // (los legados por aprobar y los proyectos nuevos que el asistente deja en planeación). Un proyecto devuelto por
+    // comercial (con motivo) sale de la cola hasta que el planner lo corrige y guarda (updateProject limpia el motivo).
+    if (awaitingCommercial) {
+      query = query
+        .in('workflow_state', AWAITING_COMMERCIAL)
+        .is('commercial_approved_at', null)
+        .or('return_reason.is.null,return_reason.eq.');
+    }
     if (ownIds) query = query.in('id', ownIds);
     if (lineFilter) query = query.or(lineFilter);
     // Cliente (solo un UUID válido) y año de inicio (los proyectos sin fecha de inicio no entran al filtrar por año)
@@ -395,7 +402,24 @@ const repository = {
       turbinesPlanned: data.turbines_planned ?? '',
       status: data.status ?? null,
       code: data.code ?? DASH,
+      // Devuelto por comercial: el asistente muestra el motivo (no forma parte del borrador que se guarda).
+      returnReason: data.return_reason ?? null,
+      workflowState: data.workflow_state ?? null,
     };
+  },
+
+  /**
+   * Decisión comercial (RPC decide_commercial_approval): aprobar, o rechazar con motivo (mínimo 5 caracteres; la base
+   * lo devuelve a planeación y avisa al planner). Los errores de la base llegan con su mensaje.
+   * @returns {Promise<void>}
+   */
+  async decideCommercialApproval(id, approve, reason) {
+    const { error } = await supabase.rpc('decide_commercial_approval', {
+      p_project: id,
+      p_approve: approve,
+      p_reason: reason ?? null,
+    });
+    if (error) throw new Error(error.message || 'No se pudo guardar la decisión comercial');
   },
 
   /**
@@ -404,13 +428,18 @@ const repository = {
    */
   async updateProject(id, draft) {
     if (!UUID.test(String(id ?? ''))) throw new Error(NOT_FOUND);
-    const { data: current } = unwrap(await supabase.from('projects_backoffice').select('id, status').eq('id', id).maybeSingle());
+    const { data: current } = unwrap(
+      await supabase.from('projects_backoffice').select('id, status, workflow_state, return_reason').eq('id', id).maybeSingle(),
+    );
     if (!current) throw new Error(NOT_FOUND);
     if (isProjectLocked(current.status)) throw new Error('Proyecto concluido: no se puede editar');
+    // Un proyecto devuelto por comercial vuelve a la cola de aprobación cuando el planner guarda la corrección.
+    // (Cualquier motivo no vacío, como el filtro de la cola en listProjects.)
+    const returned = current.workflow_state === 'EN_PLANEACION' && Boolean(current.return_reason);
     const { data: saved } = unwrap(
       await supabase
         .from('projects_backoffice')
-        .update(editableColumns(draft))
+        .update({ ...editableColumns(draft), ...(returned && { return_reason: null }) })
         .eq('id', id)
         // `status not in (…)` deja fuera los NULL en SQL: un proyecto sin estado también se puede editar.
         .or(`status.is.null,status.not.in.(${GROUP_STATUSES.concluidos.join(',')})`)

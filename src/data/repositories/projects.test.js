@@ -94,6 +94,8 @@ describe('listProjects', () => {
     const call = callsOf('projects_backoffice')[0];
     expect(opsOf(call, 'in').find((o) => o[1] === 'workflow_state')[2]).toEqual(['POR_APROBAR_COMERCIAL', 'EN_PLANEACION']);
     expect(opsOf(call, 'is')[0]).toEqual(['is', 'commercial_approved_at', null]);
+    // Un proyecto devuelto por comercial (con motivo) sale de la cola hasta que el planner lo corrige.
+    expect(opsOf(call, 'or')).toContainEqual(['or', 'return_reason.is.null,return_reason.eq.']);
   });
 
   it('cliente (UUID válido) filtra por client_id; un valor que no es UUID se ignora', async () => {
@@ -136,6 +138,7 @@ describe('listProjects', () => {
     const call = callsOf('projects_backoffice')[0];
     expect(opsOf(call, 'in').find((o) => o[1] === 'workflow_state')).toBeUndefined();
     expect(opsOf(call, 'is')).toHaveLength(0);
+    expect(opsOf(call, 'or')).toHaveLength(0);
   });
 
   // La línea sale de projects_backoffice.service_line (PALAS | MANTENIMIENTO); solo si viene vacía se usa el servicio.
@@ -446,7 +449,7 @@ describe('getProjectDraft', () => {
       data: {
         id: ID, code: 'PE-0163-26', name: 'Supervisión Salvacon', client_id: 'cl1', status: 'programado', service_id: 's1', wind_farm_id: 'f1',
         start_date: '2026-12-01', end_date: '2027-01-15', turbines_planned: '12', turbines_planned_norm: 12, turbines_involved: null,
-        supervisor_id: 'sup', planner_id: 'pl', coordinator_id: null,
+        supervisor_id: 'sup', planner_id: 'pl', coordinator_id: null, workflow_state: 'EN_PLANEACION', return_reason: 'Falta firma',
         technicians: [{ collaborator_id: 't1', is_active: true }, { collaborator_id: 't2', is_active: false }, { collaborator_id: 't3', is_active: null }],
       },
       error: null,
@@ -454,10 +457,10 @@ describe('getProjectDraft', () => {
     expect(await repo.getProjectDraft(ID)).toEqual({
       step: 'service', serviceId: 's1', parkId: 'f1', startDate: '2026-12-01', endDate: '2027-01-15', turbines: '12',
       supervisorId: 'sup', plannerId: 'pl', coordinatorId: '', technicianIds: ['t1', 't3'], status: 'programado', code: 'PE-0163-26',
-      name: 'Supervisión Salvacon', clientId: 'cl1', turbinesPlanned: '12',
+      name: 'Supervisión Salvacon', clientId: 'cl1', turbinesPlanned: '12', returnReason: 'Falta firma', workflowState: 'EN_PLANEACION',
     });
     const select = opsOf(callsOf('projects_backoffice')[0], 'select')[0][1];
-    ['name', 'client_id', 'turbines_planned,'].forEach((col) => expect(select).toContain(col));
+    ['name', 'client_id', 'turbines_planned,', 'workflow_state', 'return_reason'].forEach((col) => expect(select).toContain(col));
   });
 
   it('conserva el texto original de turbines_planned aunque no sea un número', async () => {
@@ -472,7 +475,27 @@ describe('getProjectDraft', () => {
     state.responses.projects_backoffice = { data: { id: ID, code: null, status: 'planificacion', technicians: null }, error: null };
     expect(await repo.getProjectDraft(ID)).toMatchObject({
       serviceId: '', parkId: '', startDate: '', turbines: '', technicianIds: [], code: '—', name: '', clientId: '', turbinesPlanned: '',
+      returnReason: null, workflowState: null,
     });
+  });
+});
+
+describe('decideCommercialApproval', () => {
+  it('rechazar llama al RPC con el proyecto, la decisión y el motivo', async () => {
+    state.rpc.mockResolvedValue({ data: null, error: null });
+    await repo.decideCommercialApproval('id', false, 'Falta firma');
+    expect(state.rpc).toHaveBeenCalledWith('decide_commercial_approval', { p_project: 'id', p_approve: false, p_reason: 'Falta firma' });
+  });
+
+  it('aprobar manda el motivo vacío como null', async () => {
+    state.rpc.mockResolvedValue({ data: null, error: null });
+    await repo.decideCommercialApproval('id', true);
+    expect(state.rpc).toHaveBeenCalledWith('decide_commercial_approval', { p_project: 'id', p_approve: true, p_reason: null });
+  });
+
+  it('un error del RPC rechaza con su mensaje', async () => {
+    state.rpc.mockResolvedValue({ data: null, error: { code: 'P0001', message: 'El proyecto no está esperando aprobación comercial' } });
+    await expect(repo.decideCommercialApproval('id', true)).rejects.toThrow('El proyecto no está esperando aprobación comercial');
   });
 });
 
@@ -510,6 +533,30 @@ describe('updateProject', () => {
     const payload = opsOf(updateOf(), 'update')[0][1];
     ['name', 'client_id', 'turbines_planned'].forEach((k) => expect(payload).not.toHaveProperty(k));
     expect(payload).toMatchObject({ start_date: '2026-12-05', wind_farm_id: 'f1', service_id: 's1' });
+  });
+
+  it('guardar un proyecto devuelto por comercial (EN_PLANEACION con motivo) limpia el motivo: vuelve a la cola', async () => {
+    state.responses.projects_backoffice = (call) =>
+      opsOf(call, 'update').length
+        ? { data: [{ id: ID }], error: null }
+        : { data: { id: ID, status: 'planificacion', workflow_state: 'EN_PLANEACION', return_reason: 'Falta firma' }, error: null };
+    state.responses.project_technicians = technicians([]);
+    await repo.updateProject(ID, draft);
+    expect(opsOf(updateOf(), 'update')[0][1]).toMatchObject({ return_reason: null });
+    expect(opsOf(callsOf('projects_backoffice')[0], 'select')[0][1]).toMatch(/workflow_state/);
+  });
+
+  it('un proyecto APROBADO (o sin motivo) no escribe return_reason', async () => {
+    for (const read of [
+      { id: ID, status: 'programado', workflow_state: 'APROBADO', return_reason: 'Motivo viejo' },
+      { id: ID, status: 'planificacion', workflow_state: 'EN_PLANEACION', return_reason: '' },
+    ]) {
+      state.calls.length = 0;
+      state.responses.projects_backoffice = (call) => (opsOf(call, 'update').length ? { data: [{ id: ID }], error: null } : { data: read, error: null });
+      state.responses.project_technicians = technicians([]);
+      await repo.updateProject(ID, draft);
+      expect(opsOf(updateOf(), 'update')[0][1]).not.toHaveProperty('return_reason');
+    }
   });
 
   it('sin serviceLine en el borrador no escribe service_line', async () => {

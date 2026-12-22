@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { tx } from '@/i18n/tx';
 import { getProjectsRepository } from '@/data/repositories/projectsRepository';
@@ -21,12 +21,9 @@ const Fact = ({ k, v }) => (
   </div>
 );
 
-// Aprobar y rechazar todavía no escriben en la base: se avisa y no se altera ninguna aprobación real.
-const notDeveloped = () =>
-  toast({ title: tx('Esta acción se está desarrollando.'), description: tx('Todavía no se guarda en la base de datos.') });
-
 /**
  * Cola de aprobación comercial: proyectos reales en Planeación, con vista previa y Aprobar / Rechazar con motivo.
+ * La decisión se guarda en la base (decide_commercial_approval); al guardarse, el proyecto sale de la cola.
  */
 const CommercialQueueSection = () => {
   useTranslation();
@@ -34,6 +31,28 @@ const CommercialQueueSection = () => {
   const [selected, setSelected] = useState(null);
   const [detail, setDetail] = useState({ status: 'idle', project: null });
   const [rejecting, setRejecting] = useState(false);
+  const [saving, setSaving] = useState(false);
+  // Candado síncrono: un doble clic no alcanza a ver el `saving` del primer clic.
+  const busy = useRef(false);
+
+  const decide = async (approve, reason) => {
+    const id = selected;
+    if (!id || busy.current) return;
+    busy.current = true;
+    setSaving(true);
+    try {
+      const repo = getProjectsRepository();
+      await (approve ? repo.decideCommercialApproval(id, true) : repo.decideCommercialApproval(id, false, reason));
+      toast({ title: approve ? tx('Proyecto aprobado') : tx('Proyecto devuelto a planeación') });
+      setList((l) => ({ ...l, rows: l.rows.filter((r) => r.id !== id) }));
+      setSelected((s) => (s === id ? null : s));
+    } catch (e) {
+      toast({ variant: 'destructive', title: tx('No se pudo guardar la decisión.'), description: e?.message || '' });
+    } finally {
+      busy.current = false;
+      setSaving(false);
+    }
+  };
 
   const load = useCallback(() => {
     let cancelled = false;
@@ -65,7 +84,7 @@ const CommercialQueueSection = () => {
   const items = list.rows.map((r) => ({
     id: r.id,
     title: r.name,
-    subtitle: `${r.clientName} · ${r.parkName}`,
+    subtitle: `${r.code} · ${r.clientName} · ${r.parkName}`,
     age: r.startDate ? tx('Inicia {{fecha}}', { fecha: shortDate(r.startDate) }) : undefined,
     action: { label: tx('Revisar'), onClick: () => setSelected(r.id) },
   }));
@@ -122,13 +141,14 @@ const CommercialQueueSection = () => {
         empty={<EmptyState>{tx('No hay proyectos en planeación esperando aprobación.')}</EmptyState>}
       >
         <ReviewQueueTemplate
-          queue={<AttentionQueue title={tx('Esperando aprobación')} items={items} />}
+          queueWidth="wide"
+          queue={<AttentionQueue title={tx('Esperando aprobación')} items={items} wrap />}
           preview={preview}
-          actions={<ApprovalBar onApprove={notDeveloped} onReject={() => setRejecting(true)} />}
+          actions={<ApprovalBar onApprove={() => decide(true)} onReject={() => setRejecting(true)} disabled={saving} />}
           empty={tx('Elige un proyecto para revisarlo.')}
         />
       </PageState>
-      <RejectReasonDialog open={rejecting} onOpenChange={setRejecting} onConfirm={notDeveloped} />
+      <RejectReasonDialog open={rejecting} onOpenChange={setRejecting} onConfirm={(reason) => decide(false, reason)} />
     </div>
   );
 };

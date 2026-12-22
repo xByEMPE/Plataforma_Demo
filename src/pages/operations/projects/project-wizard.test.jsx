@@ -418,6 +418,25 @@ describe('ProjectWizardPage', () => {
       expect(fields).not.toHaveProperty('clientId');
     });
 
+    it('un proyecto devuelto por comercial muestra el motivo y no lo manda al guardar', async () => {
+      mocks.repo.getProjectDraft.mockResolvedValue({ ...EDIT_DRAFT, returnReason: 'Falta firma', workflowState: 'EN_PLANEACION' });
+      renderEdit();
+      expect(await screen.findByText('Devuelto por comercial: Falta firma')).toBeInTheDocument();
+      next();
+      next();
+      next();
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+      await screen.findByText('detalle del proyecto');
+      const fields = mocks.repo.updateProject.mock.calls[0][1];
+      ['returnReason', 'workflowState'].forEach((k) => expect(fields).not.toHaveProperty(k));
+    });
+
+    it('sin motivo de devolución no muestra el aviso', async () => {
+      renderEdit();
+      await screen.findByLabelText('Servicio');
+      expect(screen.queryByText(/Devuelto por comercial/)).toBeNull();
+    });
+
     it('proyecto concluido por URL directa', async () => {
       mocks.repo.getProjectDraft.mockResolvedValue({ ...EDIT_DRAFT, status: 'finalizado' });
       renderEdit();

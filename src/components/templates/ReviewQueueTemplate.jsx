@@ -3,11 +3,17 @@ import { cn } from '@/lib/utils';
 
 /**
  * Plantilla de cola de revisión: lista priorizada (izquierda) · vista previa y barra de acciones (derecha).
- * Sin selección (`preview` nulo) muestra `empty`.
- * @param {{ queue: React.ReactNode, preview?: React.ReactNode, actions?: React.ReactNode, empty?: React.ReactNode, className?: string }} props
+ * Sin selección (`preview` nulo) muestra `empty`. `queueWidth="wide"` ensancha la cola (títulos largos completos).
+ * @param {{ queue: React.ReactNode, preview?: React.ReactNode, actions?: React.ReactNode, empty?: React.ReactNode,
+ *           queueWidth?: 'normal'|'wide', className?: string }} props
  */
-const ReviewQueueTemplate = ({ queue, preview, actions, empty, className }) => (
-  <div className={cn('grid gap-5 lg:grid-cols-[minmax(0,360px)_minmax(0,1fr)]', className)}>
+const QUEUE_COLUMNS = {
+  normal: 'lg:grid-cols-[minmax(0,360px)_minmax(0,1fr)]',
+  wide: 'lg:grid-cols-[minmax(0,520px)_minmax(0,1fr)]',
+};
+
+const ReviewQueueTemplate = ({ queue, preview, actions, empty, queueWidth = 'normal', className }) => (
+  <div className={cn('grid gap-5', QUEUE_COLUMNS[queueWidth] ?? QUEUE_COLUMNS.normal, className)}>
     <div className="min-w-0">{queue}</div>
     <div className="flex min-w-0 flex-col gap-4">
       {preview ? (
