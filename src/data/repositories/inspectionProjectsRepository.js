@@ -7,7 +7,7 @@ import { inspectionProgress, legacyGroup } from '@/lib/inspectionProgress';
 const DASH = '—';
 const PROJECT_SELECT = 'id, name, client, wind_farm, status, turbine_count, project_type, created_at';
 const DRON_TURBINES = 'id, turbine_name, status, model, coordinates, inspection_date, id_image_path';
-const LPS_TURBINES = 'id, turbine_name, status, inspection_date, lps_data';
+const LPS_TURBINES = 'id, turbine_name, status, coordinates, inspection_date, lps_data';
 
 const unwrap = ({ data, error }) => {
   if (error) throw new Error(error.message || 'Error al consultar la base de datos');

@@ -16,7 +16,8 @@ import { BTN_INFO, FOCUS_RING } from '@/lib/classes';
 import { cn } from '@/lib/utils';
 import { useProjectsProgress } from './useProjectsProgress';
 import ProgressCell from './ProgressCell';
-import { InspectionMap, useInspectionProjects, useInspectionRowProgress } from './InspectionRows';
+import InspectionDataPanel from '@/components/inspections/InspectionDataPanel';
+import { useInspectionProjects, useInspectionRowProgress } from './InspectionRows';
 
 const COLUMNS = Object.freeze(['Código', 'Proyecto', 'Parque', 'Avance']);
 
@@ -60,13 +61,12 @@ const ClientProjectRow = ({ row, progress, progressLoading }) => {
   );
 };
 
-/** Inspección de la plataforma anterior: avance de turbinas aprobadas, sin estado; las de dron abren su mapa debajo. */
+/** Inspección de la plataforma anterior: avance de turbinas aprobadas, sin estado; «Ver mapa» abre sus datos debajo. */
 const ClientInspectionRow = ({ project }) => {
   useTranslation();
   const mapId = useId();
   const [open, setOpen] = useState(false);
   const progress = useInspectionRowProgress(project, true);
-  const isDron = project.type === 'Dron';
   return (
     <>
       <tr className="border-b border-line-subtle last:border-0">
@@ -78,28 +78,26 @@ const ClientInspectionRow = ({ project }) => {
         <td className="min-w-[14rem] px-4 py-3">
           <span className="text-sm font-medium text-ink">{project.name}</span>
           {project.wtg != null ? <p className="text-xs text-ink-muted">{`${project.wtg} WTG`}</p> : null}
-          {isDron ? (
-            <button
-              type="button"
-              aria-expanded={open}
-              aria-controls={mapId}
-              onClick={() => setOpen((o) => !o)}
-              className={cn(BTN_INFO, 'mt-2 !h-8 !px-3 text-xs')}
-            >
-              <MapIcon size={14} aria-hidden="true" />
-              {tx('Ver mapa')}
-            </button>
-          ) : null}
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={mapId}
+            onClick={() => setOpen((o) => !o)}
+            className={cn(BTN_INFO, 'mt-2 !h-8 !px-3 text-xs')}
+          >
+            <MapIcon size={14} aria-hidden="true" />
+            {tx('Ver mapa')}
+          </button>
         </td>
         <ParkCell name={project.parkName} />
         <td className="px-4 py-3">
           <ProgressCell value={progress.value} loading={progress.loading} />
         </td>
       </tr>
-      {isDron && open ? (
+      {open ? (
         <tr id={mapId} className="border-b border-line-subtle bg-surface-card/40">
           <td colSpan={COLUMNS.length} className="p-0">
-            <InspectionMap project={project} approvedOnly />
+            <InspectionDataPanel project={project} approvedOnly />
           </td>
         </tr>
       ) : null}

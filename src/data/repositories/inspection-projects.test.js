@@ -100,4 +100,14 @@ describe('getInspectionTurbines', () => {
     expect(out.turbines.map((t) => t.id)).toEqual(['t1']);
     expect(opsOf(callsOf('turbines')[0], 'select')[0][1]).toMatch(/coordinates/);
   });
+
+  it('LPS: trae coordenadas para el mapa además de lps_data, sin la rpc', async () => {
+    state.responses.turbines = { data: [{ id: 'a', status: 'Pendiente', turbine_name: 'WTG-01', lps_data: {} }], error: null };
+    const out = await getInspectionTurbines({ id: 'l1', type: 'LPS' });
+    const select = opsOf(callsOf('turbines')[0], 'select')[0][1];
+    expect(select).toMatch(/\bcoordinates\b/);
+    expect(select).toMatch(/\blps_data\b/);
+    expect(out).toEqual({ turbines: [{ id: 'a', status: 'Pendiente', turbine_name: 'WTG-01', lps_data: {} }], progressRows: [] });
+    expect(state.rpc).not.toHaveBeenCalled();
+  });
 });

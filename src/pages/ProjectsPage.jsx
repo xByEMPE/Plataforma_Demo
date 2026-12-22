@@ -31,6 +31,7 @@ import BentoCard from "@/components/ui/BentoCard";
 import EmptyState from "@/components/ui/EmptyState";
 import Reveal from "@/components/ui/Reveal";
 import SearchField from "@/components/ui/SearchField";
+import { InspectionDataButton } from "@/components/inspections/InspectionDataPanel";
 
 import {
   OVERLINE,
@@ -190,14 +191,15 @@ const ProjectCard = ({ project, canEdit, onEdit }) => {
         )}
       </div>
 
-      {canEdit && (
-        <div className="border-t border-line-subtle p-3">
-          <button type="button" onClick={onEdit} className={`${BTN_SECONDARY} w-full`}>
+      <div className="flex flex-col gap-2 border-t border-line-subtle p-3 sm:flex-row">
+        <InspectionDataButton project={{ id: project.id, type: "Dron", name: project.name }} className="w-full sm:flex-1" />
+        {canEdit && (
+          <button type="button" onClick={onEdit} className={`${BTN_SECONDARY} w-full sm:flex-1`}>
             <Pencil size={15} aria-hidden="true" />
             {t("projects.editProject")}
           </button>
-        </div>
-      )}
+        )}
+      </div>
     </BentoCard>
     </li>
   );

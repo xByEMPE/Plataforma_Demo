@@ -132,6 +132,19 @@ describe('Proyectos del cliente: lista «Mis proyectos»', () => {
     expect(mocks.insp.getInspectionTurbines).toHaveBeenCalledWith(expect.objectContaining({ id: 'd1' }), { approvedOnly: true });
   });
 
+  it('una inspección LPS también tiene «Ver mapa» (solo turbinas aprobadas)', async () => {
+    mocks.insp.listInspectionProjects.mockResolvedValue([
+      ...INSPECTIONS,
+      { ...INSPECTIONS[0], id: 'l1', type: 'LPS', name: 'LPS Norte', parkName: 'P.E. Norte' },
+    ]);
+    renderList();
+    const row = await rowOf('LPS Norte');
+    fireEvent.click(within(row).getByRole('button', { name: /Ver mapa/ }));
+    const map = await screen.findByTestId('turbine-map');
+    expect(row.nextElementSibling).toContainElement(map);
+    expect(mocks.insp.getInspectionTurbines).toHaveBeenCalledWith(expect.objectContaining({ id: 'l1', type: 'LPS' }), { approvedOnly: true });
+  });
+
   it('sin proyectos ni inspecciones → «Aún no tienes proyectos.»', async () => {
     mocks.client.listProjects.mockResolvedValue([]);
     mocks.insp.listInspectionProjects.mockResolvedValue([]);

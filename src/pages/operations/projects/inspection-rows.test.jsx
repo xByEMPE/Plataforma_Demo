@@ -143,12 +143,25 @@ describe('Proyectos: inspecciones de la plataforma anterior', () => {
     expect(screen.getByText('Inspección dron Sierra')).toBeInTheDocument();
   });
 
-  it('«Ver mapa» solo en Dron: despliega el mapa debajo y abrir un reporte usa una pestaña nueva', async () => {
+  it('«Ver mapa» también en LPS: abrir un aerogenerador va al visor LPS en una pestaña nueva', async () => {
     const open = vi.spyOn(window, 'open').mockImplementation(() => null);
     setup();
     const lps = await rowOf('LPS Norte');
-    expect(within(lps).queryByRole('button', { name: /Ver mapa/ })).toBeNull();
+    const btn = within(lps).getByRole('button', { name: /Ver mapa/ });
+    expect(btn).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(btn);
+    expect(btn).toHaveAttribute('aria-expanded', 'true');
+    const map = await screen.findByTestId('turbine-map');
+    expect(lps.nextElementSibling).toContainElement(map);
+    expect(mocks.insp.getInspectionTurbines).toHaveBeenCalledWith(expect.objectContaining({ id: 'l1', type: 'LPS' }), { approvedOnly: false });
 
+    fireEvent.click(within(map).getByRole('button', { name: 'Abrir reporte A 01' }));
+    expect(open).toHaveBeenCalledWith('/lps-viewer/l1/A%2001', '_blank', 'noopener,noreferrer');
+  });
+
+  it('«Ver mapa» en Dron: despliega el mapa debajo y abrir un reporte usa una pestaña nueva', async () => {
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+    setup();
     const dron = await rowOf('Inspección dron Sierra');
     const btn = within(dron).getByRole('button', { name: /Ver mapa/ });
     expect(btn).toHaveAttribute('aria-expanded', 'false');

@@ -1524,5 +1524,15 @@
   "Sin reparaciones registradas": "No repairs recorded",
   "{{total}} en total · {{released}} liberadas": "{{total}} in total · {{released}} released",
   "Informes aprobados por Calidad": "Reports approved by Quality",
-  "No se pudieron cargar los informes.": "The reports could not be loaded."
+  "No se pudieron cargar los informes.": "The reports could not be loaded.",
+  "Ver datos": "View data",
+  "Aerogeneradores del proyecto y su estado de inspección.": "Project wind turbines and their inspection status.",
+  "Visor LPS": "LPS viewer",
+  "No se pudieron cargar los datos LPS.": "The LPS data could not be loaded.",
+  "Las mediciones de este aerogenerador aún se encuentran en revisión y no han sido aprobadas.": "The measurements for this wind turbine are still under review and have not been approved.",
+  "Fecha de inspección": "Inspection date",
+  "Sin mediciones registradas": "No measurements recorded",
+  "Mediciones LPS": "LPS measurements",
+  "Foto de identificación": "Identification photo",
+  "Foto de identificación de {{name}}": "Identification photo of {{name}}"
 }

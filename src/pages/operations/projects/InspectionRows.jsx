@@ -1,19 +1,14 @@
-import React, { useCallback, useEffect, useId, useState } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import { Map as MapIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { tx } from '@/i18n/tx';
 import Pill from '@/components/ui/Pill';
 import StatusPill from '@/components/ui/StatusPill';
 import ServiceLineBadge from '@/components/ui/ServiceLineBadge';
-import Skeleton from '@/components/feedback/Skeleton';
-import TurbineMapSection from '@/components/maps/TurbineMapSection';
-import { useProjectMapData } from '@/hooks/useProjectMapData';
-import { buildMapItems } from '@/lib/mapItems';
-import { signImageUrl } from '@/lib/storageUrls';
-import { inspectionTurbineState } from '@/lib/inspectionProgress';
-import { BTN_DANGER, BTN_INFO } from '@/lib/classes';
+import InspectionDataPanel from '@/components/inspections/InspectionDataPanel';
+import { BTN_INFO } from '@/lib/classes';
 import { cn } from '@/lib/utils';
-import { getInspectionProgress, getInspectionTurbines, listInspectionProjects } from '@/data/repositories/inspectionProjectsRepository';
+import { getInspectionProgress, listInspectionProjects } from '@/data/repositories/inspectionProjectsRepository';
 import ProgressCell from './ProgressCell';
 
 const DASH = '—';
@@ -78,75 +73,9 @@ export const useInspectionRowProgress =(project, approvedOnly) => {
   return state;
 };
 
-const stateLabel = (key) => (key === 'done' ? tx('Completado') : key === 'progress' ? tx('En progreso') : tx('Pendiente'));
-
-const openReport = (projectId, item) => {
-  window.open(`/report-viewer/${projectId}/${encodeURIComponent(item.name)}`, '_blank', 'noopener,noreferrer');
-};
-
-/** Mapa de turbinas de una inspección con dron (lo que antes mostraba Progreso General). */
-export const InspectionMap =({ project, approvedOnly }) => {
-  useTranslation();
-  const [state, setState] = useState({ status: 'loading', turbines: [], progressRows: [], error: null });
-  const load = useCallback(() => {
-    let cancelled = false;
-    setState((s) => ({ ...s, status: 'loading', error: null }));
-    getInspectionTurbines({ id: project.id, type: project.type }, { approvedOnly })
-      .then(({ turbines, progressRows }) => !cancelled && setState({ status: 'ready', turbines, progressRows, error: null }))
-      .catch((error) => !cancelled && setState({ status: 'error', turbines: [], progressRows: [], error }));
-    return () => {
-      cancelled = true;
-    };
-  }, [project.id, project.type, approvedOnly]);
-  useEffect(() => load(), [load]);
-
-  const mapData = useProjectMapData(project.id, state.status === 'ready', state.turbines.length);
-
-  if (state.status === 'loading') {
-    return (
-      <div role="status" aria-label={tx('Cargando mapa')}>
-        <Skeleton lines={4} className="p-5" />
-      </div>
-    );
-  }
-  if (state.status === 'error') {
-    return (
-      <div role="alert" className="m-4 flex flex-wrap items-center justify-between gap-2 rounded-md border border-error-border bg-error-bg px-3 py-2 text-sm text-error-text">
-        <span>{tx('No se pudieron cargar las turbinas.')}</span>
-        <button type="button" onClick={load} className={cn(BTN_DANGER, '!h-8 !px-3')}>
-          {tx('Reintentar')}
-        </button>
-      </div>
-    );
-  }
-  if (state.turbines.length === 0) {
-    return <p className="px-5 py-6 text-sm text-ink-muted">{tx('Sin turbinas registradas.')}</p>;
-  }
-  const rowById = new Map(state.progressRows.map((r) => [r.turbine_id, r]));
-  const items = buildMapItems({
-    turbines: state.turbines,
-    mapRows: mapData.rows,
-    resolveStatus: (turbine) => {
-      const key = inspectionTurbineState(turbine, rowById.get(turbine.id));
-      return { key, label: stateLabel(key) };
-    },
-    canOpenReport: (turbine) => inspectionTurbineState(turbine, rowById.get(turbine.id)) === 'done',
-  });
-  return (
-    <TurbineMapSection
-      items={items}
-      loading={mapData.loading && mapData.rows === null}
-      error={mapData.error}
-      onRetry={mapData.reload}
-      onOpenReport={(item) => openReport(project.id, item)}
-      getPhotoUrl={signImageUrl}
-    />
-  );
-};
-
 /**
  * Fila de una inspección de la plataforma anterior dentro de la tabla de un grupo de Proyectos. No abre el detalle
- * del backoffice; las de dron despliegan su mapa debajo con «Ver mapa».
+ * del backoffice; «Ver mapa» despliega debajo sus datos de inspección (dron y LPS).
  * @param {{ project: object, showTechnicians: boolean, approvedOnly: boolean, colSpan: number }} props
  */
 export const InspectionRow = ({ project, showTechnicians, approvedOnly, colSpan }) => {
@@ -154,7 +83,6 @@ export const InspectionRow = ({ project, showTechnicians, approvedOnly, colSpan 
   const mapId = useId();
   const [open, setOpen] = useState(false);
   const progress = useInspectionRowProgress(project, approvedOnly);
-  const isDron = project.type === 'Dron';
   return (
     <>
       <tr className="border-b border-line-subtle last:border-0">
@@ -185,24 +113,22 @@ export const InspectionRow = ({ project, showTechnicians, approvedOnly, colSpan 
           {DASH}
         </td>
         <td className="whitespace-nowrap px-3 py-3">
-          {isDron ? (
-            <button
-              type="button"
-              aria-expanded={open}
-              aria-controls={mapId}
-              onClick={() => setOpen((o) => !o)}
-              className={cn(BTN_INFO, '!h-8 !px-3 text-xs')}
-            >
-              <MapIcon size={14} aria-hidden="true" />
-              {tx('Ver mapa')}
-            </button>
-          ) : null}
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={mapId}
+            onClick={() => setOpen((o) => !o)}
+            className={cn(BTN_INFO, '!h-8 !px-3 text-xs')}
+          >
+            <MapIcon size={14} aria-hidden="true" />
+            {tx('Ver mapa')}
+          </button>
         </td>
       </tr>
-      {isDron && open ? (
+      {open ? (
         <tr id={mapId} className="border-b border-line-subtle bg-surface-card/40">
           <td colSpan={colSpan} className="p-0">
-            <InspectionMap project={project} approvedOnly={approvedOnly} />
+            <InspectionDataPanel project={project} approvedOnly={approvedOnly} />
           </td>
         </tr>
       ) : null}

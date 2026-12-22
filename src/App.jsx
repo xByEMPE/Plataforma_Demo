@@ -16,6 +16,7 @@ import DataCapturePage from '@/pages/DataCapturePage';
 import ReportsPortalPage from '@/pages/ReportsPortalPage';
 import ReportEditorPage from '@/pages/ReportEditorPage';
 import ReportViewerPage from '@/pages/ReportViewerPage';
+import LpsViewerPage from '@/pages/LpsViewerPage';
 import DamageEditorPage from '@/pages/DamageEditorPage';
 import DamageEditorPageTest from '@/pages/DamageEditorPageTest';
 import ImageViewerPage from '@/pages/ImageViewerPage';
@@ -298,6 +299,15 @@ const App = () => {
             element={isAuthenticated ? (
               <PermissionGuard>
                 <ReportViewerPage />
+              </PermissionGuard>
+            ) : <Navigate to="/login" />}
+          />
+          {/* Visor LPS: mismo acceso que el visor de reportes (la página limita al cliente a turbinas Aprobado) */}
+          <Route
+            path="/lps-viewer/:projectId/:turbineName"
+            element={isAuthenticated ? (
+              <PermissionGuard>
+                <LpsViewerPage />
               </PermissionGuard>
             ) : <Navigate to="/login" />}
           />

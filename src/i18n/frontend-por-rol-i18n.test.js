@@ -46,6 +46,8 @@ const FILES = [
   'src/pages/operations/projects/ProgressCell.jsx',
   'src/pages/operations/projects/InspectionRows.jsx',
   'src/pages/operations/projects/ClientProjectsList.jsx',
+  'src/components/inspections/InspectionDataPanel.jsx',
+  'src/pages/LpsViewerPage.jsx',
   'src/pages/operations/projects/ClientProjectDetail.jsx',
   'src/pages/operations/review/ClientPublishedRepairsPage.jsx',
   'src/pages/panel/MyPanelPage.jsx',

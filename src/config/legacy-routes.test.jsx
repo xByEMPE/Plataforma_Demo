@@ -54,6 +54,7 @@ vi.mock('@/pages/DataCapturePage', () => mocks.stub('captura'));
 vi.mock('@/pages/ReportsPortalPage', () => mocks.stub('portal-reportes'));
 vi.mock('@/pages/ReportEditorPage', () => mocks.stub('editor-reportes'));
 vi.mock('@/pages/ReportViewerPage', () => mocks.stub('visor-reportes'));
+vi.mock('@/pages/LpsViewerPage', () => mocks.stub('visor-lps'));
 vi.mock('@/pages/DamageEditorPage', () => mocks.stub('editor-danos'));
 vi.mock('@/pages/DamageEditorPageTest', () => mocks.stub('editor-danos-prueba'));
 vi.mock('@/pages/ImageViewerPage', () => mocks.stub('visor-imagenes'));
@@ -204,6 +205,18 @@ describe('rutas de siempre con el menú por rol (etapa 1)', () => {
     renderAt('/operaciones/revision');
     expect(await screen.findByText('pagina:mi-panel')).toBeInTheDocument();
     expect(screen.getByTestId('path')).toHaveTextContent(/^\/$/);
+    expect(screen.queryByRole('heading', { name: /No tienes permiso/ })).toBeNull();
+  });
+
+  it('/lps-viewer/:projectId/:turbineName existe y se monta para Planner Palas y para el cliente (igual que /report-viewer)', async () => {
+    asRole('planner_palas');
+    const { unmount } = renderAt('/lps-viewer/p/WTG-01');
+    expect(await screen.findByText('pagina:visor-lps')).toBeInTheDocument();
+    expect(screen.getByTestId('path')).toHaveTextContent(/^\/lps-viewer\/p\/WTG-01$/);
+    unmount();
+    asRole('client');
+    renderAt('/lps-viewer/p/WTG-01');
+    expect(await screen.findByText('pagina:visor-lps')).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: /No tienes permiso/ })).toBeNull();
   });
 
