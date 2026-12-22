@@ -32,7 +32,8 @@ const A = {
   wtg: [...all, 'planner_palas'],
   campo: ['reparador', 'auxiliar'],
   aprob: [...all, 'comercial'],
-  docpend: [...all, 'gestor_doc', 'rh', dir], docveh: [...all, 'gestor_doc', 'rh', dir], doccol: [...all, 'gestor_doc', 'rh', dir],
+  // «Pendientes de carga» (docpend) se retiró en la etapa 1b: su contenido vive en Mi panel del gestor documental
+  docveh: [...all, 'gestor_doc', 'rh', dir], doccol: [...all, 'gestor_doc', 'rh', dir],
   drive: [...all, 'gestor_doc', 'rh', dir],
   calrep: ['ti_lider', 'planner_palas', 'coord_palas', 'calidad'],
   calkpi: [...all, 'calidad', dir], calctrl: [...all, 'calidad', dir], caldoc: [...all, 'calidad', dir],
@@ -75,6 +76,10 @@ describe('catálogo de roles y secciones', () => {
     for (const gone of ['permissionsFor', 'roleKeyFor', 'legacyRoleFor', 'BASE_PERMISSIONS', 'ROLE_PERMISSIONS', 'LEGACY_BY_KEY']) {
       expect(catalog).not.toHaveProperty(gone);
     }
+  });
+
+  it('ya no hay sección «Pendientes de carga» (docpend)', () => {
+    expect(SECTION_PERMISSIONS).not.toHaveProperty('docpend');
   });
 
   it('TI = Master Dev y desarrolladores', () => {

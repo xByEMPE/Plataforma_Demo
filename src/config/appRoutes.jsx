@@ -53,7 +53,6 @@ export const APP_ROUTES = Object.freeze([
   // Comercial
   route('/comercial/aprobaciones', 'projects:approve_commercial', 'Aprobaciones', 'Proyectos en planeación esperando aprobación comercial.'),
   // Documentación
-  route('/documentacion/pendientes', 'documents:read', 'Pendientes de carga', 'Proyectos que esperan la evidencia de la carga documental.'),
   route('/documentacion/vehiculos', SECTION_PERMISSIONS.docveh, 'Vehículos', 'Documentos y vigencias de los vehículos.'),
   route('/documentacion/colaboradores', 'documents:read', 'Colaboradores', 'Documentos por persona.'),
   route('/documentacion/drive', 'documents:read', 'Drive', 'Carpetas compartidas de documentación.'),

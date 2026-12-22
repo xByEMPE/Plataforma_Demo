@@ -46,6 +46,7 @@ const MIGRATED_FILES = [
   'lib/lpsData.js',
   'pages/operations/projects/ClientProjectDetail.jsx',
   'pages/operations/review/ClientPublishedRepairsPage.jsx',
+  'pages/panel/sections/DocEvidenceSection.jsx',
   'components/projects/formKit.jsx',
   'components/reportViewer/viewerKit.jsx',
   'components/reportViewer/ImageCarousel.jsx',

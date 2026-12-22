@@ -55,6 +55,7 @@ const FILES = [
   'src/pages/panel/sections/CommercialQueueSection.jsx',
   'src/pages/panel/sections/PlaceholderSections.jsx',
   'src/pages/panel/sections/TiTicketsSection.jsx',
+  'src/pages/panel/sections/DocEvidenceSection.jsx',
   'src/pages/ti/TicketsPage.jsx',
   'src/pages/ti/TicketDetailPage.jsx',
   'src/lib/timeAgo.js',

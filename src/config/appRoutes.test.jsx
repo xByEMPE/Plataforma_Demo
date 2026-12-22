@@ -14,7 +14,7 @@ vi.mock('@/contexts/PermissionsContext', () => ({ usePermissions: () => mocks.ct
 const SPEC_PATHS = [
   '/operaciones/proyectos', '/operaciones/proyectos/nuevo', '/operaciones/proyectos/:id', '/operaciones/proyectos/:id/:tab',
   '/operaciones/planeacion', '/operaciones/reportes', '/operaciones/revision', '/comercial/aprobaciones',
-  '/documentacion/pendientes', '/documentacion/vehiculos', '/documentacion/colaboradores', '/documentacion/drive',
+  '/documentacion/vehiculos', '/documentacion/colaboradores', '/documentacion/drive',
   '/calidad/reportes', '/calidad/kpi', '/calidad/control-reparaciones', '/calidad/documentos', '/calidad/encuestas',
   '/hse/cumplimiento', '/hse/calendario', '/hse/vehiculos', '/hse/extintores', '/hse/kits', '/hse/canastillas', '/hse/control-documental',
   '/rh/colaboradores', '/rh/capacitaciones', '/rh/vehiculos', '/campo/reparaciones', '/campo/reparaciones/:damageId',
@@ -53,6 +53,11 @@ describe('appRoutes', () => {
       </MemoryRouter>,
     );
     expect(screen.getByText('ruta /operaciones/proyectos/:id/editar')).toBeInTheDocument();
+  });
+
+  it('«Pendientes de carga» ya no existe: su contenido vive en Mi panel del gestor documental', () => {
+    expect(APP_ROUTES.map((r) => r.path)).not.toContain('/documentacion/pendientes');
+    expect(APP_ROUTES.map((r) => r.title)).not.toContain('Pendientes de carga');
   });
 
   it('no hay rutas duplicadas', () => {

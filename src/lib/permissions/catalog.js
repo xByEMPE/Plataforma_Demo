@@ -44,7 +44,6 @@ export const SECTION_PERMISSIONS = Object.freeze({
   wtg: 'menu:wtg_generator', // Generador WTG
   campo: 'menu:my_repair_reports', // Mis informes de reparación
   aprob: 'projects:approve_commercial',
-  docpend: 'documents:read',
   docveh: 'documents:read',
   doccol: 'documents:read',
   drive: 'documents:read',

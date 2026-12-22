@@ -162,6 +162,15 @@ describe('menú por rol (etapa 1)', () => {
     expect(opsTos({ permissions: ['repair_reviews:read_published'], roleKey: 'hse' })).not.toContain('/operaciones/revision');
   });
 
+  it('ni el gestor documental ni RH (ni nadie) ven «Pendientes de carga»', () => {
+    for (const role of ['gestor_doc', 'hr_admin', ...ROLE_KEYS]) {
+      const items = visibleHubs(role).flatMap((h) => h.items);
+      expect(items.map((i) => i.label), role).not.toContain('Pendientes de carga');
+      expect(items.map((i) => i.to), role).not.toContain('/documentacion/pendientes');
+    }
+    expect(ids('gestor_doc')).toEqual(expect.arrayContaining(['docveh', 'doccol', 'drive']));
+  });
+
   it('Vehículos de Documentación ya no se abre con vehicles:read (HSE no lo ve)', () => {
     expect(ids('hse')).not.toContain('docveh');
     expect(ids('gestor_doc')).toContain('docveh');

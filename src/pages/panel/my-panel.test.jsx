@@ -10,7 +10,9 @@ import MyPanelPage from './MyPanelPage';
 const mocks = vi.hoisted(() => ({
   ctx: {}, today: new Date('2026-12-10T12:00:00'), toast: vi.fn(),
   repo: { listProjects: vi.fn(), getProjectProgress: vi.fn(), getProject: vi.fn(), decideCommercialApproval: vi.fn() },
+  access: { listPending: vi.fn(), setStatus: vi.fn() },
 }));
+vi.mock('@/data/repositories/accessRepository', () => ({ getAccessRepository: () => mocks.access }));
 vi.mock('@/contexts/PermissionsContext', () => ({ usePermissions: () => mocks.ctx }));
 vi.mock('./useToday', async (orig) => ({ ...(await orig()), useToday: () => mocks.today }));
 vi.mock('@/components/ui/use-toast', () => ({ toast: mocks.toast }));
@@ -42,6 +44,8 @@ beforeEach(() => {
   mocks.repo.getProjectProgress.mockReset().mockResolvedValue({});
   mocks.repo.getProject.mockReset().mockResolvedValue(null);
   mocks.repo.decideCommercialApproval.mockReset().mockResolvedValue(undefined);
+  mocks.access.listPending.mockReset().mockResolvedValue([]);
+  mocks.access.setStatus.mockReset().mockResolvedValue(undefined);
 });
 
 describe('MyPanelPage', () => {
@@ -91,9 +95,24 @@ describe('MyPanelPage', () => {
     }
   });
 
+  it('gestor documental: «Evidencia documental por confirmar» con datos reales (no el placeholder)', async () => {
+    mocks.access.listPending.mockResolvedValue([
+      { projectId: 'p1', projectCode: 'PE-162-26', projectName: 'Supervisión P.E. PER I', collaboratorId: 'c1', fullName: 'Daniel Cruz',
+        status: 'PENDIENTE_DOCUMENTOS', note: null, dueOn: '2026-12-11', fit: true },
+    ]);
+    setup('gestor_doc');
+    const attention = await screen.findByRole('region', { name: /Requiere tu atención/ });
+    expect(await within(attention).findByText('Daniel Cruz')).toBeInTheDocument();
+    expect(within(attention).getByRole('heading', { name: 'Evidencia documental por confirmar' })).toBeInTheDocument();
+    expect(within(attention).getByText('Vence pronto')).toBeInTheDocument();
+    expect(within(attention).getByRole('button', { name: 'Enviar al cliente' })).toBeInTheDocument();
+    expect(within(attention).queryByText('Proyectos que esperan la evidencia de la carga documental con el cliente.')).toBeNull();
+    expect(mocks.access.listPending).toHaveBeenCalledTimes(1);
+  });
+
   it('gestor documental, HSE y RH muestran sus bloques en desarrollo', async () => {
     for (const [role, texts] of [
-      ['gestor_doc', ['Evidencia documental por confirmar', 'Documentos por actualizar']],
+      ['gestor_doc', ['Documentos por actualizar']],
       ['hse', ['Pendientes de recabar del mes']],
       ['hr_admin', ['Cursos y certificaciones por vencer', 'Esta semana']],
       ['repairer', ['Mis proyectos y aerogeneradores']],

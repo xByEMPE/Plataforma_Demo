@@ -44,7 +44,6 @@ export const HUBS = Object.freeze([
   {
     id: 'doc', label: 'Documentación', icon: FileCheck2,
     items: [
-      { id: 'docpend', to: '/documentacion/pendientes', label: 'Pendientes de carga', icon: ClipboardCheck, section: 'docpend' },
       { id: 'docveh', to: '/documentacion/vehiculos', label: 'Vehículos', icon: Truck, section: 'docveh' },
       { id: 'doccol', to: '/documentacion/colaboradores', label: 'Colaboradores', icon: Users, section: 'doccol' },
       { id: 'drive', to: '/documentacion/drive', label: 'Drive', icon: Folder, section: 'drive' },
