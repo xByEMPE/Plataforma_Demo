@@ -11,7 +11,7 @@ import { nextProjectCode } from '@/data/repositories/projectCode';
 const mocks = vi.hoisted(() => ({
   repo: {
     listServices: vi.fn(), listParks: vi.fn(), listCollaborators: vi.fn(), listCodesForYear: vi.fn(), createProject: vi.fn(),
-    getProjectDraft: vi.fn(), updateProject: vi.fn(),
+    getProjectDraft: vi.fn(), updateProject: vi.fn(), listProjectTeams: vi.fn(),
   },
 }));
 vi.mock('@/data/repositories/projectsRepository', () => ({ getProjectsRepository: () => mocks.repo }));
@@ -74,6 +74,7 @@ beforeEach(() => {
   mocks.repo.listCollaborators.mockResolvedValue(PEOPLE);
   mocks.repo.listCodesForYear.mockResolvedValue([`PE-162-${YY}`, `PE-160-${YY}`]);
   mocks.repo.createProject.mockResolvedValue('new-id');
+  mocks.repo.listProjectTeams.mockResolvedValue([]);
   vi.mocked(nextProjectCode).mockClear();
 });
 afterEach(() => localStorage.clear());
@@ -107,6 +108,12 @@ describe('lógica del asistente', () => {
     const base = draft({ serviceId: 's-rep', parkId: 'f1', name: 'Supervisión Salvacon', clientId: 'cl1', turbinesPlanned: '12' });
     expect(draftFingerprint({ ...base })).toBe(draftFingerprint(base));
     ['name', 'clientId', 'turbinesPlanned'].forEach((k) => expect(draftFingerprint({ ...base, [k]: 'otro' })).not.toBe(draftFingerprint(base)));
+  });
+
+  it('la huella cambia si en la base cambia el equipo de un técnico (sin importar el orden)', () => {
+    const base = draft({ technicianIds: ['c3', 'c4'], technicianTeams: { c3: 't-1', c4: null } });
+    expect(draftFingerprint({ ...base, technicianTeams: { c4: null, c3: 't-1' } })).toBe(draftFingerprint(base));
+    expect(draftFingerprint({ ...base, technicianTeams: { c3: 't-2', c4: null } })).not.toBe(draftFingerprint(base));
   });
 
   it('avanceUnit: reparación de palas se mide por reparación; lo demás por máquina', () => {
@@ -361,6 +368,57 @@ describe('ProjectWizardPage', () => {
       expect(mocks.repo.listCodesForYear).not.toHaveBeenCalled();
       expect(nextProjectCode).not.toHaveBeenCalled();
       expect(localStorage.getItem(EDIT_KEY)).toBeNull();
+    });
+
+    it('con equipos: cada técnico seleccionado tiene su selector de equipo y el cambio se guarda', async () => {
+      mocks.repo.listProjectTeams.mockResolvedValue([{ id: 't-1', name: 'Equipo demo' }, { id: 't-2', name: 'Equipo norte' }]);
+      mocks.repo.getProjectDraft.mockResolvedValue({ ...EDIT_DRAFT, technicianTeams: { c3: 't-1' } });
+      renderEdit();
+      await screen.findByLabelText('Servicio');
+      expect(mocks.repo.listProjectTeams).toHaveBeenCalledWith(PID);
+      goToTeam();
+      const team = screen.getByLabelText('Equipo de Daniel Cruz');
+      expect(team).toHaveValue('t-1');
+      expect(within(team).getAllByRole('option').map((o) => o.textContent)).toEqual(['Sin equipo', 'Equipo demo', 'Equipo norte']);
+      // Solo los técnicos seleccionados llevan selector.
+      expect(screen.queryByLabelText('Equipo de Sofía Ramos')).toBeNull();
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Sofía Ramos' }));
+      expect(screen.getByLabelText('Equipo de Sofía Ramos')).toHaveValue('');
+      choose('Equipo de Daniel Cruz', 't-2');
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+      await screen.findByText('detalle del proyecto');
+      expect(mocks.repo.updateProject).toHaveBeenCalledWith(
+        PID,
+        expect.objectContaining({ technicianIds: ['c3', 'c4'], technicianTeams: { c3: 't-2' } }),
+      );
+    });
+
+    it('elegir «Sin equipo» manda el técnico sin equipo (null)', async () => {
+      mocks.repo.listProjectTeams.mockResolvedValue([{ id: 't-1', name: 'Equipo demo' }, { id: 't-2', name: 'Equipo norte' }]);
+      mocks.repo.getProjectDraft.mockResolvedValue({ ...EDIT_DRAFT, technicianTeams: { c3: 't-1' } });
+      renderEdit();
+      await screen.findByLabelText('Servicio');
+      goToTeam();
+      choose('Equipo de Daniel Cruz', '');
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+      await screen.findByText('detalle del proyecto');
+      expect(mocks.repo.updateProject.mock.calls[0][1].technicianTeams).toEqual({ c3: null });
+    });
+
+    it('proyecto sin equipos: no aparece el selector de equipo', async () => {
+      renderEdit();
+      await screen.findByLabelText('Servicio');
+      goToTeam();
+      expect(screen.getByRole('checkbox', { name: 'Daniel Cruz' })).toBeChecked();
+      expect(screen.queryByLabelText(/^Equipo de /)).toBeNull();
+    });
+
+    it('en creación no aparece el selector de equipo ni se piden equipos', async () => {
+      renderWizard();
+      await fillAll();
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Daniel Cruz' }));
+      expect(screen.queryByLabelText(/^Equipo de /)).toBeNull();
+      expect(mocks.repo.listProjectTeams).not.toHaveBeenCalled();
     });
 
     it('editar solo fechas no renombra, no cambia el cliente ni reescribe el texto de WTG', async () => {

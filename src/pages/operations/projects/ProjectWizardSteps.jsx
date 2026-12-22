@@ -161,8 +161,11 @@ export const DatesStep = ({ draft, set, park, service, invalid }) => {
   );
 };
 
-/** Paso 4: supervisor, planner de la línea, coordinador y técnicos. */
-export const TeamStep = ({ draft, set, people, line }) => {
+/**
+ * Paso 4: supervisor, planner de la línea, coordinador y técnicos. Con `teams` (solo al editar un proyecto que ya tiene
+ * equipos) cada técnico seleccionado lleva su selector de equipo.
+ */
+export const TeamStep = ({ draft, set, people, line, teams = [] }) => {
   useTranslation();
   const [filter, setFilter] = useState('');
   const technicians = useMemo(() => {
@@ -171,6 +174,7 @@ export const TeamStep = ({ draft, set, people, line }) => {
   }, [people, filter]);
   const toggle = (id) =>
     set({ technicianIds: draft.technicianIds.includes(id) ? draft.technicianIds.filter((t) => t !== id) : [...draft.technicianIds, id] });
+  const setTeam = (id, teamId) => set({ technicianTeams: { ...(draft.technicianTeams ?? {}), [id]: teamId || null } });
   const personSelect = (id, label, field, optional = false) => (
     <Field id={id} label={label} hint={optional ? tx('Opcional') : undefined}>
       <Select id={id} value={draft[field]} onChange={(v) => set({ [field]: v })}>
@@ -204,14 +208,34 @@ export const TeamStep = ({ draft, set, people, line }) => {
         />
         <ul className="max-h-56 overflow-y-auto rounded-lg border border-line-subtle">
           {technicians.length === 0 ? <li className="p-3 text-sm text-ink-muted">{tx('Sin técnicos que coincidan.')}</li> : null}
-          {technicians.map((p) => (
-            <li key={p.id} className="border-b border-line-subtle last:border-0">
-              <label className="flex cursor-pointer items-center gap-3 px-3 py-2 text-sm text-ink hover:bg-surface-card/50">
-                <input type="checkbox" checked={draft.technicianIds.includes(p.id)} onChange={() => toggle(p.id)} />
-                {p.name}
-              </label>
-            </li>
-          ))}
+          {technicians.map((p) => {
+            const selected = draft.technicianIds.includes(p.id);
+            return (
+              <li key={p.id} className="flex flex-wrap items-center border-b border-line-subtle last:border-0 sm:flex-nowrap sm:pr-3">
+                <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 px-3 py-2 text-sm text-ink hover:bg-surface-card/50">
+                  <input type="checkbox" checked={selected} onChange={() => toggle(p.id)} />
+                  {p.name}
+                </label>
+                {selected && teams.length > 0 ? (
+                  <div className="w-full px-3 pb-2 sm:w-48 sm:shrink-0 sm:p-0">
+                    <select
+                      value={draft.technicianTeams?.[p.id] ?? ''}
+                      onChange={(e) => setTeam(p.id, e.target.value)}
+                      aria-label={tx('Equipo de {{nombre}}', { nombre: p.name })}
+                      className={INPUT}
+                    >
+                      <option value="">{tx('Sin equipo')}</option>
+                      {teams.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : null}
+              </li>
+            );
+          })}
         </ul>
       </fieldset>
     </div>

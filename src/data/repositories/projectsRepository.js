@@ -36,7 +36,7 @@ const DETAIL_SELECT = `
 const DRAFT_SELECT = `
   id, code, name, client_id, status, service_id, wind_farm_id, start_date, end_date, turbines_planned, turbines_planned_norm,
   turbines_involved, supervisor_id, planner_id, coordinator_id, workflow_state, return_reason,
-  technicians:project_technicians(collaborator_id, is_active)`;
+  technicians:project_technicians(collaborator_id, is_active, team_id)`;
 const NOT_FOUND = 'No encontramos este proyecto.';
 
 // Códigos con los que la base avisa que una función aún no existe (PGRST202 en PostgREST v12; 42883 en Postgres).
@@ -97,34 +97,53 @@ const todayLocal = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
+/** Agrupa ids por el equipo que les toca (`teamOf(id)`), para un update por equipo. */
+const byTeam = (ids, teamOf) => {
+  const groups = new Map();
+  ids.forEach((id) => {
+    const team = teamOf(id);
+    groups.set(team, [...(groups.get(team) ?? []), id]);
+  });
+  return [...groups];
+};
+
 /**
  * Deja los técnicos del proyecto como `wanted`, comparando contra TODAS sus filas (activas e inactivas): los quitados
  * se desactivan con fecha de salida de hoy, los que estuvieron y vuelven se reactivan sin fecha de salida (como el
- * reemplazo autorizado de la base, apply_personnel_replacement) y los nuevos se insertan. Nunca se borran filas.
+ * reemplazo autorizado de la base, apply_personnel_replacement) y los nuevos se insertan con fecha de inicio de hoy.
+ * Nunca se borran filas. `teams` ({ colaborador: equipo|null }) fija el equipo de los nuevos y reactivados (sin entrada
+ * → sin equipo) y cambia el de los activos que lo traen distinto; un activo sin entrada conserva el suyo.
  */
-const syncTechnicians = async (projectId, wanted) => {
-  const { data } = unwrap(await supabase.from('project_technicians').select('collaborator_id, is_active').eq('project_id', projectId));
+const syncTechnicians = async (projectId, wanted, teams = {}) => {
+  const { data } = unwrap(
+    await supabase.from('project_technicians').select('collaborator_id, is_active, team_id').eq('project_id', projectId),
+  );
   const active = new Set();
   const known = new Set();
+  const currentTeam = new Map();
   (data ?? []).forEach((t) => {
     known.add(t.collaborator_id);
+    currentTeam.set(t.collaborator_id, t.team_id ?? null);
     if (t.is_active !== false) active.add(t.collaborator_id);
   });
+  const teamOf = (id) => teams[id] ?? null;
   const want = new Set(wanted ?? []);
   const off = [...active].filter((id) => !want.has(id));
   const back = [...want].filter((id) => known.has(id) && !active.has(id));
   const added = [...want].filter((id) => !known.has(id));
-  const setActive = (ids, isActive) =>
-    supabase
-      .from('project_technicians')
-      .update({ is_active: isActive, end_date: isActive ? null : todayLocal() })
-      .eq('project_id', projectId)
-      .in('collaborator_id', ids);
+  const moved = [...want].filter((id) => active.has(id) && Object.hasOwn(teams, id) && teamOf(id) !== currentTeam.get(id));
+  const update = (patch, ids) =>
+    supabase.from('project_technicians').update(patch).eq('project_id', projectId).in('collaborator_id', ids);
   const msg = 'No se pudo actualizar el equipo';
-  if (off.length > 0) failOn(await setActive(off, false), msg);
-  if (back.length > 0) failOn(await setActive(back, true), msg);
+  if (off.length > 0) failOn(await update({ is_active: false, end_date: todayLocal() }, off), msg);
+  for (const [teamId, ids] of byTeam(back, teamOf)) {
+    failOn(await update({ is_active: true, end_date: null, team_id: teamId }, ids), msg);
+  }
+  for (const [teamId, ids] of byTeam(moved, teamOf)) failOn(await update({ team_id: teamId }, ids), msg);
   if (added.length > 0) {
-    failOn(await supabase.from('project_technicians').insert(added.map((id) => ({ project_id: projectId, collaborator_id: id }))), msg);
+    const startDate = todayLocal();
+    const rows = added.map((id) => ({ project_id: projectId, collaborator_id: id, team_id: teamOf(id), start_date: startDate }));
+    failOn(await supabase.from('project_technicians').insert(rows), msg);
   }
 };
 
@@ -385,6 +404,7 @@ const repository = {
     const { data } = unwrap(await supabase.from('projects_backoffice').select(DRAFT_SELECT).eq('id', id).maybeSingle());
     if (!data) return null;
     const turbines = data.turbines_planned_norm ?? data.turbines_involved;
+    const activeTechnicians = (data.technicians ?? []).filter((t) => t?.is_active !== false && t?.collaborator_id);
     return {
       step: 'service',
       serviceId: data.service_id ?? '',
@@ -395,7 +415,9 @@ const repository = {
       supervisorId: data.supervisor_id ?? '',
       plannerId: data.planner_id ?? '',
       coordinatorId: data.coordinator_id ?? '',
-      technicianIds: (data.technicians ?? []).filter((t) => t?.is_active !== false && t?.collaborator_id).map((t) => t.collaborator_id),
+      technicianIds: activeTechnicians.map((t) => t.collaborator_id),
+      // Equipo de cada técnico activo (null = sin equipo).
+      technicianTeams: Object.fromEntries(activeTechnicians.map((t) => [t.collaborator_id, t.team_id ?? null])),
       // Lo guardado, tal cual: el asistente lo conserva si no cambian servicio, parque o WTG.
       name: data.name ?? '',
       clientId: data.client_id ?? '',
@@ -447,7 +469,17 @@ const repository = {
     );
     // Sin filas guardadas: la RLS no lo permitió o el proyecto se concluyó mientras se editaba.
     if (!saved?.length) throw new Error('No se pudo guardar el proyecto: sin permiso o ya está concluido.');
-    await syncTechnicians(id, draft.technicianIds);
+    // También en ejecución: editar cambia técnicos y su equipo sin pasar por el reemplazo de personal.
+    await syncTechnicians(id, draft.technicianIds, draft.technicianTeams ?? {});
+  },
+
+  /** Equipos activos del proyecto (para asignar técnicos al editar), por su orden. Un id que no es UUID → []. */
+  async listProjectTeams(projectId) {
+    if (!UUID.test(String(projectId ?? ''))) return [];
+    const { data } = unwrap(
+      await supabase.from('project_teams').select('id, name').eq('project_id', projectId).eq('is_active', true).order('sort_order'),
+    );
+    return (data ?? []).map((t) => ({ id: t.id, name: t.name ?? DASH }));
   },
 };
 

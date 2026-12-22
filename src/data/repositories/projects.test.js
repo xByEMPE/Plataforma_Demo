@@ -450,17 +450,22 @@ describe('getProjectDraft', () => {
         id: ID, code: 'PE-0163-26', name: 'Supervisión Salvacon', client_id: 'cl1', status: 'programado', service_id: 's1', wind_farm_id: 'f1',
         start_date: '2026-12-01', end_date: '2027-01-15', turbines_planned: '12', turbines_planned_norm: 12, turbines_involved: null,
         supervisor_id: 'sup', planner_id: 'pl', coordinator_id: null, workflow_state: 'EN_PLANEACION', return_reason: 'Falta firma',
-        technicians: [{ collaborator_id: 't1', is_active: true }, { collaborator_id: 't2', is_active: false }, { collaborator_id: 't3', is_active: null }],
+        technicians: [
+          { collaborator_id: 't1', is_active: true, team_id: 'team-1' },
+          { collaborator_id: 't2', is_active: false, team_id: 'team-2' },
+          { collaborator_id: 't3', is_active: null, team_id: null },
+        ],
       },
       error: null,
     };
     expect(await repo.getProjectDraft(ID)).toEqual({
       step: 'service', serviceId: 's1', parkId: 'f1', startDate: '2026-12-01', endDate: '2027-01-15', turbines: '12',
-      supervisorId: 'sup', plannerId: 'pl', coordinatorId: '', technicianIds: ['t1', 't3'], status: 'programado', code: 'PE-0163-26',
+      supervisorId: 'sup', plannerId: 'pl', coordinatorId: '', technicianIds: ['t1', 't3'], technicianTeams: { t1: 'team-1', t3: null },
+      status: 'programado', code: 'PE-0163-26',
       name: 'Supervisión Salvacon', clientId: 'cl1', turbinesPlanned: '12', returnReason: 'Falta firma', workflowState: 'EN_PLANEACION',
     });
     const select = opsOf(callsOf('projects_backoffice')[0], 'select')[0][1];
-    ['name', 'client_id', 'turbines_planned,', 'workflow_state', 'return_reason'].forEach((col) => expect(select).toContain(col));
+    ['name', 'client_id', 'turbines_planned,', 'workflow_state', 'return_reason', 'team_id'].forEach((col) => expect(select).toContain(col));
   });
 
   it('conserva el texto original de turbines_planned aunque no sea un número', async () => {
@@ -474,9 +479,32 @@ describe('getProjectDraft', () => {
   it('campos nulos quedan vacíos (no "null")', async () => {
     state.responses.projects_backoffice = { data: { id: ID, code: null, status: 'planificacion', technicians: null }, error: null };
     expect(await repo.getProjectDraft(ID)).toMatchObject({
-      serviceId: '', parkId: '', startDate: '', turbines: '', technicianIds: [], code: '—', name: '', clientId: '', turbinesPlanned: '',
-      returnReason: null, workflowState: null,
+      serviceId: '', parkId: '', startDate: '', turbines: '', technicianIds: [], technicianTeams: {}, code: '—', name: '', clientId: '',
+      turbinesPlanned: '', returnReason: null, workflowState: null,
     });
+  });
+});
+
+describe('listProjectTeams', () => {
+  const ID = '11111111-1111-4111-8111-111111111111';
+
+  it('equipos activos del proyecto, por sort_order, con id y nombre', async () => {
+    state.responses.project_teams = { data: [{ id: 'team-1', name: 'Equipo demo' }, { id: 'team-2', name: 'Equipo norte' }], error: null };
+    expect(await repo.listProjectTeams(ID)).toEqual([{ id: 'team-1', name: 'Equipo demo' }, { id: 'team-2', name: 'Equipo norte' }]);
+    const call = callsOf('project_teams')[0];
+    expect(opsOf(call, 'select')[0][1]).toBe('id, name');
+    expect(opsOf(call, 'eq')).toEqual([['eq', 'project_id', ID], ['eq', 'is_active', true]]);
+    expect(opsOf(call, 'order')[0]).toEqual(['order', 'sort_order']);
+  });
+
+  it('id no UUID → lista vacía sin consultar', async () => {
+    expect(await repo.listProjectTeams('no-uuid')).toEqual([]);
+    expect(state.calls).toHaveLength(0);
+  });
+
+  it('un error de la base se propaga', async () => {
+    state.responses.project_teams = { data: null, error: { message: 'permission denied' } };
+    await expect(repo.listProjectTeams(ID)).rejects.toThrow(/permission denied/);
   });
 });
 
@@ -575,7 +603,9 @@ describe('updateProject', () => {
     expect(opsOf(off, 'eq')).toContainEqual(['eq', 'project_id', ID]);
     expect(opsOf(off, 'in')).toContainEqual(['in', 'collaborator_id', ['a']]);
     const ins = writes.find((c) => opsOf(c, 'insert').length);
-    expect(opsOf(ins, 'insert')[0][1]).toEqual([{ project_id: ID, collaborator_id: 'c' }]);
+    expect(opsOf(ins, 'insert')[0][1]).toEqual([
+      { project_id: ID, collaborator_id: 'c', team_id: null, start_date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/) },
+    ]);
     expect(writes.find((c) => opsOf(c, 'update')[0]?.[1]?.is_active === true)).toBeUndefined(); // b intacto
     expect(writes).toHaveLength(2);
   });
@@ -586,8 +616,66 @@ describe('updateProject', () => {
     await repo.updateProject(ID, draft);
     const writes = callsOf('project_technicians').filter((c) => opsOf(c, 'update').length || opsOf(c, 'insert').length);
     expect(writes).toHaveLength(1);
-    expect(opsOf(writes[0], 'update')[0][1]).toEqual({ is_active: true, end_date: null });
+    expect(opsOf(writes[0], 'update')[0][1]).toEqual({ is_active: true, end_date: null, team_id: null });
     expect(opsOf(writes[0], 'in')).toContainEqual(['in', 'collaborator_id', ['c']]);
+  });
+
+  it('el técnico nuevo entra con fecha de inicio de hoy (local) y su equipo', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 11, 21, 23, 30));
+    try {
+      state.responses.projects_backoffice = project();
+      state.responses.project_technicians = technicians([{ collaborator_id: 'b', is_active: true, team_id: null }]);
+      await repo.updateProject(ID, { ...draft, technicianTeams: { c: 'team-2' } });
+      const ins = callsOf('project_technicians').find((c) => opsOf(c, 'insert').length);
+      expect(opsOf(ins, 'insert')[0][1]).toEqual([{ project_id: ID, collaborator_id: 'c', team_id: 'team-2', start_date: '2026-12-21' }]);
+      expect(opsOf(callsOf('project_technicians')[0], 'select')[0][1]).toContain('team_id');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reactivar a un técnico le pone el equipo elegido', async () => {
+    state.responses.projects_backoffice = project();
+    state.responses.project_technicians = technicians([{ collaborator_id: 'b', is_active: true }, { collaborator_id: 'c', is_active: false, team_id: 'team-1' }]);
+    await repo.updateProject(ID, { ...draft, technicianTeams: { c: 'team-2' } });
+    const writes = callsOf('project_technicians').filter((c) => opsOf(c, 'update').length || opsOf(c, 'insert').length);
+    expect(writes).toHaveLength(1);
+    expect(opsOf(writes[0], 'update')[0][1]).toEqual({ is_active: true, end_date: null, team_id: 'team-2' });
+  });
+
+  it('cambiar de equipo a un técnico activo actualiza solo su team_id', async () => {
+    state.responses.projects_backoffice = project();
+    state.responses.project_technicians = technicians([
+      { collaborator_id: 'b', is_active: true, team_id: 'team-1' },
+      { collaborator_id: 'c', is_active: true, team_id: null },
+    ]);
+    await repo.updateProject(ID, { ...draft, technicianTeams: { b: 'team-2', c: null } });
+    const writes = callsOf('project_technicians').filter((c) => opsOf(c, 'update').length || opsOf(c, 'insert').length);
+    expect(writes).toHaveLength(1);
+    expect(opsOf(writes[0], 'update')[0][1]).toEqual({ team_id: 'team-2' });
+    expect(opsOf(writes[0], 'eq')).toContainEqual(['eq', 'project_id', ID]);
+    expect(opsOf(writes[0], 'in')).toContainEqual(['in', 'collaborator_id', ['b']]);
+  });
+
+  it('un técnico activo sin equipo en el borrador conserva el suyo', async () => {
+    state.responses.projects_backoffice = project();
+    state.responses.project_technicians = technicians([
+      { collaborator_id: 'b', is_active: true, team_id: 'team-1' },
+      { collaborator_id: 'c', is_active: true, team_id: 'team-1' },
+    ]);
+    await repo.updateProject(ID, draft);
+    const writes = callsOf('project_technicians').filter((c) => opsOf(c, 'update').length || opsOf(c, 'insert').length);
+    expect(writes).toHaveLength(0);
+  });
+
+  it('un proyecto en ejecución se guarda con sus cambios de técnicos (no se bloquea)', async () => {
+    state.responses.projects_backoffice = project('en_ejecucion');
+    state.responses.project_technicians = technicians([{ collaborator_id: 'a', is_active: true }]);
+    await repo.updateProject(ID, draft);
+    expect(updateOf()).toBeDefined();
+    const writes = callsOf('project_technicians').filter((c) => opsOf(c, 'update').length || opsOf(c, 'insert').length);
+    expect(writes).toHaveLength(2); // a sale; b y c entran
   });
 
   it('al quitar a un técnico le pone como fecha de salida el día local (como apply_personnel_replacement)', async () => {

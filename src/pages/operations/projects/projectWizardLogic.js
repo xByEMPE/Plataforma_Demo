@@ -26,6 +26,7 @@ export const draftFingerprint = (d) =>
     d.serviceId ?? '', d.parkId ?? '', d.startDate ?? '', d.endDate ?? '', String(d.turbines ?? ''),
     d.supervisorId ?? '', d.plannerId ?? '', d.coordinatorId ?? '', [...(d.technicianIds ?? [])].sort(),
     d.name ?? '', d.clientId ?? '', d.turbinesPlanned ?? '',
+    Object.entries(d.technicianTeams ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
   ]);
 
 /**
@@ -50,6 +51,8 @@ export const projectFields = (draft, { service, park }, baseline) => {
     endDate: draft.endDate,
     ...(turbinesChanged && { turbines: Number(draft.turbines) }),
     technicianIds: draft.technicianIds,
+    // Equipo de cada técnico (solo en edición: un proyecto nuevo aún no tiene equipos).
+    ...(draft.technicianTeams && { technicianTeams: draft.technicianTeams }),
   };
 };
 

@@ -1164,6 +1164,8 @@
   "Encargado del parque": "Wind farm manager",
   "Enviar a planeación": "Submit to planning",
   "Equipo": "Team",
+  "Equipo de {{nombre}}": "Team of {{nombre}}",
+  "Sin equipo": "No team",
   "Escribe el motivo del rechazo (mínimo 5 caracteres).": "Write the reason for the rejection (at least 5 characters).",
   "Espera aprobación": "Awaiting approval",
   "Estado al enviar": "Status when submitted",

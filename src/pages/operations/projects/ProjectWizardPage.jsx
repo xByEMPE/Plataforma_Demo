@@ -63,7 +63,7 @@ const WizardScreen = ({ storageKey, initialDraft, project }) => {
     version: WIZARD_VERSION,
     fingerprint: editing ? draftFingerprint(initialDraft) : undefined,
   });
-  const [catalog, setCatalog] = useState({ status: 'loading', services: [], parks: [], people: [], codes: [], error: '' });
+  const [catalog, setCatalog] = useState({ status: 'loading', services: [], parks: [], people: [], codes: [], teams: [], error: '' });
   const [submitError, setSubmitError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const busy = useRef(false);
@@ -71,9 +71,17 @@ const WizardScreen = ({ storageKey, initialDraft, project }) => {
 
   const load = useCallback(() => {
     setCatalog((c) => ({ ...c, status: 'loading', error: '' }));
-    // En edición el código ya existe: no se piden los códigos del año.
-    Promise.all([repo.listServices(), repo.listParks(), repo.listCollaborators(), editing ? [] : repo.listCodesForYear(year)])
-      .then(([services, parks, people, codes]) => setCatalog({ status: 'ready', services, parks, people, codes, error: '' }))
+    // En edición el código ya existe: no se piden los códigos del año. Los equipos solo existen en un proyecto creado.
+    Promise.all([
+      repo.listServices(),
+      repo.listParks(),
+      repo.listCollaborators(),
+      editing ? [] : repo.listCodesForYear(year),
+      editing ? repo.listProjectTeams(project.id) : [],
+    ])
+      .then(([services, parks, people, codes, teams]) =>
+        setCatalog({ status: 'ready', services, parks, people, codes, teams: teams ?? [], error: '' }),
+      )
       .catch((e) => setCatalog((c) => ({ ...c, status: 'error', error: e?.message || '' })));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [year, editing]);
@@ -146,7 +154,7 @@ const WizardScreen = ({ storageKey, initialDraft, project }) => {
     service: <ServiceStep draft={draft} set={set} services={catalog.services} service={service} />,
     location: <LocationStep draft={draft} set={set} parks={catalog.parks} park={park} />,
     dates: <DatesStep draft={draft} set={set} park={park} service={service} invalid={errors.invalid} />,
-    team: <TeamStep draft={draft} set={set} people={catalog.people} line={service?.line} />,
+    team: <TeamStep draft={draft} set={set} people={catalog.people} line={service?.line} teams={catalog.teams} />,
   }[step];
 
   return (
