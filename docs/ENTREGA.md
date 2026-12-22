@@ -66,12 +66,13 @@ Pruebas de la base (cada archivo hace BEGIN…ROLLBACK, salvo la 16, que escribe
 docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < docker/local-db/tests/77_ops_04_acceso_y_marca_segun_modelo.sql
 ```
 
-De la 18 a la 81 (corridas el 22-dic, ya aplicadas) pasan **42, 54, 71, 76, 78, 79, 80 y 81**; las otras 56 fallan por datos o cuentas que ya no están, no por regresiones (agrupadas por la causa de su primer error):
+De la 18 a la 81 (corridas el 22-dic, ya aplicadas) pasan **45**; las otras 19 fallan por datos que ya no están, no por regresiones (agrupadas por la causa de su primer error):
 
-- **Cuentas reales borradas el 22-dic** (kevin.eduardo, jose.santiago, fernando.vallejo, anny.martinez, prueba.nuevo, danyblasgomez, demo@vindgroup.com): 24–38, 40, 41, 43, 44, 46–51, 55–57, 59, 63–70, 72. Fallan porque esas cuentas se borraron de Docker el 22-dic (respaldo `norm_antes_borrar_usuarios_20261222.dump`); se pueden reapuntar a las cuentas ficticias (`<rol>@vindgroup.test`, `cliente0N@cliente.test`) si se quiere, como ya se hizo con la 54.
-- **Datos borrados o sustituidos el 21-dic** (respaldos de `legacy_archive` vacíos, 3 inspecciones, 2 daños, seed ficticio): 18, 21, 22, 23, 39, 45, 52, 53, 58, 60, 61, 62, 73, 74, 75, 77 (22, 39 y 61 también usan cuentas borradas).
+- **Datos borrados o sustituidos el 21-dic** (respaldos de `legacy_archive` vacíos, 3 inspecciones, 2 daños, `wtgmFile` vacía, seed ficticio): 18, 21, 22, 23, 39, 45, 52, 53, 57, 58, 60, 61, 62, 73, 74, 75, 77 (22, 39 y 61 también usan cuentas borradas).
 - **Cuentan cuentas de prueba**: 19, 20.
-- **Dependen de la fecha**: 38 falla además los lunes (hoy cae antes, por cuentas borradas).
+- **Dependen de la fecha**: 38 falla los lunes.
+
+Las cuentas reales se borraron de Docker el 22-dic (respaldo `norm_antes_borrar_usuarios_20261222.dump`). Las pruebas 24–72 que las usaban ya usan las cuentas ficticias del mismo rol (`<rol>@vindgroup.test`, `cliente0N@cliente.test`) o crean dentro de su transacción las personas extra que necesitan (`7e570000-…`, `@prueba.test`). La Master Dev ficticia no existe: 55, 56, 59, 64 y 70 siguen usando `enrique.hernandez@bo.vindgroup.com.mx`.
 
 La 76 omite T3–T4b con un aviso (no hay segunda empresa cliente en el seed).
 
