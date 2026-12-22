@@ -17,6 +17,8 @@ vi.mock('@/lib/supabase', () => ({ supabase: { auth: { getUser: async () => ({ d
 vi.mock('@/data/repositories/inspectionProjectsRepository', () => ({
   listInspectionProjects: async () => [], getInspectionProgress: async () => null, getInspectionTurbines: async () => ({ turbines: [], progressRows: [] }),
 }));
+// La lista del cliente tiene su propia prueba (client-projects.test.jsx).
+vi.mock('./ClientProjectsList', () => ({ default: () => <p data-testid="client-projects-list">Mis proyectos</p> }));
 
 const life = (group, label = 'En ejecución', pill = 'progress', id = 'ejecucion') => ({ id, label, group, pill });
 const mk = (over = {}) => ({
@@ -197,15 +199,22 @@ describe('ProjectsListPage: avance por proyecto', () => {
 });
 
 describe('ProjectsListPage: vista del cliente', () => {
-  it('sin botón Nuevo proyecto, sin columna Técnicos ni nombres de técnicos (aunque el permiso diga que sí)', async () => {
+  it('monta ClientProjectsList: sin grupos, sin Nuevo proyecto y sin consultas del personal (aunque el permiso diga que sí)', async () => {
     setup('client', true);
-    await screen.findByText('PE-0821-26');
+    expect(await screen.findByTestId('client-projects-list')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: /Activos/ })).toBeNull();
     expect(screen.queryByRole('link', { name: /Nuevo proyecto/ })).toBeNull();
-    const heads = within(section('Activos')).getAllByRole('columnheader').map((h) => h.textContent);
-    expect(heads).not.toContain('Técnicos');
-    expect(heads).toContain('Avance');
-    expect(document.body.innerHTML).not.toContain('Daniel Cruz');
-    expect(screen.queryByText('Sin asignar')).toBeNull();
+    expect(mocks.repo.listProjects).not.toHaveBeenCalled();
+    expect(mocks.repo.countProjects).not.toHaveBeenCalled();
+    expect(mocks.repo.listProjectClients).not.toHaveBeenCalled();
+  });
+
+  it('el personal (supervisor) sigue viendo grupos y StatusPill, no la lista del cliente', async () => {
+    setup('supervisor');
+    const row = (await screen.findByText('PE-0821-26')).closest('tr');
+    expect(section('Activos')).toContainElement(row);
+    expect(row.querySelector('[data-status]')).toHaveTextContent('En ejecución');
+    expect(screen.queryByTestId('client-projects-list')).toBeNull();
   });
 });
 

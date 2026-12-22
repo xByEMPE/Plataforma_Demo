@@ -59,7 +59,7 @@ export const filterInspections = (items, { line, search, clientId, clientName, y
 };
 
 /** Avance de una fila, pedido al mostrarse (no bloquea la lista). */
-const useInspectionRowProgress = (project, approvedOnly) => {
+export const useInspectionRowProgress =(project, approvedOnly) => {
   const [state, setState] = useState({ loading: true, value: null });
   const { id, type, wtg } = project;
   useEffect(() => {
@@ -85,7 +85,7 @@ const openReport = (projectId, item) => {
 };
 
 /** Mapa de turbinas de una inspección con dron (lo que antes mostraba Progreso General). */
-const InspectionMap = ({ project, approvedOnly }) => {
+export const InspectionMap =({ project, approvedOnly }) => {
   useTranslation();
   const [state, setState] = useState({ status: 'loading', turbines: [], progressRows: [], error: null });
   const load = useCallback(() => {

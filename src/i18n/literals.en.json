@@ -1516,5 +1516,12 @@
   "Por revisar": "To review",
   "Archivo": "Archive",
   "Cliente → Año → Mes → aerogenerador": "Client → Year → Month → wind turbine",
-  "Aún no hay informes aprobados": "There are no approved reports yet"
+  "Aún no hay informes aprobados": "There are no approved reports yet",
+  "Aún no tienes proyectos.": "You don't have any projects yet.",
+  "Fechas reales": "Actual dates",
+  "Reparaciones": "Repairs",
+  "Sin reparaciones registradas": "No repairs recorded",
+  "{{total}} en total · {{released}} liberadas": "{{total}} in total · {{released}} released",
+  "Informes aprobados por Calidad": "Reports approved by Quality",
+  "No se pudieron cargar los informes.": "The reports could not be loaded."
 }

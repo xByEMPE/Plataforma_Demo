@@ -13,6 +13,7 @@ import OfflineBanner from '@/components/feedback/OfflineBanner';
 import { BTN_PRIMARY, INPUT } from '@/lib/classes';
 import { cn } from '@/lib/utils';
 import ProjectGroup from './ProjectGroup';
+import ClientProjectsList from './ClientProjectsList';
 import { filterInspections, useInspectionProjects } from './InspectionRows';
 import { LINE_LOCK, OWN_ROLES, ROLE_BANNERS } from './projectView';
 
@@ -20,17 +21,16 @@ const LINES = ['Todas', 'Palas', 'Mantenimiento'];
 const DEBOUNCE_MS = 300;
 
 /**
- * Lista de Proyectos (Operaciones): grupos Activos → Planeados → Concluidos con datos reales de la base. La línea es
+ * Lista de Proyectos del personal: grupos Activos → Planeados → Concluidos con datos reales de la base. La línea es
  * fija para planners y supervisor; el comercial solo ve Planeados; reparador/auxiliar, solo sus proyectos; sin
  * `projects:write` se marca «Solo lectura» y no hay «Nuevo proyecto».
  */
-const ProjectsListPage = () => {
+const StaffProjectsList = () => {
   useTranslation();
-  const { effectiveRoleKey, can, isClient } = usePermissions();
+  const { effectiveRoleKey, can } = usePermissions();
   const lock = LINE_LOCK[effectiveRoleKey];
   const own = OWN_ROLES.includes(effectiveRoleKey);
-  // El cliente (rol efectivo) nunca crea proyectos ni ve quién los atiende.
-  const canWrite = can('projects:write') && !isClient;
+  const canWrite = can('projects:write');
 
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
@@ -213,9 +213,7 @@ const ProjectsListPage = () => {
           ownerEmail={own ? ownerEmail || undefined : undefined}
           enabled={!own || ownerEmail !== undefined}
           own={own}
-          showTechnicians={!isClient}
           inspections={inspections.filter((p) => p.group === group)}
-          approvedOnly={Boolean(isClient)}
           collapsed={Boolean(collapsed[group])}
           onToggle={() => setCollapsed((c) => ({ ...c, [group]: !c[group] }))}
           page={page}
@@ -229,6 +227,15 @@ const ProjectsListPage = () => {
       ))}
     </ListTemplate>
   );
+};
+
+/**
+ * Lista de Proyectos (Operaciones). El cliente ve «Mis proyectos» (solo sus vistas, sin estados ni datos internos) y
+ * nunca dispara las consultas del personal.
+ */
+const ProjectsListPage = () => {
+  const { isClient } = usePermissions();
+  return isClient ? <ClientProjectsList /> : <StaffProjectsList />;
 };
 
 export default ProjectsListPage;

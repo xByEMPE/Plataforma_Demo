@@ -8,6 +8,8 @@ import ProjectDetailPage from './ProjectDetailPage';
 const mocks = vi.hoisted(() => ({ repo: { getProject: vi.fn(), getProjectProgress: vi.fn() }, ctx: {} }));
 vi.mock('@/data/repositories/projectsRepository', () => ({ getProjectsRepository: () => mocks.repo }));
 vi.mock('@/contexts/PermissionsContext', () => ({ usePermissions: () => mocks.ctx }));
+// El detalle del cliente tiene su propia prueba (client-projects.test.jsx).
+vi.mock('./ClientProjectDetail', () => ({ default: ({ id }) => <p data-testid="client-project-detail">{id}</p> }));
 
 const ID = '11111111-1111-4111-8111-111111111111';
 const project = (over = {}) => ({
@@ -63,48 +65,25 @@ describe('botón Editar', () => {
 });
 
 describe('vista del cliente', () => {
-  const TEAM_NAMES = ['Ricardo Méndez', 'Ana Vega', 'Luis Ortega', 'Daniel Cruz', 'Sofía Ramos'];
   beforeEach(() => {
     mocks.ctx = { loading: false, isClient: true, can: () => true };
-    mocks.repo.getProject.mockResolvedValue(project({
-      status: 'en_ejecucion',
-      team: { supervisor: { id: 's', name: 'Ricardo Méndez' }, planner: { id: 'p', name: 'Ana Vega' }, coordinator: { id: 'c', name: 'Luis Ortega' } },
-    }));
   });
 
-  it('con enlace directo a /diarios ve solo la pestaña Información y su contenido', async () => {
-    renderAt(`/operaciones/proyectos/${ID}/diarios`);
-    const panel = await screen.findByRole('tabpanel');
-    const tabs = screen.getAllByRole('tab');
-    expect(tabs).toHaveLength(1);
-    expect(tabs[0]).toHaveTextContent('Información');
-    expect(tabs[0]).toHaveAttribute('aria-selected', 'true');
-    expect(within(panel).getByText('San Fernando, Tamaulipas')).toBeInTheDocument();
-    expect(screen.queryByText(/se está desarrollando/)).toBeNull();
+  it.each(['', '/diarios', '/info'])('monta ClientProjectDetail con el id (ruta%s) y nunca consulta el proyecto del personal', async (suffix) => {
+    renderAt(`/operaciones/proyectos/${ID}${suffix}`);
+    expect(await screen.findByTestId('client-project-detail')).toHaveTextContent(ID);
+    expect(screen.queryByRole('navigation', { name: 'Ciclo de vida' })).toBeNull();
+    expect(document.querySelector('[data-status]')).toBeNull();
+    expect(screen.queryAllByRole('tab')).toHaveLength(0);
+    expect(mocks.repo.getProject).not.toHaveBeenCalled();
   });
 
-  it.each(['diarios', 'semanal', 'docs', 'plan', 'insp', 'info'])('en /%s no aparece ningún nombre del equipo', async (tab) => {
-    renderAt(`/operaciones/proyectos/${ID}/${tab}`);
-    await screen.findByRole('tabpanel');
-    TEAM_NAMES.forEach((name) => expect(document.body.innerHTML).not.toContain(name));
-    expect(screen.queryByText('Equipo')).toBeNull();
-    expect(screen.queryByText('Técnicos')).toBeNull();
-  });
-
-  it('avance con total 0 y pct null → «Sin avance registrado», nunca «null%»', async () => {
-    mocks.repo.getProjectProgress.mockResolvedValue({ [ID]: { done: 0, total: 0, unit: 'reparación', pct: null } });
+  it('el personal (supervisor) sigue viendo StatusPill y el stepper', async () => {
+    mocks.ctx = { loading: false, isClient: false, effectiveRoleKey: 'supervisor', can: () => false };
     renderAt(`/operaciones/proyectos/${ID}`);
-    const aside = await screen.findByRole('complementary');
-    expect(await within(aside).findByText('Sin avance registrado')).toBeInTheDocument();
-    expect(aside.textContent).not.toMatch(/null%|NaN/);
-    expect(within(aside).queryByRole('progressbar')).toBeNull();
-  });
-
-  it('el cliente sigue viendo el avance del proyecto', async () => {
-    mocks.repo.getProjectProgress.mockResolvedValue({ [ID]: { done: 3, total: 4, unit: 'reparación', pct: 75 } });
-    renderAt(`/operaciones/proyectos/${ID}`);
-    const aside = await screen.findByRole('complementary');
-    await waitFor(() => expect(within(aside).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '75'));
+    expect(await screen.findByRole('navigation', { name: 'Ciclo de vida' })).toBeInTheDocument();
+    expect(document.querySelector('[data-status]')).toHaveTextContent('En ejecución');
+    expect(screen.queryByTestId('client-project-detail')).toBeNull();
   });
 });
 

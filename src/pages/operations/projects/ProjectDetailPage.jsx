@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, FolderKanban, Pencil } from 'lucide-react';
+import { FolderKanban, Pencil } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { tx } from '@/i18n/tx';
 import { getProjectsRepository } from '@/data/repositories/projectsRepository';
@@ -16,9 +16,9 @@ import EmptyState from '@/components/ui/EmptyState';
 import PageState from '@/components/feedback/PageState';
 import Skeleton from '@/components/feedback/Skeleton';
 import OfflineBanner from '@/components/feedback/OfflineBanner';
-import { BTN_SECONDARY, FOCUS_RING } from '@/lib/classes';
-import { cn } from '@/lib/utils';
-import { ProjectAside, ProjectInfoTab, ProjectPendingTab } from './ProjectDetailParts';
+import { BTN_SECONDARY } from '@/lib/classes';
+import { BackLink, ProjectAside, ProjectInfoTab, ProjectPendingTab } from './ProjectDetailParts';
+import ClientProjectDetail from './ClientProjectDetail';
 import { shortDate } from './projectView';
 
 const TABS = Object.freeze([
@@ -30,23 +30,15 @@ const TABS = Object.freeze([
   { id: 'insp', label: 'Inspecciones', onlyPalas: true },
 ]);
 
-const BackLink = () => (
-  <Link to="/operaciones/proyectos" className={cn('inline-flex items-center gap-1.5 text-sm text-ink-muted hover:text-ink', FOCUS_RING)}>
-    <ArrowLeft size={14} aria-hidden="true" />
-    {tx('Volver a Proyectos')}
-  </Link>
-);
-
 /**
- * Detalle de proyecto: encabezado con código, línea y estado · ciclo de vida · pestañas por URL · panel lateral con
- * avance y equipo. Información y equipo salen de la base; Diarios, Semanal, Documentación y Planeación quedan en
- * «En desarrollo» hasta que existan sus datos.
+ * Detalle de proyecto del personal: encabezado con código, línea y estado · ciclo de vida · pestañas por URL · panel
+ * lateral con avance y equipo. Información y equipo salen de la base; Diarios, Semanal, Documentación y Planeación
+ * quedan en «En desarrollo» hasta que existan sus datos.
  */
-const ProjectDetailPage = () => {
+const StaffProjectDetail = ({ id, tab }) => {
   useTranslation();
-  const { id, tab } = useParams();
   const navigate = useNavigate();
-  const { can, isClient } = usePermissions();
+  const { can } = usePermissions();
   const [state, setState] = useState({ status: 'loading', project: null, error: '' });
   const [progress, setProgress] = useState(null);
 
@@ -79,8 +71,7 @@ const ProjectDetailPage = () => {
     );
   }
 
-  // El cliente solo tiene Información: cualquier otra pestaña de la URL cae ahí.
-  const tabs = !project ? [] : isClient ? TABS.filter((t) => t.id === 'info') : TABS.filter((t) => !t.onlyPalas || project.line === 'Palas');
+  const tabs = !project ? [] : TABS.filter((t) => !t.onlyPalas || project.line === 'Palas');
   const active = tabs.some((t) => t.id === tab) ? tab : 'info';
   const life = project?.lifecycle;
 
@@ -137,13 +128,23 @@ const ProjectDetailPage = () => {
           tabs={tabs.map((t) => ({ id: t.id, label: tx(t.label) }))}
           activeTab={active}
           onTab={(next) => navigate(`/operaciones/proyectos/${project.id}/${next}`)}
-          aside={<ProjectAside project={project} progress={progress} showTeam={!isClient} />}
+          aside={<ProjectAside project={project} progress={progress} />}
         >
           {active === 'info' ? <ProjectInfoTab project={project} /> : <ProjectPendingTab tab={active} />}
         </DetailTemplate>
       ) : null}
     </PageState>
   );
+};
+
+/**
+ * Detalle de proyecto. El cliente ve su propio detalle (solo sus vistas: sin ciclo de vida, estado, pestañas ni
+ * equipo) y nunca dispara la consulta del personal.
+ */
+const ProjectDetailPage = () => {
+  const { id, tab } = useParams();
+  const { isClient } = usePermissions();
+  return isClient ? <ClientProjectDetail id={id} /> : <StaffProjectDetail id={id} tab={tab} />;
 };
 
 export default ProjectDetailPage;
