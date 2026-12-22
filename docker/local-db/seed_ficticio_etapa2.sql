@@ -1,8 +1,10 @@
 -- seed_ficticio_etapa2.sql — DATOS FICTICIOS para probar Almacén de la etapa 2 en Docker (avances-norm-db). NUNCA en Supabase nube.
 -- Complemento de seed_ficticio_etapa1b.sql (equipo demo d0d00000-…-0001 y daños 1b000000-…-04d1/04d2 de PE-0001-26).
 -- Ids propios con el prefijo 2a000000-…; fechas relativas a hoy (current_date). Se corre como postgres.
---   1) Asignación inicial: hace 10 días, al equipo demo …-0001, 3 materiales del catálogo (con unidad, sin piezas de EPP ni los que
---      ya asignó el seed de la etapa 1b), registrada por almacen@vindgroup.test y recibida por el técnico activo …a1.
+--   1) Entrega adicional: hace 10 días, al equipo demo …-0001, 3 materiales del catálogo (con unidad, sin piezas de EPP ni los que
+--      ya asignó el seed de la etapa 1b), registrada por almacen@vindgroup.test y recibida por el técnico activo …a1. Es 'adicional'
+--      porque la asignación inicial del equipo ya es la del seed 1b (1b000000-…-03a1): un equipo tiene una sola 'asignacion'.
+--      Una base sembrada con la versión anterior (que la dejaba como 'asignacion') se corrige con el UPDATE de abajo.
 --   2) 5 consumos de campo (source 'app', registrados por …a1) en los daños de PE-0001-26: 3 en la semana anterior y 2 en la actual.
 --      El material 2 suma 9 contra 6 asignados: queda Excedido en team_material_balance.
 -- Idempotente (ON CONFLICT DO NOTHING / WHERE NOT EXISTS): una segunda corrida no agrega filas.
@@ -39,12 +41,15 @@ DO $$ BEGIN
   ASSERT (SELECT count(*) FROM e2_materiales) = 3, 'etapa 2: el catálogo no tiene 3 materiales con unidad y sin piezas';
 END $$;
 
--- 1) Asignación inicial al equipo demo (hace 10 días) -----------------------------------------------------------------------------
+-- 1) Entrega adicional al equipo demo (hace 10 días) ------------------------------------------------------------------------------
 INSERT INTO public.team_material_movements (id, kind, from_team_id, to_team_id, received_by_collaborator_id, moved_on, recorded_by, notes)
-SELECT '2a000000-0000-4000-8000-0000000003a1', 'asignacion', NULL, 'd0d00000-0000-4000-8000-000000000001',
-       '00000000-0000-4000-8000-0000000000a1', current_date - 10, u.id, 'Asignación inicial ficticia (seed etapa 2)'
+SELECT '2a000000-0000-4000-8000-0000000003a1', 'adicional', NULL, 'd0d00000-0000-4000-8000-000000000001',
+       '00000000-0000-4000-8000-0000000000a1', current_date - 10, u.id, 'Entrega adicional ficticia (seed etapa 2)'
   FROM auth.users u WHERE u.email = 'almacen@vindgroup.test'
 ON CONFLICT (id) DO NOTHING;
+UPDATE public.team_material_movements
+   SET kind = 'adicional', notes = 'Entrega adicional ficticia (seed etapa 2)'
+ WHERE id = '2a000000-0000-4000-8000-0000000003a1' AND kind <> 'adicional';
 
 INSERT INTO public.team_material_movement_items (movement_id, line_no, material_id, quantity)
 SELECT '2a000000-0000-4000-8000-0000000003a1', m.n::smallint, m.id, CASE m.n WHEN 1 THEN 12 WHEN 2 THEN 6 ELSE 20 END
@@ -69,7 +74,12 @@ ON CONFLICT (id) DO NOTHING;
 
 DO $$ BEGIN
   ASSERT (SELECT count(*) FROM public.team_material_movement_items WHERE movement_id = '2a000000-0000-4000-8000-0000000003a1') = 3,
-         'etapa 2: la asignación inicial no tiene sus 3 renglones';
+         'etapa 2: la entrega adicional no tiene sus 3 renglones';
+  ASSERT (SELECT kind FROM public.team_material_movements WHERE id = '2a000000-0000-4000-8000-0000000003a1') = 'adicional',
+         'etapa 2: la entrega del seed no quedó como adicional';
+  ASSERT (SELECT count(*) FROM public.team_material_movements
+           WHERE to_team_id = 'd0d00000-0000-4000-8000-000000000001' AND kind = 'asignacion') <= 1,
+         'etapa 2: el equipo demo tiene más de una asignacion';
   ASSERT (SELECT count(*) FROM public.repair_material_consumptions WHERE id::text LIKE '2a000000-0000-4000-8000-0000000002c_'
              AND source = 'app' AND NOT voided) = 5,
          'etapa 2: faltan los 5 consumos de campo';
