@@ -4,7 +4,7 @@ import { Zap } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { tx, dateLocale } from '@/i18n/tx';
 import { usePermissions } from '@/contexts/PermissionsContext';
-import { getProjectById, getTurbineByProjectAndName } from '@/pages/shared/data';
+import { getProjectHeaderById, getLpsTurbine } from '@/pages/shared/data';
 import { signImageUrl } from '@/lib/storageUrls';
 import { lpsEntries } from '@/lib/lpsData';
 import PageHeader from '@/components/layout/PageHeader';
@@ -50,9 +50,11 @@ const LpsViewerPage = () => {
     let cancelled = false;
     setState((s) => ({ ...s, status: 'loading' }));
     (async () => {
-      const project = unwrap(await getProjectById(projectId));
-      const turbine = unwrap(await getTurbineByProjectAndName(projectId, safeDecode(turbineName)));
+      const project = unwrap(await getProjectHeaderById(projectId));
+      const turbine = unwrap(await getLpsTurbine(projectId, safeDecode(turbineName), { approvedOnly: isClient }));
+      // Defensa en profundidad: además del filtro en la consulta, el cliente nunca ve una turbina no Aprobado.
       if (isClient && turbine?.status !== APPROVED) return { status: 'restricted', project, turbine: null, photoUrl: null };
+      if (!turbine) throw new Error('Aerogenerador no encontrado');
       const photoUrl = turbine?.id_image_path ? await signImageUrl(turbine.id_image_path).catch(() => null) : null;
       return { status: 'ready', project, turbine, photoUrl };
     })()

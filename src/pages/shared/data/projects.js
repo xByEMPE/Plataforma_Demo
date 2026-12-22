@@ -5,6 +5,11 @@ import { supabase } from "@/lib/supabase";
 
 export const getProjectById = (id) => supabase.from("projects").select("*").eq("id", id).single();
 
+// Cabecera mínima del proyecto (visor LPS, también para el cliente): nunca select("*"), que traería columnas
+// internas del legado (staff_list, review_personnel, technical_lead, park_manager, contractor, created_by…).
+export const getProjectHeaderById = (id) =>
+  supabase.from("projects").select("id, name, wind_farm").eq("id", id).single();
+
 export const getProjectByName = (name) =>
   supabase.from("projects").select("*").eq("name", name).single();
 

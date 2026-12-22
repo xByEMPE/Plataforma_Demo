@@ -11,7 +11,21 @@ export const getTurbineByProjectAndName = (projectId, turbineName) =>
     .eq("turbine_name", turbineName)
     .single();
 
-export const getTurbineGeometry = (projectId, turbineName) =>
+// Visor LPS: solo las columnas que se muestran. Con `approvedOnly` (cliente) la base filtra status = 'Aprobado',
+// así una turbina en revisión no llega al navegador (devuelve data null en vez de la fila).
+export const LPS_TURBINE_COLUMNS = "id, turbine_name, status, inspection_date, lps_data, id_image_path";
+
+export const getLpsTurbine = (projectId, turbineName, { approvedOnly = false } = {}) => {
+  let query = supabase
+    .from("turbines")
+    .select(LPS_TURBINE_COLUMNS)
+    .eq("project_id", projectId)
+    .eq("turbine_name", turbineName);
+  if (approvedOnly) query = query.eq("status", "Aprobado");
+  return query.maybeSingle();
+};
+
+export const getTurbineGeometry =(projectId, turbineName) =>
   supabase
     .from("turbines")
     .select("coordinates, blade_length")
