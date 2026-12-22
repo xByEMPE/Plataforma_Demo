@@ -4,6 +4,8 @@ import writeExcelFile from 'write-excel-file/browser'
 import {
   DETAIL_COLUMNS,
   TOTAL_COLUMNS,
+  detailRow,
+  exportConsumptionExcel,
   exportWorkbook,
   fetchConsumptions,
   formatIsoDate,
@@ -17,16 +19,22 @@ vi.mock('write-excel-file/browser', () => {
   return { default: writeExcelFile }
 })
 
+// exportConsumptionExcel consulta con el cliente de la app: se delega a un cliente falso por prueba.
+const clientRef = vi.hoisted(() => ({ current: null }))
+vi.mock('@/lib/supabase', () => ({
+  supabase: { from: (...args) => clientRef.current.from(...args) },
+}))
+
 const row = (over = {}) => ({
   id: 'r1',
-  source: 'app',
+  recorded_on: '2026-03-05',
+  iso_year: 2026,
+  iso_week: 10,
   project_id: 'p1',
-  started_on: '2026-03-01',
-  finished_on: '2026-03-05',
   repairer: 'Ana',
   wind_farm: 'LA MESA',
   turbine: 'T01',
-  damage_code: 'D-1',
+  damage_id: 'D-1',
   damage_type: 'Grieta',
   report_no: 'R-1',
   material_code: 'MAT-027',
@@ -36,7 +44,6 @@ const row = (over = {}) => ({
   unit: 'kg',
   lot_serial: 'L1',
   comment: 'ok',
-  recorded_at: '2026-03-05T10:00:00Z',
   ...over,
 })
 
@@ -61,8 +68,8 @@ function fakeSupabase(pages) {
 describe('totalsByMaterial', () => {
   it('sums exactly', () => {
     const rows = [
-      row({ material_code: 'MAT-027', quantity: '0.0104', damage_code: 'D-1', report_no: 'R-1' }),
-      row({ material_code: 'MAT-027', quantity: 0.4, damage_code: 'D-2', report_no: 'R-2' }),
+      row({ material_code: 'MAT-027', quantity: '0.0104', damage_id: 'D-1', report_no: 'R-1' }),
+      row({ material_code: 'MAT-027', quantity: 0.4, damage_id: 'D-2', report_no: 'R-2' }),
       row({ material_code: 'MAT-021', material_name: 'Fibra', unit: 'm', quantity: 1 }),
     ]
     expect(totalsByMaterial(rows)).toEqual([
@@ -73,9 +80,9 @@ describe('totalsByMaterial', () => {
 
   it('keeps separate totals per (code, unit) and orders by code then unit', () => {
     const rows = [
-      row({ material_code: 'MAT-027', unit: 'lts', quantity: 1, report_no: 'R-1' }),
-      row({ material_code: 'MAT-027', unit: 'galones', quantity: 2, report_no: 'R-2' }),
-      row({ material_code: 'MAT-027', unit: 'lts', quantity: 0.5, report_no: 'R-3' }),
+      row({ material_code: 'MAT-027', unit: 'lts', quantity: 1, report_no: 'R-1', damage_id: 'D-1' }),
+      row({ material_code: 'MAT-027', unit: 'galones', quantity: 2, report_no: 'R-2', damage_id: 'D-2' }),
+      row({ material_code: 'MAT-027', unit: 'lts', quantity: 0.5, report_no: 'R-3', damage_id: 'D-3' }),
     ]
     expect(totalsByMaterial(rows)).toEqual([
       { materialCode: 'MAT-027', materialName: 'Resina', unit: 'galones', total: '2', repairs: 1 },
@@ -83,12 +90,12 @@ describe('totalsByMaterial', () => {
     ])
   })
 
-  it('counts a repair once and keys excel rows (null damage_code) by report/dates/site', () => {
+  it('counts a repair once by damage_id and keys rows without damage by report/site', () => {
     const rows = [
       row({ quantity: 1 }),
       row({ quantity: 1 }),
-      row({ damage_code: null, report_no: 'X', quantity: 1 }),
-      row({ damage_code: null, report_no: 'X', turbine: 'T02', quantity: 1 }),
+      row({ damage_id: null, report_no: 'X', quantity: 1 }),
+      row({ damage_id: null, report_no: 'X', turbine: 'T02', quantity: 1 }),
     ]
     expect(totalsByMaterial(rows)[0].repairs).toBe(3)
   })
@@ -124,8 +131,21 @@ describe('fetchConsumptions', () => {
     expect(calls.ilike).toEqual(expect.arrayContaining([
       ['wind_farm', '%LA MESA%'], ['material_code', 'MAT-1'], ['blade_category', '%A%'],
     ]))
-    expect(calls.gte).toEqual([['finished_on', '2026-01-01']])
-    expect(calls.lte).toEqual([['finished_on', '2026-02-01']])
+    expect(calls.gte).toEqual([['recorded_on', '2026-01-01']])
+    expect(calls.lte).toEqual([['recorded_on', '2026-02-01']])
+  })
+
+  it('filters by recorded_on range and project, ordered by recorded_on desc, material_code, id', async () => {
+    const { client, calls } = fakeSupabase([[]])
+    await fetchConsumptions(client, { from: '2026-12-21', to: '2026-12-27', projectId: 'p1' })
+    expect(calls.gte).toContainEqual(['recorded_on', '2026-12-21'])
+    expect(calls.lte).toContainEqual(['recorded_on', '2026-12-27'])
+    expect(calls.eq).toContainEqual(['project_id', 'p1'])
+    expect(calls.order).toEqual([
+      ['recorded_on', { ascending: false }],
+      ['material_code', { ascending: true }],
+      ['id', { ascending: true }],
+    ])
   })
 
   it('matches turbine and material code exactly but case-insensitively, trimming values', async () => {
@@ -150,6 +170,62 @@ describe('fetchConsumptions', () => {
   })
 })
 
+describe('DETAIL_COLUMNS y detailRow', () => {
+  it('encabezados exactos del formato CONSUMO_REPARACION', () => {
+    expect(DETAIL_COLUMNS).toEqual([
+      'Fecha', 'Semana', 'Año', 'Reparador', 'Parque Eólico', 'Turbina', 'Tipo de Daño', 'N° Informe', 'ID',
+      'Consumo Reparacion', 'Unidad', 'Descripcion', 'Comentarios', 'Lote/Serie',
+    ])
+  })
+
+  it('detailRow sigue el orden de las columnas', () => {
+    const cells = detailRow(row({ recorded_on: '2026-12-31', iso_week: 53, iso_year: 2026, quantity: '1.5' }))
+    expect(cells).toHaveLength(DETAIL_COLUMNS.length)
+    const [fecha, ...rest] = cells
+    expect(fecha.type).toBe(Date)
+    expect([fecha.value.getFullYear(), fecha.value.getMonth(), fecha.value.getDate()]).toEqual([2026, 11, 31])
+    expect(fecha.format).toBe('dd/mm/yyyy')
+    expect(rest.map((c) => c.value)).toEqual([
+      53, 2026, 'Ana', 'LA MESA', 'T01', 'Grieta', 'R-1', 'MAT-027', 1.5, 'kg', 'Resina', 'ok', 'L1',
+    ])
+    expect(rest[0].type).toBe(Number)
+    expect(rest[1].type).toBe(Number)
+    expect(rest[8].type).toBe(Number)
+  })
+})
+
+describe('exportConsumptionExcel', () => {
+  beforeEach(() => { vi.clearAllMocks() })
+
+  it('consulta el rango y el proyecto y nombra el libro con el rango', async () => {
+    const fake = fakeSupabase([[row()]])
+    clientRef.current = fake.client
+    await exportConsumptionExcel({ from: '2026-12-21', to: '2026-12-27', projectId: 'p1' })
+    expect(fake.calls.gte).toContainEqual(['recorded_on', '2026-12-21'])
+    expect(fake.calls.lte).toContainEqual(['recorded_on', '2026-12-27'])
+    expect(fake.calls.eq).toContainEqual(['project_id', 'p1'])
+    const [data] = writeExcelFile.mock.calls[0]
+    expect(data).toHaveLength(2)
+    expect(writeExcelFile.toFile).toHaveBeenCalledWith('consumo-materiales-2026-12-21-a-2026-12-27.xlsx')
+  })
+
+  it('sin filas escribe solo la fila de encabezados', async () => {
+    clientRef.current = fakeSupabase([[]]).client
+    await exportConsumptionExcel({ from: '2026-12-21', to: '2026-12-27' })
+    const [data] = writeExcelFile.mock.calls[0]
+    expect(data).toHaveLength(1)
+    expect(data[0].map((c) => c.value)).toEqual(DETAIL_COLUMNS)
+  })
+
+  it('un error de la consulta rechaza sin escribir', async () => {
+    const fake = fakeSupabase([])
+    fake.q.range.mockResolvedValueOnce({ data: null, error: new Error('boom') })
+    clientRef.current = fake.client
+    await expect(exportConsumptionExcel({ from: '2026-12-21', to: '2026-12-27' })).rejects.toThrow('boom')
+    expect(writeExcelFile).not.toHaveBeenCalled()
+  })
+})
+
 describe('exportWorkbook', () => {
   beforeEach(() => { vi.clearAllMocks() })
 
@@ -165,7 +241,7 @@ describe('exportWorkbook', () => {
     expect(start.type).toBe(Date)
     expect(start.value.getFullYear()).toBe(2026)
     expect(start.value.getMonth()).toBe(2)
-    expect(start.value.getDate()).toBe(1)
+    expect(start.value.getDate()).toBe(5)
     expect(start.format).toBe('dd/mm/yyyy')
     expect(cells[DETAIL_COLUMNS.indexOf('ID')].value).toBe('MAT-027')
     expect(writeExcelFile.toFile).toHaveBeenCalledWith(

@@ -20,8 +20,9 @@ vi.mock('@/lib/materialConsumption', async () => {
 
 const ROW = {
   id: 'r1',
-  started_on: '2026-03-01',
-  finished_on: '2026-03-02',
+  recorded_on: '2026-03-01',
+  iso_week: 9,
+  iso_year: 2026,
   repairer: 'Juan Pérez',
   wind_farm: 'La Ventosa',
   turbine: 'T-12',
@@ -33,9 +34,9 @@ const ROW = {
   material_name: 'Resina epóxica',
   lot_serial: 'L-1',
   comment: '',
-  damage_code: 'D1',
+  damage_id: 'D1',
 };
-const ROW2 = { ...ROW, id: 'r2', quantity: '0.4', report_no: 'INF-2', damage_code: 'D2' };
+const ROW2 = { ...ROW, id: 'r2', recorded_on: '2026-03-02', quantity: '0.4', report_no: 'INF-2', damage_id: 'D2' };
 
 describe('Consumo de materiales', () => {
   beforeEach(() => {
@@ -74,8 +75,8 @@ describe('Consumo de materiales', () => {
   it('etiqueta los filtros por lo que filtran', async () => {
     render(<MaterialConsumptionPage />);
     await screen.findByText('MAT-027');
-    expect(screen.getByLabelText('Término desde')).toBeInTheDocument();
-    expect(screen.getByLabelText('Término hasta')).toBeInTheDocument();
+    expect(screen.getByLabelText('Fecha desde')).toBeInTheDocument();
+    expect(screen.getByLabelText('Fecha hasta')).toBeInTheDocument();
     expect(screen.getByLabelText('Categoría de pala')).toBeInTheDocument();
   });
 

@@ -1,13 +1,16 @@
 import writeXlsxFile from 'write-excel-file/browser'
+import { supabase } from '@/lib/supabase'
 
 const VIEW = 'repair_material_consumption_v'
 const PAGE_SIZE = 1000
 const SCALE = 10000
 const DATE_FORMAT = 'dd/mm/yyyy'
 
+// Formato de la hoja CONSUMO_REPARACION de Almacén (orden exacto).
 export const DETAIL_COLUMNS = [
-  'Fecha inicio',
-  'Fecha termino',
+  'Fecha',
+  'Semana',
+  'Año',
   'Reparador',
   'Parque Eólico',
   'Turbina',
@@ -17,8 +20,8 @@ export const DETAIL_COLUMNS = [
   'Consumo Reparacion',
   'Unidad',
   'Descripcion',
-  'Lote/Serie',
   'Comentarios',
+  'Lote/Serie',
 ]
 
 export const TOTAL_COLUMNS = ['ID', 'Descripcion', 'Unidad', 'Total consumido', 'Reparaciones']
@@ -39,8 +42,9 @@ const esc = (value) => value.replace(/[\\%_]/g, '\\$&')
 
 function applyFilters(query, filters) {
   let q = query
-  if (hasValue(filters.from)) q = q.gte('finished_on', filters.from)
-  if (hasValue(filters.to)) q = q.lte('finished_on', filters.to)
+  if (hasValue(filters.from)) q = q.gte('recorded_on', filters.from)
+  if (hasValue(filters.to)) q = q.lte('recorded_on', filters.to)
+  if (hasValue(filters.projectId)) q = q.eq('project_id', filters.projectId)
   for (const [key, column, partial] of TEXT_FILTERS) {
     const value = hasValue(filters[key]) ? String(filters[key]).trim() : ''
     if (value === '') continue
@@ -53,7 +57,7 @@ export async function fetchConsumptions(supabase, filters = {}) {
   const all = []
   for (let from = 0; ; from += PAGE_SIZE) {
     const query = applyFilters(supabase.from(VIEW).select('*'), filters)
-      .order('finished_on', { ascending: false })
+      .order('recorded_on', { ascending: false })
       .order('material_code', { ascending: true })
       .order('id', { ascending: true })
     const { data, error } = await query.range(from, from + PAGE_SIZE - 1)
@@ -75,8 +79,9 @@ function formatUnits(units) {
   return `${sign}${whole}${frac ? `.${frac}` : ''}`
 }
 
+// Una reparación es un daño; sin daño, se identifica por informe y sitio.
 const repairKey = (r) =>
-  [r.damage_code, r.report_no, r.started_on, r.finished_on, r.wind_farm, r.turbine].join('|')
+  r.damage_id ? `d|${r.damage_id}` : ['r', r.report_no, r.wind_farm, r.turbine].join('|')
 
 export function totalsByMaterial(rows) {
   // One totals row per (code, unit): a unit change must not merge quantities of different units.
@@ -130,10 +135,14 @@ const dateCell = (v) => {
 }
 const numberCell = (v) => ({ value: Number(v), type: Number })
 
-function detailRow(r) {
+const intCell = (v) => (v == null || v === '' ? { value: '', type: String } : numberCell(v))
+
+/** Celdas de un consumo en el orden de DETAIL_COLUMNS. */
+export function detailRow(r) {
   return [
-    dateCell(r.started_on),
-    dateCell(r.finished_on),
+    dateCell(r.recorded_on),
+    intCell(r.iso_week),
+    intCell(r.iso_year),
     text(r.repairer),
     text(r.wind_farm),
     text(r.turbine),
@@ -143,8 +152,8 @@ function detailRow(r) {
     numberCell(r.quantity),
     text(r.unit),
     text(r.material_name),
-    text(r.lot_serial),
     text(r.comment),
+    text(r.lot_serial),
   ]
 }
 
@@ -165,11 +174,25 @@ function todayIso() {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
 
+async function writeBook(headers, body, fileName) {
+  const data = [headers.map((value) => ({ value, type: String, fontWeight: 'bold' })), ...body]
+  const columns = headers.map(() => ({ width: 18 }))
+  await writeXlsxFile(data, { columns }).toFile(fileName)
+}
+
 export async function exportWorkbook({ kind, rows }) {
   const isDetail = kind === 'detalle'
   const headers = isDetail ? DETAIL_COLUMNS : TOTAL_COLUMNS
   const body = isDetail ? rows.map(detailRow) : totalsByMaterial(rows).map(totalsRow)
-  const data = [headers.map((value) => ({ value, type: String, fontWeight: 'bold' })), ...body]
-  const columns = headers.map(() => ({ width: 18 }))
-  await writeXlsxFile(data, { columns }).toFile(`consumo-materiales-${kind}-${todayIso()}.xlsx`)
+  await writeBook(headers, body, `consumo-materiales-${kind}-${todayIso()}.xlsx`)
+}
+
+/**
+ * Consumo de campo del rango [from, to] (fecha local de captura), opcionalmente de un proyecto, en el formato de la hoja
+ * CONSUMO_REPARACION. Sin consumos descarga un libro con solo los encabezados.
+ * @param {{ from: string, to: string, projectId?: string }} params fechas 'YYYY-MM-DD'
+ */
+export async function exportConsumptionExcel({ from, to, projectId }) {
+  const rows = await fetchConsumptions(supabase, { from, to, projectId })
+  await writeBook(DETAIL_COLUMNS, rows.map(detailRow), `consumo-materiales-${from}-a-${to}.xlsx`)
 }

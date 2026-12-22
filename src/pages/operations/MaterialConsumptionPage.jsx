@@ -21,8 +21,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
 // Campo del formulario -> clave del filtro de fetchConsumptions.
 const FILTER_FIELDS = [
-  { key: 'from', label: 'Término desde', type: 'date' }, // filtra finished_on
-  { key: 'to', label: 'Término hasta', type: 'date' },
+  { key: 'from', label: 'Fecha desde', type: 'date' }, // filtra recorded_on
+  { key: 'to', label: 'Fecha hasta', type: 'date' },
   { key: 'windFarm', label: 'Parque', type: 'text' },
   { key: 'turbine', label: 'Turbina', type: 'text' },
   { key: 'repairer', label: 'Reparador', type: 'text' },
@@ -123,8 +123,8 @@ const MaterialConsumptionPage = () => {
 
   const totalRows = totals.map((t) => [t.materialCode, t.materialName, t.unit, t.total, t.repairs]);
   const detailRows = rows.map((r) => [
-    formatIsoDate(r.started_on), formatIsoDate(r.finished_on), r.repairer, r.wind_farm, r.turbine, r.damage_type, r.report_no,
-    r.material_code, r.quantity, r.unit, r.material_name, r.lot_serial, r.comment,
+    formatIsoDate(r.recorded_on), r.iso_week, r.iso_year, r.repairer, r.wind_farm, r.turbine, r.damage_type, r.report_no,
+    r.material_code, r.quantity, r.unit, r.material_name, r.comment, r.lot_serial,
   ]);
 
   return (
@@ -212,7 +212,7 @@ const MaterialConsumptionPage = () => {
                   <DataTable
                     caption={tx('Detalle')}
                     columns={DETAIL_COLUMNS}
-                    numericColumns={[8]}
+                    numericColumns={[1, 2, 9]}
                     rows={detailRows}
                   />
                 </TabsContent>

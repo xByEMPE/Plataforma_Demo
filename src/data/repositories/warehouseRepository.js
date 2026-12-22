@@ -4,13 +4,19 @@ import { shiftWeek } from '@/lib/isoWeek';
 // Control semanal de material (almacén). La vista material_weekly_control (security_invoker, solo con warehouse:read)
 // trae team_id y material_id sin nombres ni proyecto: se consultan equipos, proyectos y materiales por lista de ids
 // (una vista sin llaves foráneas no admite embebidos de PostgREST) y se unen aquí. Solo proyectos en ejecución o pausados.
+// Material por equipo: saldo por equipo (team_material_balance), técnicos, catálogo y entregas (team_material_movements).
 
 const ACTIVE_STATUSES = ['en_ejecucion', 'pausado'];
+// Material por equipo: también los proyectos programados, para asignar antes de arrancar.
+const BALANCE_STATUSES = ['programado', 'en_ejecucion', 'pausado'];
 export const OVERUSE_TITLE = 'Consumo mayor al saldo del equipo';
 
 /**
  * @typedef {{ teamName: string, materialName: string, unit: string|null, received: number, sent: number, consumed: number }} WarehouseRow
  * @typedef {{ projectId: string, projectCode: string, projectName: string, rows: WarehouseRow[] }} WarehouseProject
+ * @typedef {{ materialId: string, code: string, name: string, unit: string|null, assigned: number, consumed: number, remaining: number, exceeded: boolean }} TeamBalanceRow
+ * @typedef {{ teamId: string, teamName: string, rows: TeamBalanceRow[] }} TeamBalance
+ * @typedef {{ projectId: string, projectCode: string, projectName: string, teams: TeamBalance[] }} TeamBalanceProject
  */
 
 const fail = (error) => {
@@ -91,6 +97,148 @@ const repository = {
       .order('created_at', { ascending: false });
     if (error) fail(error);
     return (data ?? []).map((n) => ({ id: n.id, body: n.body, createdAt: n.created_at }));
+  },
+
+  /**
+   * Proyectos programados, en ejecución o pausados con todos sus equipos activos (aunque no tengan movimientos) y el
+   * saldo de cada material (vista team_material_balance). Un material consumido sin asignar sale con Asignado 0 y
+   * excedido: no se filtra. Proyectos por código, equipos por orden y nombre, materiales por código.
+   * @returns {Promise<TeamBalanceProject[]>}
+   */
+  async listTeamBalances() {
+    const { data: projectRows, error: projectsError } = await supabase
+      .from('projects_backoffice')
+      .select('id, code, name, status')
+      .in('status', BALANCE_STATUSES);
+    if (projectsError) fail(projectsError);
+    // El filtro de estado ya viene de la base; esta guarda cubre una respuesta que traiga proyectos de más.
+    const projects = (projectRows ?? []).filter((p) => BALANCE_STATUSES.includes(p.status));
+    if (!projects.length) return [];
+    const projectIds = new Set(projects.map((p) => p.id));
+
+    const { data: teamRows, error: teamsError } = await supabase
+      .from('project_teams')
+      .select('id, name, project_id, sort_order')
+      .in('project_id', [...projectIds])
+      .eq('is_active', true);
+    if (teamsError) fail(teamsError);
+    const teams = (teamRows ?? []).filter((t) => projectIds.has(t.project_id));
+
+    let balance = [];
+    if (teams.length) {
+      const { data, error } = await supabase
+        .from('team_material_balance')
+        .select('team_id, material_id, code, material_name, unit, received, sent, consumed, balance, exceeded')
+        .in('team_id', teams.map((t) => t.id));
+      if (error) fail(error);
+      balance = data ?? [];
+    }
+
+    const rowsByTeam = new Map();
+    balance.forEach((b) => {
+      const assigned = Number(b.received ?? 0) - Number(b.sent ?? 0);
+      const consumed = Number(b.consumed ?? 0);
+      if (!rowsByTeam.has(b.team_id)) rowsByTeam.set(b.team_id, []);
+      rowsByTeam.get(b.team_id).push({
+        materialId: b.material_id,
+        code: b.code ?? '',
+        name: b.material_name ?? b.code ?? '',
+        unit: b.unit ?? null,
+        assigned,
+        consumed,
+        remaining: b.balance == null ? assigned - consumed : Number(b.balance),
+        exceeded: Boolean(b.exceeded),
+      });
+    });
+
+    const cmp = (a, b) => String(a).localeCompare(String(b));
+    const teamsByProject = new Map();
+    teams
+      .slice()
+      .sort((a, b) => (a.sort_order ?? Infinity) - (b.sort_order ?? Infinity) || cmp(a.name, b.name))
+      .forEach((t) => {
+        if (!teamsByProject.has(t.project_id)) teamsByProject.set(t.project_id, []);
+        const rows = (rowsByTeam.get(t.id) ?? []).sort((a, b) => cmp(a.code, b.code));
+        teamsByProject.get(t.project_id).push({ teamId: t.id, teamName: t.name, rows });
+      });
+
+    return projects
+      .map((p) => ({ projectId: p.id, projectCode: p.code, projectName: p.name, teams: teamsByProject.get(p.id) ?? [] }))
+      .sort((a, b) => cmp(a.projectCode, b.projectCode));
+  },
+
+  /**
+   * Técnicos activos del equipo (quienes pueden recibir una asignación), por nombre.
+   * @param {string} teamId
+   * @returns {Promise<Array<{ collaboratorId: string, fullName: string }>>}
+   */
+  async listTeamMembers(teamId) {
+    const { data, error } = await supabase
+      .from('project_technicians')
+      .select('collaborator_id, collaborators(full_name)')
+      .eq('team_id', teamId)
+      .eq('is_active', true);
+    if (error) fail(error);
+    return (data ?? [])
+      .map((r) => ({ collaboratorId: r.collaborator_id, fullName: r.collaborators?.full_name ?? '' }))
+      .sort((a, b) => a.fullName.localeCompare(b.fullName));
+  },
+
+  /**
+   * Materiales activos con unidad de control (solo esos se entregan, RN-ALM-02), por código.
+   * @returns {Promise<Array<{ id: string, code: string, name: string, unit: string }>>}
+   */
+  async listCatalog() {
+    const { data, error } = await supabase
+      .from('materials')
+      .select('id, code, name, unit')
+      .eq('is_active', true)
+      .not('unit', 'is', null)
+      .order('code');
+    if (error) fail(error);
+    return (data ?? []).map((m) => ({ id: m.id, code: m.code, name: m.name, unit: m.unit }));
+  },
+
+  /**
+   * Entrega material a un equipo: la primera entrega es `asignacion`, las siguientes `adicional`. Guarda el encabezado y
+   * luego los renglones (line_no 1..n); si los renglones fallan, intenta borrar el encabezado recién creado y lanza el
+   * error de la base.
+   * @param {{ teamId: string, receivedBy: string, movedOn: string, items: Array<{ materialId: string, quantity: number }> }} input
+   * @returns {Promise<void>}
+   */
+  async assignMaterial({ teamId, receivedBy, movedOn, items }) {
+    const { data: prior, error: priorError } = await supabase
+      .from('team_material_movements')
+      .select('id')
+      .eq('to_team_id', teamId)
+      .eq('kind', 'asignacion')
+      .limit(1);
+    if (priorError) fail(priorError);
+
+    const { data: auth, error: authError } = await supabase.auth.getUser();
+    if (authError) fail(authError);
+
+    const { data: header, error: headerError } = await supabase
+      .from('team_material_movements')
+      .insert({
+        kind: prior?.length ? 'adicional' : 'asignacion',
+        to_team_id: teamId,
+        received_by_collaborator_id: receivedBy,
+        moved_on: movedOn,
+        recorded_by: auth?.user?.id ?? null,
+      })
+      .select('id')
+      .single();
+    if (headerError) fail(headerError);
+
+    const { error: itemsError } = await supabase.from('team_material_movement_items').insert(
+      items.map((it, i) => ({ movement_id: header.id, line_no: i + 1, material_id: it.materialId, quantity: it.quantity })),
+    );
+    if (itemsError) {
+      // Sin encabezado huérfano. Si el borrado tampoco procede, el error que importa es el de los renglones.
+      await supabase.from('team_material_movements').delete().eq('id', header.id);
+      fail(itemsError);
+    }
   },
 };
 
