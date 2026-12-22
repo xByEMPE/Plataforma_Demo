@@ -407,6 +407,13 @@ describe('createProject', () => {
     expect(callsOf('project_technicians')).toHaveLength(0);
   });
 
+  it.each([['Palas', 'PALAS'], ['Mantenimiento', 'MANTENIMIENTO']])('con serviceLine %s guarda service_line %s', async (line, db) => {
+    state.responses.projects_backoffice = { data: { id: 'new-id' }, error: null };
+    await repo.createProject({ ...draft, technicianIds: [], serviceLine: line });
+    const insert = opsOf(callsOf('projects_backoffice')[0], 'insert')[0][1];
+    expect(insert.service_line).toBe(db);
+  });
+
   it('sin técnicos no inserta en project_technicians', async () => {
     state.responses.projects_backoffice = { data: { id: 'new-id' }, error: null };
     await repo.createProject({ ...draft, technicianIds: [] });
@@ -503,6 +510,13 @@ describe('updateProject', () => {
     const payload = opsOf(updateOf(), 'update')[0][1];
     ['name', 'client_id', 'turbines_planned'].forEach((k) => expect(payload).not.toHaveProperty(k));
     expect(payload).toMatchObject({ start_date: '2026-12-05', wind_farm_id: 'f1', service_id: 's1' });
+  });
+
+  it('sin serviceLine en el borrador no escribe service_line', async () => {
+    state.responses.projects_backoffice = project();
+    state.responses.project_technicians = technicians([]);
+    await repo.updateProject(ID, draft);
+    expect(opsOf(updateOf(), 'update')[0][1]).not.toHaveProperty('service_line');
   });
 
   it('updateProject desactiva técnicos quitados e inserta los nuevos', async () => {

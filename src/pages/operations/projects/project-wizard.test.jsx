@@ -270,6 +270,7 @@ describe('ProjectWizardPage', () => {
         expect.objectContaining({
           code: `PE-0163-${YY}`, name: 'Reparación de palas · P.E. Sierra Norte', clientId: 'cl1', windFarmId: 'f1', serviceId: 's-rep',
           supervisorId: 'c1', plannerId: 'c2', coordinatorId: null, startDate: '2026-12-01', endDate: '2027-01-15', turbines: 12,
+          serviceLine: 'Palas',
         }),
       );
       expect(localStorage.getItem('vnd-draft:project-wizard')).toBeNull();
@@ -353,7 +354,7 @@ describe('ProjectWizardPage', () => {
       expect(await screen.findByText('detalle del proyecto')).toBeInTheDocument();
       // Sin cambio de servicio, parque ni WTG: nombre, cliente y WTG no se mandan (la base conserva los suyos).
       expect(mocks.repo.updateProject).toHaveBeenCalledWith(PID, {
-        windFarmId: 'f1', serviceId: 's-rep', supervisorId: 'c1',
+        windFarmId: 'f1', serviceId: 's-rep', serviceLine: 'Palas', supervisorId: 'c1',
         plannerId: 'c2', coordinatorId: null, startDate: '2026-12-01', endDate: '2027-01-15', technicianIds: ['c4'],
       });
       expect(mocks.repo.createProject).not.toHaveBeenCalled();

@@ -76,6 +76,7 @@ const editableColumns = (draft) => ({
   ...(draft.clientId !== undefined && { client_id: draft.clientId ?? null }),
   wind_farm_id: draft.windFarmId ?? null,
   service_id: draft.serviceId ?? null,
+  ...(draft.serviceLine && { service_line: DB_LINE[draft.serviceLine] }),
   supervisor_id: draft.supervisorId ?? null,
   planner_id: draft.plannerId ?? null,
   coordinator_id: draft.coordinatorId ?? null,

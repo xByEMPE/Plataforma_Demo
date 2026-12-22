@@ -42,6 +42,7 @@ export const projectFields = (draft, { service, park }, baseline) => {
     ...(parkChanged && { clientId: park.clientId }),
     windFarmId: park.id,
     serviceId: service.id,
+    serviceLine: service.line,
     supervisorId: draft.supervisorId || null,
     plannerId: draft.plannerId || null,
     coordinatorId: draft.coordinatorId || null,
