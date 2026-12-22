@@ -30,6 +30,7 @@ export const PANEL_BY_ROLE = Object.freeze({
   comercial: { attention: ['commercial_queue'], follow: [] },
   gestor_doc: { attention: ['doc_evidence', 'doc_reminders'], follow: [] },
   hse: { attention: ['hse_month'], follow: [] },
+  hse_aux: { attention: ['hse_month'], follow: [] },
   hr_admin: { attention: ['rh_expiring'], follow: ['rh_week'] },
   quality: { attention: [], follow: ['quality_tree'] },
   repairer: { attention: [], follow: ['repairer_wtg'] },

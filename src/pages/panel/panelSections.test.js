@@ -4,11 +4,11 @@ import { PANEL_BY_ROLE, SECTION_IDS, isMonday } from './panelSections';
 
 const ids = (role) => [...PANEL_BY_ROLE[role].attention, ...PANEL_BY_ROLE[role].follow].sort();
 // Roles de base_03 sin panel propio todavía: Mi panel les muestra el mapa (MyPanelPage), como a cualquier rol sin panel
-const SIN_PANEL = ['direccion', 'almacen', 'hse_aux'];
+const SIN_PANEL = ['direccion', 'almacen'];
 const CON_PANEL = ROLE_KEYS.filter((r) => !SIN_PANEL.includes(r));
 
 describe('PANEL_BY_ROLE: solo el contenido definido por el usuario', () => {
-  it('hay un panel para cada rol, salvo los 3 de base_03 que aún usan el mapa', () => {
+  it('hay un panel para cada rol, salvo los 2 de base_03 que aún usan el mapa', () => {
     expect(Object.keys(PANEL_BY_ROLE).sort()).toEqual([...CON_PANEL].sort());
   });
 
@@ -36,6 +36,8 @@ describe('PANEL_BY_ROLE: solo el contenido definido por el usuario', () => {
     expect(ids('comercial')).toEqual(['commercial_queue']);
     expect(ids('gestor_doc')).toEqual(['doc_evidence', 'doc_reminders']);
     expect(ids('hse')).toEqual(['hse_month']);
+    expect(ids('hse_aux')).toEqual(['hse_month']);
+    expect(PANEL_BY_ROLE.hse_aux).toEqual(PANEL_BY_ROLE.hse);
     expect(ids('hr_admin')).toEqual(['rh_expiring', 'rh_week']);
     expect(ids('quality')).toEqual(['quality_tree']);
     expect(ids('repairer')).toEqual(['repairer_wtg']);

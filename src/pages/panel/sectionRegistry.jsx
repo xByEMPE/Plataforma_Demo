@@ -3,6 +3,7 @@ import ProjectsProgressSection from './sections/ProjectsProgressSection';
 import CommercialQueueSection from './sections/CommercialQueueSection';
 import TiTicketsSection from './sections/TiTicketsSection';
 import DocEvidenceSection from './sections/DocEvidenceSection';
+import HsePendingSection from './sections/HsePendingSection';
 import { ClientPublishedSection, PlaceholderSection, QualityTreeSection } from './sections/PlaceholderSections';
 
 // id de sección → componente. Todos reciben { roleKey, line }.
@@ -17,7 +18,7 @@ export const SECTIONS = Object.freeze({
   commercial_queue: CommercialQueueSection,
   doc_evidence: DocEvidenceSection,
   doc_reminders: placeholder('doc_reminders'),
-  hse_month: placeholder('hse_month'),
+  hse_month: HsePendingSection,
   rh_expiring: placeholder('rh_expiring'),
   rh_week: placeholder('rh_week'),
   quality_tree: QualityTreeSection,

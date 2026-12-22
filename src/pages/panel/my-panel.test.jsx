@@ -11,7 +11,9 @@ const mocks = vi.hoisted(() => ({
   ctx: {}, today: new Date('2026-12-10T12:00:00'), toast: vi.fn(),
   repo: { listProjects: vi.fn(), getProjectProgress: vi.fn(), getProject: vi.fn(), decideCommercialApproval: vi.fn() },
   access: { listPending: vi.fn(), setStatus: vi.fn() },
+  hse: { listPendingMonth: vi.fn() },
 }));
+vi.mock('@/data/repositories/hseRepository', () => ({ getHseRepository: () => mocks.hse }));
 vi.mock('@/data/repositories/accessRepository', () => ({ getAccessRepository: () => mocks.access }));
 vi.mock('@/contexts/PermissionsContext', () => ({ usePermissions: () => mocks.ctx }));
 vi.mock('./useToday', async (orig) => ({ ...(await orig()), useToday: () => mocks.today }));
@@ -46,6 +48,7 @@ beforeEach(() => {
   mocks.repo.decideCommercialApproval.mockReset().mockResolvedValue(undefined);
   mocks.access.listPending.mockReset().mockResolvedValue([]);
   mocks.access.setStatus.mockReset().mockResolvedValue(undefined);
+  mocks.hse.listPendingMonth.mockReset().mockResolvedValue([]);
 });
 
 describe('MyPanelPage', () => {
@@ -110,10 +113,24 @@ describe('MyPanelPage', () => {
     expect(mocks.access.listPending).toHaveBeenCalledTimes(1);
   });
 
-  it('gestor documental, HSE y RH muestran sus bloques en desarrollo', async () => {
+  it('HSE y auxiliar de seguridad: «Pendientes de recabar del mes» con datos reales (no el placeholder)', async () => {
+    mocks.hse.listPendingMonth.mockResolvedValue([
+      { projectId: 'p1', projectCode: 'PE-162-26', projectName: 'Supervisión P.E. PER I', total: 1,
+        items: [{ templateCode: 'RS', kind: 'diario', reportDate: '2026-12-09', teamName: 'Equipo demo', turbineName: null }] },
+    ]);
+    for (const role of ['hse', 'hse_aux']) {
+      const { unmount } = setup(role);
+      const attention = await screen.findByRole('region', { name: /Requiere tu atención/ });
+      expect(within(attention).getByRole('heading', { name: 'Pendientes de recabar del mes' })).toBeInTheDocument();
+      expect(await within(attention).findByText('1 pendiente')).toBeInTheDocument();
+      expect(within(attention).queryByText(/se está desarrollando/)).toBeNull();
+      unmount();
+    }
+  });
+
+  it('gestor documental y RH muestran sus bloques en desarrollo', async () => {
     for (const [role, texts] of [
       ['gestor_doc', ['Documentos por actualizar']],
-      ['hse', ['Pendientes de recabar del mes']],
       ['hr_admin', ['Cursos y certificaciones por vencer', 'Esta semana']],
       ['repairer', ['Mis proyectos y aerogeneradores']],
       ['quality', ['Reportes de reparación']],
