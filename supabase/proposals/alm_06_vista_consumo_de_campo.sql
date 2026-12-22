@@ -28,7 +28,8 @@
 --    (insertar exige warehouse:write) y los guardas private.guard_material_movement / guard_material_movement_item. Decide el tipo
 --    ('asignacion' si el equipo no tiene ninguna asignación previa, si no 'adicional'), recorded_by = auth.uid(), line_no 1..n en el
 --    orden de p_items ([{material_id, quantity}]). Valida: warehouse:write (42501 con mensaje claro; los guardas BEFORE corren
---    antes que el WITH CHECK de la RLS), al menos un renglón, cantidades > 0, sin material repetido.
+--    antes que el WITH CHECK de la RLS), al menos un renglón, cantidades > 0 (y no 'NaN'), sin material repetido.
+--    (Corrección de la revisión de la rama: rechazo de 'NaN' y el seguro exige que inventory_overdraw_blocked exista y valga 0.)
 --    Solo authenticated la ejecuta.
 -- Idempotente: se puede volver a correr completa (CREATE OR REPLACE).
 --
@@ -120,7 +121,9 @@ BEGIN
     RAISE EXCEPTION 'Cada renglón de la asignación necesita un material' USING ERRCODE = '22023';
   END IF;
   IF EXISTS (SELECT 1 FROM jsonb_array_elements(p_items) e
-              WHERE (e->>'quantity') IS NULL OR (e->>'quantity')::numeric <= 0) THEN
+              WHERE (e->>'quantity') IS NULL OR (e->>'quantity')::numeric <= 0
+                 -- 'NaN'::numeric es mayor que cualquier número: pasaría el «<= 0» y el CHECK de la tabla.
+                 OR (e->>'quantity')::numeric = 'NaN') THEN
     RAISE EXCEPTION 'Cada material necesita una cantidad mayor a 0' USING ERRCODE = '22023';
   END IF;
   IF (SELECT count(DISTINCT (e->>'material_id')::uuid) FROM jsonb_array_elements(p_items) e) < jsonb_array_length(p_items) THEN
@@ -151,8 +154,9 @@ GRANT EXECUTE ON FUNCTION public.assign_team_material(uuid, uuid, date, jsonb) T
 
 -- 3) Seguros ------------------------------------------------------------------------------------------------------------------------
 DO $$ BEGIN
-  ASSERT coalesce((SELECT value FROM public.business_parameters WHERE code = 'inventory_overdraw_blocked'), 0) = 0,
-         'alm_06: business_parameters.inventory_overdraw_blocked no es 0 (las existencias viven en ODOO)';
+  -- Sin el renglón, el guarda de alm_02 (guard_material_movement_item) lo toma como 1 = bloquear: tiene que existir y valer 0.
+  ASSERT (SELECT value FROM public.business_parameters WHERE code = 'inventory_overdraw_blocked') IS NOT DISTINCT FROM 0,
+         'alm_06: business_parameters.inventory_overdraw_blocked no existe o no es 0 (las existencias viven en ODOO)';
   ASSERT (SELECT 'security_invoker=true' = ANY (c.reloptions) FROM pg_class c
            WHERE c.oid = 'public.repair_material_consumption_v'::regclass),
          'alm_06: repair_material_consumption_v no quedó security_invoker';

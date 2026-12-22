@@ -190,17 +190,25 @@ RESET ROLE;
 
 -- T6 las existencias viven en ODOO: no se bloquean entregas sin existencia ----------------------------------------------------------
 DO $$ BEGIN
-  ASSERT coalesce((SELECT value FROM public.business_parameters WHERE code = 'inventory_overdraw_blocked'), 0) = 0,
-         'T6 business_parameters.inventory_overdraw_blocked no es 0';
+  -- Sin el renglón el guarda de alm_02 lo toma como 1 (bloquear): tiene que existir y valer 0.
+  ASSERT (SELECT value FROM public.business_parameters WHERE code = 'inventory_overdraw_blocked') IS NOT DISTINCT FROM 0,
+         'T6 business_parameters.inventory_overdraw_blocked no existe o no es 0';
 END $$;
 
 -- T7–T10 public.assign_team_material: entrega atómica -----------------------------------------------------------------------------
--- Equipo d0d00000-…-000000000002 (sin movimientos en el seed) y su técnico activo 00000000-…-0000000000a2; dos materiales activos con
--- unidad que no se controlan por pieza (sin equipment); un material propio sin unidad (82820000-…-0000000000e1).
+-- Equipo propio 82820000-…-0000000000f1 en PE-0004-26 (f0f00000-…-000000000004), sin movimientos aunque Almacén ya haya entregado a
+-- los equipos del seed desde la app, y su técnico propio activo 82820000-…-0000000000a4; dos materiales activos con unidad que no se
+-- controlan por pieza (sin equipment); un material propio sin unidad (82820000-…-0000000000e1).
 SELECT set_config('t.planner', (SELECT id::text FROM auth.users WHERE email = 'planner_palas@vindgroup.test'), true),
-       set_config('t.equipo2', 'd0d00000-0000-4000-8000-000000000002', true),
-       set_config('t.tec2', '00000000-0000-4000-8000-0000000000a2', true),
+       set_config('t.p4', 'f0f00000-0000-4000-8000-000000000004', true),
+       set_config('t.equipo2', '82820000-0000-4000-8000-0000000000f1', true),
+       set_config('t.tec2', '82820000-0000-4000-8000-0000000000a4', true),
        set_config('t.m_sin', '82820000-0000-4000-8000-0000000000e1', true);
+INSERT INTO public.project_teams (id, project_id, name, sort_order)
+VALUES (current_setting('t.equipo2')::uuid, current_setting('t.p4')::uuid, 'Equipo prueba 82', 99);
+INSERT INTO public.collaborators (id, first_name, last_name) VALUES (current_setting('t.tec2')::uuid, 'Técnico', 'Equipo (prueba 82)');
+INSERT INTO public.project_technicians (project_id, collaborator_id, team_id)
+VALUES (current_setting('t.p4')::uuid, current_setting('t.tec2')::uuid, current_setting('t.equipo2')::uuid);
 SELECT set_config('t.m1', (SELECT id::text FROM public.materials m WHERE m.is_active AND m.unit IS NOT NULL
                              AND NOT EXISTS (SELECT 1 FROM public.equipment e WHERE e.material_id = m.id) ORDER BY code, id LIMIT 1), true),
        set_config('t.m2', (SELECT id::text FROM public.materials m WHERE m.is_active AND m.unit IS NOT NULL
@@ -216,9 +224,9 @@ DO $$ BEGIN
          'datos: planner_palas@vindgroup.test tiene warehouse:write';
   ASSERT EXISTS (SELECT 1 FROM public.project_technicians WHERE team_id = current_setting('t.equipo2')::uuid
                     AND collaborator_id = current_setting('t.tec2')::uuid AND is_active),
-         'datos: el técnico 00000000-…-0000000000a2 no está activo en el equipo d0d00000-…-000000000002';
+         'datos: el técnico 82820000-…-0000000000a4 no está activo en el equipo 82820000-…-0000000000f1';
   ASSERT NOT EXISTS (SELECT 1 FROM public.team_material_movements WHERE to_team_id = current_setting('t.equipo2')::uuid),
-         'datos: el equipo d0d00000-…-000000000002 ya tiene movimientos';
+         'datos: el equipo 82820000-…-0000000000f1 ya tiene movimientos';
   ASSERT coalesce(current_setting('t.m1'), '') <> '' AND coalesce(current_setting('t.m2'), '') <> '',
          'datos: faltan dos materiales activos con unidad y sin control por pieza';
   ASSERT has_function_privilege('authenticated', 'public.assign_team_material(uuid, uuid, date, jsonb)', 'EXECUTE')
@@ -267,6 +275,9 @@ BEGIN
     SELECT * FROM (VALUES
       ('vacío',        '[]'::jsonb, 'La asignación necesita al menos un material'),
       ('cantidad 0',   jsonb_build_array(jsonb_build_object('material_id', current_setting('t.m1'), 'quantity', 0)),
+                       'Cada material necesita una cantidad mayor a 0'),
+      -- 'NaN'::numeric es mayor que cualquier número: sin esta regla pasaría el «> 0» y el CHECK de la tabla.
+      ('cantidad NaN', jsonb_build_array(jsonb_build_object('material_id', current_setting('t.m1'), 'quantity', 'NaN')),
                        'Cada material necesita una cantidad mayor a 0'),
       ('repetido',     jsonb_build_array(jsonb_build_object('material_id', current_setting('t.m1'), 'quantity', 1),
                                          jsonb_build_object('material_id', current_setting('t.m1'), 'quantity', 2)),
