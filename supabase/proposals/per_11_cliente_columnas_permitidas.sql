@@ -23,7 +23,8 @@
 -- 5) public.project_repair_progress(uuid[]) ya filtra por private.visible_project_ids() (SECURITY DEFINER): no cambia; se
 --    comprueba abajo.
 -- 0) Verificación previa de deriva (aborta si las 13 políticas, los helpers o el módulo menu de per_10 no están como en la foto
---    del 2026-12-22); se omite cuando per_11 ya está aplicada.
+--    del 2026-12-22, o si alguna de las 13 tablas tiene más o menos políticas permisivas SELECT/ALL que en la foto); se omite
+--    cuando per_11 ya está aplicada.
 -- Idempotente: se puede volver a correr completa (CREATE OR REPLACE, DROP POLICY IF EXISTS).
 --
 -- Pruebas: docker/local-db/tests/78_per_11_cliente_columnas_permitidas.sql
@@ -42,6 +43,7 @@ DECLARE
   v_pol record;
   v_actual text;
   v_expected text;
+  v_n bigint;
   v_tmp constant text := 'per_11_preflight_tmp';
 BEGIN
   IF to_regclass('public.client_projects') IS NOT NULL THEN
@@ -122,7 +124,26 @@ BEGIN
     END IF;
   END LOOP;
 
-  RAISE NOTICE 'per_11: verificación previa en verde (13 políticas como en la foto, helpers y módulo menu presentes)';
+  -- Las políticas permisivas se suman con OR: una política SELECT/ALL de más en una de estas tablas le volvería a abrir la
+  -- lectura al cliente aunque la reescrita lo excluya. Se exige el número de la foto del 2026-12-22 (pg_policies, cmd SELECT o
+  -- ALL, PERMISSIVE); las *_admin_write son FOR ALL y los catálogos tienen además su *_select de personal.
+  FOR v_pol IN
+    SELECT * FROM (VALUES
+      ('projects_backoffice', 2), ('repair_damages', 2), ('repair_damage_signoffs', 2), ('repair_process_runs', 2),
+      ('repair_material_usage', 2), ('repair_material_consumptions', 1), ('damage_day_progress', 1), ('process_runs', 1),
+      ('repair_damage_sections', 2), ('photos', 1), ('companies', 3), ('services', 3), ('wind_farms', 3)
+    ) AS t(tbl, n)
+  LOOP
+    SELECT count(*) INTO v_n FROM pg_policies pp
+     WHERE pp.schemaname = 'public' AND pp.tablename = v_pol.tbl AND pp.cmd IN ('SELECT', 'ALL') AND pp.permissive = 'PERMISSIVE';
+    IF v_n <> v_pol.n THEN
+      RAISE EXCEPTION 'per_11 (verificación previa): public.% tiene % políticas permisivas SELECT/ALL y la foto del 2026-12-22 tiene %',
+                      v_pol.tbl, v_n, v_pol.n
+        USING HINT = 'Una política permisiva de más se suma con OR y le abriría la lectura al cliente: revisarla antes de aplicar per_11.';
+    END IF;
+  END LOOP;
+
+  RAISE NOTICE 'per_11: verificación previa en verde (13 políticas como en la foto, sin políticas permisivas de más, helpers y módulo menu presentes)';
 END $$;
 
 -- 1) Proyectos del cliente ----------------------------------------------------------------------------------------------------------

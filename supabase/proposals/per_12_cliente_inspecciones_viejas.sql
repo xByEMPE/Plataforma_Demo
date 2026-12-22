@@ -18,7 +18,8 @@
 --    solas (se comprueba abajo y en la prueba 81). turbine_section_aliases y turbine_stitched_images leen turbines con la RLS del
 --    llamante en su política, así que también siguen el filtro.
 -- 0) Verificación previa de deriva (aborta si las 5 políticas SELECT o los helpers no están como en la foto de pg_policies del
---    2026-12-22); se omite cuando per_12 ya está aplicada (existe public.client_inspections).
+--    2026-12-22, o si alguna de las 5 tablas tiene más o menos políticas permisivas SELECT/ALL que en la foto); se omite cuando
+--    per_12 ya está aplicada (existe public.client_inspections).
 -- Las políticas de escritura no cambian: ya exigen private.writable_project_ids() (inspections:write o personal activo asignado),
 -- así que el cliente no escribe en estas tablas.
 -- Idempotente: se puede volver a correr completa (CREATE OR REPLACE, DROP POLICY IF EXISTS).
@@ -38,6 +39,7 @@ DECLARE
   v_pol record;
   v_actual text;
   v_expected text;
+  v_n bigint;
   v_tmp constant text := 'per_12_preflight_tmp';
 BEGIN
   IF to_regclass('public.client_inspections') IS NOT NULL THEN
@@ -90,7 +92,22 @@ BEGIN
     END IF;
   END LOOP;
 
-  RAISE NOTICE 'per_12: verificación previa en verde (5 políticas como en la foto, helpers y RPC presentes)';
+  -- Las políticas permisivas se suman con OR: una política SELECT/ALL de más en una de estas tablas le volvería a abrir la
+  -- lectura al cliente aunque la reescrita lo excluya. Se exige el número de la foto del 2026-12-22 (pg_policies, cmd SELECT o
+  -- ALL, PERMISSIVE): una por tabla.
+  FOR v_pol IN
+    SELECT * FROM (VALUES ('projects', 1), ('turbines', 1), ('blades', 1), ('captures', 1), ('findings', 1)) AS t(tbl, n)
+  LOOP
+    SELECT count(*) INTO v_n FROM pg_policies pp
+     WHERE pp.schemaname = 'public' AND pp.tablename = v_pol.tbl AND pp.cmd IN ('SELECT', 'ALL') AND pp.permissive = 'PERMISSIVE';
+    IF v_n <> v_pol.n THEN
+      RAISE EXCEPTION 'per_12 (verificación previa): public.% tiene % políticas permisivas SELECT/ALL y la foto del 2026-12-22 tiene %',
+                      v_pol.tbl, v_n, v_pol.n
+        USING HINT = 'Una política permisiva de más se suma con OR y le abriría la lectura al cliente: revisarla antes de aplicar per_12.';
+    END IF;
+  END LOOP;
+
+  RAISE NOTICE 'per_12: verificación previa en verde (5 políticas como en la foto, sin políticas permisivas de más, helpers y RPC presentes)';
 END $$;
 
 -- 1) Vista con columnas permitidas ---------------------------------------------------------------------------------------------------
