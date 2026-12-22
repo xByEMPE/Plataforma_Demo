@@ -11,7 +11,7 @@
 --    criterio que el CTE «cliente» de private.visible_project_ids(), per_10). private.client_project_refs(): empresa, parque y
 --    servicio de esos proyectos, para las políticas de catálogos (SECURITY DEFINER: no pasan por la RLS de projects_backoffice).
 -- 2) Vistas del cliente con columnas permitidas (dueño postgres, security_barrier; filtran ellas mismas por cliente):
---    public.client_projects y public.client_released_damages (solo daños liberados: private.repair_released).
+--    public.client_projects y public.client_released_damages (solo daños liberados, private.repair_released, y no archivados).
 -- 3) El cliente deja de leer directamente projects_backoffice y las tablas de reparación (repair_damages, firmas, procesos,
 --    materiales, consumos, avance diario, secciones): a la condición vigente de cada política SELECT (copiada de pg_policies el
 --    2026-12-22, sin quitar ramas) se le añade AND NOT private.has_role('client'). Las fotos no cambian.
@@ -71,7 +71,7 @@ SELECT d.id, d.project_id,
   LEFT JOIN public.repair_locations l ON l.id = d.location_id
   LEFT JOIN public.repair_damage_types dt ON dt.id = d.damage_type_id
  WHERE (SELECT private.has_role('client')) AND d.project_id IN (SELECT private.client_project_ids())
-   AND private.repair_released(d.id);
+   AND NOT d.is_archived AND private.repair_released(d.id);
 
 ALTER VIEW public.client_projects OWNER TO postgres;
 ALTER VIEW public.client_released_damages OWNER TO postgres;

@@ -7,7 +7,8 @@
 -- Cuentas del seed ficticio (docker/local-db/seed_ficticio_portal.sql): client@vindgroup.test (contacto de ACCIONA) y
 -- supervisor@vindgroup.test; proyectos PE-0001-26..PE-0006-26 (ids f0f00000-0000-4000-8000-00000000000N).
 -- Lo esperado se calcula aparte, como postgres (sin RLS), para no depender de cuántos daños o proyectos tenga el seed.
--- Datos propios (ids 78780000-…): en PE-0001-26 un daño finalizado con firma de calidad (liberado) y otro en_proceso; una
+-- Datos propios (ids 78780000-…): en PE-0001-26 un daño finalizado con firma de calidad (liberado), otro en_proceso y otro
+-- liberado pero archivado; una
 -- empresa ajena con un proyecto y un daño liberado; una turbina y un parque en las tablas puente de PE-0001-26; el supervisor
 -- entra a un equipo de PE-0001-26 (su rol no lee reparaciones si no es del equipo).
 
@@ -20,7 +21,8 @@ SELECT set_config('t.cliente', (SELECT id::text FROM auth.users WHERE email = 'c
        set_config('t.otra', '78780000-0000-4000-8000-0000000000c1', true),
        set_config('t.dano_lib', '78780000-0000-4000-8000-0000000000d1', true),
        set_config('t.dano_proc', '78780000-0000-4000-8000-0000000000d2', true),
-       set_config('t.dano_ajeno', '78780000-0000-4000-8000-0000000000d3', true);
+       set_config('t.dano_ajeno', '78780000-0000-4000-8000-0000000000d3', true),
+       set_config('t.dano_arch', '78780000-0000-4000-8000-0000000000d4', true);
 SELECT set_config('t.acciona', (SELECT client_id::text FROM public.projects_backoffice WHERE id = current_setting('t.p1')::uuid), true),
        set_config('t.farm_p1', (SELECT wind_farm_id::text FROM public.projects_backoffice WHERE id = current_setting('t.p1')::uuid), true),
        set_config('t.svc_p1', (SELECT service_id::text FROM public.projects_backoffice WHERE id = current_setting('t.p1')::uuid), true);
@@ -51,14 +53,18 @@ VALUES (current_setting('t.otro')::uuid, 'PX-0078-26', 'Proyecto ajeno (prueba 7
         current_setting('t.farm_p1')::uuid, current_setting('t.svc_p1')::uuid, 'PALAS');
 INSERT INTO public.wind_turbine_blades (id, turbine_id, position)
 VALUES ('78780000-0000-4000-8000-0000000000b1', current_setting('t.turbina')::uuid, 'A');
-INSERT INTO public.repair_damages (id, project_id, wind_farm_id, turbine_id, blade_id, blade_position, location_id, damage_type_id, status)
+INSERT INTO public.repair_damages (id, project_id, wind_farm_id, turbine_id, blade_id, blade_position, location_id, damage_type_id, status,
+                                   is_archived)
 SELECT x.id, x.proyecto, current_setting('t.farm_p1')::uuid, current_setting('t.turbina')::uuid,
-       '78780000-0000-4000-8000-0000000000b1'::uuid, 'A', current_setting('t.lugar')::smallint, current_setting('t.tipo')::uuid, x.estado
-  FROM (VALUES (current_setting('t.dano_lib')::uuid,   current_setting('t.p1')::uuid,   'finalizado'),
-               (current_setting('t.dano_proc')::uuid,  current_setting('t.p1')::uuid,   'en_proceso'),
-               (current_setting('t.dano_ajeno')::uuid, current_setting('t.otro')::uuid, 'finalizado')) AS x(id, proyecto, estado);
+       '78780000-0000-4000-8000-0000000000b1'::uuid, 'A', current_setting('t.lugar')::smallint, current_setting('t.tipo')::uuid, x.estado,
+       x.archivado
+  FROM (VALUES (current_setting('t.dano_lib')::uuid,   current_setting('t.p1')::uuid,   'finalizado', false),
+               (current_setting('t.dano_proc')::uuid,  current_setting('t.p1')::uuid,   'en_proceso', false),
+               (current_setting('t.dano_ajeno')::uuid, current_setting('t.otro')::uuid, 'finalizado', false),
+               (current_setting('t.dano_arch')::uuid,  current_setting('t.p1')::uuid,   'finalizado', true)) AS x(id, proyecto, estado, archivado);
 INSERT INTO public.repair_damage_signoffs (damage_id, signer_role, legacy_signer_id)
-VALUES (current_setting('t.dano_lib')::uuid, 'calidad', 'prueba-78'), (current_setting('t.dano_ajeno')::uuid, 'calidad', 'prueba-78');
+VALUES (current_setting('t.dano_lib')::uuid, 'calidad', 'prueba-78'), (current_setting('t.dano_ajeno')::uuid, 'calidad', 'prueba-78'),
+       (current_setting('t.dano_arch')::uuid, 'calidad', 'prueba-78');
 INSERT INTO public.project_turbines (project_id, turbine_id)
 VALUES (current_setting('t.p1')::uuid, current_setting('t.turbina')::uuid) ON CONFLICT DO NOTHING;
 INSERT INTO public.project_wind_farms (project_id, wind_farm_id, is_primary)
@@ -85,7 +91,7 @@ DO $$ BEGIN
                                                           FROM generate_series(1, 6) n),
          'datos: los 6 proyectos PE-000N-26 del seed no son de la empresa del cliente';
   ASSERT NOT current_setting('t.otro')::uuid = ANY (current_setting('t.proy_cli')::uuid[]), 'datos: el proyecto ajeno es del cliente';
-  ASSERT current_setting('t.p1_total')::int >= 2 AND current_setting('t.p1_hechos')::int >= 1, 'datos: no se crearon los daños propios';
+  ASSERT current_setting('t.p1_total')::int >= 3 AND current_setting('t.p1_hechos')::int >= 2, 'datos: no se crearon los daños propios';
 END $$;
 
 -- T1 columnas: las vistas exponen solo lo permitido; dueño postgres, security_barrier, solo SELECT para authenticated -----------
@@ -144,6 +150,8 @@ BEGIN
          'T2 el cliente ve un daño en_proceso';
   ASSERT NOT EXISTS (SELECT 1 FROM public.client_released_damages WHERE id = current_setting('t.dano_ajeno')::uuid),
          'T2 el cliente ve un daño de otra empresa';
+  ASSERT NOT EXISTS (SELECT 1 FROM public.client_released_damages WHERE id = current_setting('t.dano_arch')::uuid),
+         'T2 el cliente ve un daño liberado pero archivado';
   ASSERT NOT EXISTS (SELECT 1 FROM public.client_released_damages WHERE project_id <> ALL (current_setting('t.proy_cli')::uuid[])),
          'T2 client_released_damages da daños de proyectos que no son del cliente';
 END $$;
