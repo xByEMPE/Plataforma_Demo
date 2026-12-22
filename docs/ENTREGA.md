@@ -37,6 +37,21 @@ npx vite --mode norm --port 5175 --strictPort
 ### Cuentas de prueba (contraseña local: `local-dev`)
 `<rol>@vindgroup.test` para: almacen, auxiliar, client, comercial, coord_palas, direccion, gestor_doc, hr_admin, hse, hse_aux, planner_mtto, planner_palas, quality, repairer, supervisor, ti_dev. El cliente (`client@`) es contacto de ACCIONA y tiene acceso a 2 inspecciones de DOLORES. Los datos del portal salen de `docker/local-db/seed_ficticio_portal.sql`.
 
+### Datos ficticios en una base limpia (orden de los seeds)
+Todos se corren como postgres solo en `avances-norm-db` (nunca en la nube), son idempotentes y van en este orden:
+
+```
+docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < docker/local-db/seed_ficticio_base_limpia.sql
+docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -v seccion=1 -f - < docker/local-db/seed_ficticio_portal.sql
+docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -v seccion=3 -f - < docker/local-db/seed_ficticio_portal.sql
+docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -v seccion=4 -f - < docker/local-db/seed_ficticio_portal.sql
+docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < docker/local-db/seed_ficticio_etapa1b.sql
+```
+
+1. `seed_ficticio_base_limpia.sql`: 4 colaboradores ficticios (supervisor, coordinador de palas, 2 técnicos) y 6 proyectos de ACCIONA en DOLORES (`PE-0001-26`…`PE-0006-26`).
+2. `seed_ficticio_portal.sql` secciones 1, 3 y 4 (la 2 no aplica): cuentas, contactos de cliente, equipos demo con los técnicos ficticios, inspecciones de la plataforma anterior y una cuenta `<rol>@vindgroup.test` por rol.
+3. `seed_ficticio_etapa1b.sql`: datos para los paneles de la etapa 1b. HSE: partes con trabajo en los 3 días laborables anteriores a hoy en `PE-0004-26` (pendientes del mes). Gestor documental: técnicos de `PE-0001-26` y `PE-0002-26` sin estatus, enviados al cliente y rechazados, con fecha límite del cliente. Almacén: una asignación de esta semana al equipo demo de `PE-0001-26`. Cliente: en `PE-0001-26` un daño liberado y otro en proceso. Las fechas son relativas al día en que se corre.
+
 ## 4. Pruebas
 
 ```
