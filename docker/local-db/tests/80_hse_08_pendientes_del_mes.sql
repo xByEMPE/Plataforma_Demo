@@ -13,7 +13,8 @@
 --   hse_pending_month se llama con p_month = mes (y, si mes es el mes en curso, se compara con la llamada sin argumento).
 --   Además hay un parte de HOY (current_date, siempre en el mes en curso) que nunca debe salir como pendiente (T3).
 -- Partes con TRABAJO: d1 en la torre A; d2 en las torres B y C; hoy en la torre A.
--- Entregas: d1 PLATICA y PT (DIARIO) a tiempo; d2 LOTO de la torre C como «no aplica»; EPP mensual del mes.
+-- Entregas: d1 PLATICA y PT (DIARIO) a tiempo; d2 SIGNOS_VITALES tarde (21:00 local, plazo 20:00): no falta para el panel
+-- pero no cuenta como entregado para el KPI; d2 LOTO de la torre C como «no aplica»; EPP mensual del mes.
 -- El día 1 del mes (rango vacío) no se puede simular sin mover el reloj: la guarda del rango vacío se cubre con el mes futuro (T4).
 
 BEGIN;
@@ -95,23 +96,28 @@ INSERT INTO public.hse_submissions (id, template_id, project_id, team_id, collab
                                     capture_boot_count)
 SELECT x.id, f.id, current_setting('t.p1')::uuid, current_setting('t.team')::uuid, x.colab, x.dia, x.wtg, x.periodo, x.na, x.cobertura,
        current_setting('t.tec_user')::uuid, 'Técnico Demo Uno (ficticio)',
-       (coalesce(x.dia, current_setting('t.d1')::date) + time '09:00') AT TIME ZONE current_setting('t.tz'), 1000, 1
-  FROM (VALUES ('80800000-0000-4000-8000-0000000000b1'::uuid, 'PLATICA', current_setting('t.d1')::date, NULL::uuid, NULL::date, false, NULL::text, NULL::uuid),
-               ('80800000-0000-4000-8000-0000000000b2'::uuid, 'PT',      current_setting('t.d1')::date, NULL, NULL, false, 'DIARIO', NULL),
-               ('80800000-0000-4000-8000-0000000000b3'::uuid, 'LOTO',    current_setting('t.d2')::date, current_setting('t.wc')::uuid, NULL, true, NULL, NULL),
+       (coalesce(x.dia, current_setting('t.d1')::date) + x.hora) AT TIME ZONE current_setting('t.tz'), 1000, 1
+  FROM (VALUES ('80800000-0000-4000-8000-0000000000b1'::uuid, 'PLATICA', current_setting('t.d1')::date, NULL::uuid, NULL::date, false, NULL::text, NULL::uuid, time '09:00'),
+               ('80800000-0000-4000-8000-0000000000b2'::uuid, 'PT',      current_setting('t.d1')::date, NULL, NULL, false, 'DIARIO', NULL, time '09:00'),
+               ('80800000-0000-4000-8000-0000000000b3'::uuid, 'LOTO',    current_setting('t.d2')::date, current_setting('t.wc')::uuid, NULL, true, NULL, NULL, time '09:00'),
                ('80800000-0000-4000-8000-0000000000b4'::uuid, 'EPP',     NULL, NULL, current_setting('t.mes')::date, false, NULL,
-                current_setting('t.tec')::uuid)
-       ) AS x(id, code, dia, wtg, periodo, na, cobertura, colab)
+                current_setting('t.tec')::uuid, time '09:00'),
+               -- tardía: SIGNOS_VITALES de d2 capturado a las 21:00 (plazo 20:00 en la zona del proyecto)
+               ('80800000-0000-4000-8000-0000000000b5'::uuid, 'SIGNOS_VITALES', current_setting('t.d2')::date, NULL, NULL, false, NULL, NULL, time '21:00')
+       ) AS x(id, code, dia, wtg, periodo, na, cobertura, colab, hora)
   JOIN public.hse_form_templates f ON f.code = x.code AND f.active;
 
 DO $$ BEGIN
   ASSERT (SELECT count(*) FROM public.hse_submissions WHERE id::text LIKE '80800000-%' AND status = 'ENTREGADA' AND NOT is_late) = 4,
-         'datos: las 4 entregas de la prueba no quedaron ENTREGADA y a tiempo';
+         'datos: las 4 entregas a tiempo de la prueba no quedaron ENTREGADA y a tiempo';
+  ASSERT (SELECT status = 'ENTREGADA' AND is_late AND NOT voided FROM public.hse_submissions
+           WHERE id = '80800000-0000-4000-8000-0000000000b5'::uuid),
+         'datos: la entrega tardía de SIGNOS_VITALES no quedó ENTREGADA y tardía';
 END $$;
 
 -- T1 consistencia con private.kpi_seg_06 (mes de la prueba y mes en curso, por proyecto) ---------------------------------------
 DO $$
-DECLARE m date; dif bigint; n_esp bigint; n_ent bigint; n_na bigint;
+DECLARE m date; dif bigint; n_esp bigint; n_ent bigint; n_na bigint; n_sub bigint; n_tarde bigint;
 BEGIN
   FOREACH m IN ARRAY ARRAY[current_setting('t.mes')::date, current_setting('t.mes_actual')::date] LOOP
     SELECT count(*) INTO dif
@@ -123,14 +129,20 @@ BEGIN
      WHERE a.num IS DISTINCT FROM b.num OR a.den IS DISTINCT FROM b.den;
     ASSERT dif = 0, format('T1 hse_daily_expectations difiere de kpi_seg_06 en %s proyecto(s) del mes %s', dif, m);
   END LOOP;
-  -- el equipo demo en d1-d2: 11 esperadas (d1: 4 diarios + LOTO A; d2: 4 diarios + LOTO B y C), 1 «no aplica» y 2 entregadas
-  SELECT count(*), count(*) FILTER (WHERE delivered AND NOT not_applicable), count(*) FILTER (WHERE not_applicable)
-    INTO n_esp, n_ent, n_na
+  -- el equipo demo en d1-d2: 11 esperadas (d1: 4 diarios + LOTO A; d2: 4 diarios + LOTO B y C), 1 «no aplica»,
+  -- 2 entregadas a tiempo (delivered, KPI) y 3 entregadas en total (submitted: + SIGNOS_VITALES tardío de d2)
+  SELECT count(*), count(*) FILTER (WHERE delivered AND NOT not_applicable), count(*) FILTER (WHERE not_applicable),
+         count(*) FILTER (WHERE submitted AND NOT not_applicable),
+         count(*) FILTER (WHERE submitted AND NOT delivered AND template_code = 'SIGNOS_VITALES'
+                            AND report_date = current_setting('t.d2')::date)
+    INTO n_esp, n_ent, n_na, n_sub, n_tarde
     FROM private.hse_daily_expectations(current_setting('t.d1')::date, current_setting('t.d2')::date)
    WHERE team_id = current_setting('t.team')::uuid;
   ASSERT n_esp = 11, format('T1 esperadas del equipo en d1-d2: %s (debían ser 11)', n_esp);
-  ASSERT n_ent = 2, format('T1 entregadas del equipo en d1-d2: %s (debían ser 2)', n_ent);
+  ASSERT n_ent = 2, format('T1 entregadas a tiempo del equipo en d1-d2: %s (debían ser 2)', n_ent);
   ASSERT n_na = 1, format('T1 «no aplica» del equipo en d1-d2: %s (debía ser 1)', n_na);
+  ASSERT n_sub = 3, format('T1 entregadas (a tiempo o tarde) del equipo en d1-d2: %s (debían ser 3)', n_sub);
+  ASSERT n_tarde = 1, 'T1 el SIGNOS_VITALES tardío de d2 no quedó submitted y no delivered';
 END $$;
 
 -- T2 hse@: pendientes del mes de PE-0001-26 ----------------------------------------------------------------------------------
@@ -153,7 +165,7 @@ BEGIN
            WHERE h.project_id = current_setting('t.p1')::uuid AND h.kind IN ('diario', 'torre')) s;
   SELECT array_agg(x ORDER BY x) INTO want
     FROM unnest(ARRAY['diario|' || d1 || '|SIGNOS_VITALES|', 'diario|' || d1 || '|JSA_AST|',
-                      'diario|' || d2 || '|SIGNOS_VITALES|', 'diario|' || d2 || '|PLATICA|',
+                      'diario|' || d2 || '|PLATICA|',  -- SIGNOS_VITALES de d2 se entregó tarde: ya no falta
                       'diario|' || d2 || '|PT|',             'diario|' || d2 || '|JSA_AST|',
                       'torre|' || d1 || '|LOTO|' || current_setting('t.wa_name'),
                       'torre|' || d2 || '|LOTO|' || current_setting('t.wb_name')]) AS x;

@@ -7,6 +7,8 @@
 --   delivered, not_applicable). Los CTE dias/torres/esperadas/entregas de private.kpi_seg_06 (con access_method_code, como
 --   quedó tras ops_04) parametrizados por rango [p_from, p_to] (ambos incluidos). Una fila por formato esperado:
 --     delivered      = la misma condición del numerador de kpi_seg_06 (entrega a tiempo, o PT semanal vigente).
+--     submitted      = hay una entrega ENTREGADA no anulada (y no «no aplica»), a tiempo o tarde, con el mismo cruce
+--                      (código/equipo/día/torre, y PT semanal vigente). Es lo que usa el panel: lo tardío ya no falta.
 --     not_applicable = hay una entrega «no aplica» (kpi_seg_06 descarta esas filas).
 --   Para un mes entero: count(*) FILTER (WHERE delivered AND NOT not_applicable) = sum(numerator) y
 --   count(*) FILTER (WHERE NOT not_applicable) = sum(denominator) de kpi_seg_06 (prueba 80, T1). kpi_seg_06 no se toca.
@@ -15,20 +17,24 @@
 -- public.hse_pending_month(p_month DEFAULT mes en curso) RETURNS TABLE (project_id, project_code, project_name, team_name,
 --   template_code, kind, report_date, turbine_name), SECURITY DEFINER; exige hse:read (si no, 42501).
 --   Rango: día 1 del mes de p_month a least(fin de mes, current_date - 1); rango vacío (hoy es día 1, o un mes futuro) → 0 filas.
---   kind 'diario' / 'torre': filas de hse_daily_expectations con NOT delivered AND NOT not_applicable.
+--   kind 'diario' / 'torre': filas de hse_daily_expectations con NOT submitted AND NOT not_applicable (una entrega tardía
+--     no falta, aunque para el KPI no cuente como entregada).
 --   kind 'mensual': por equipo activo, cada plantilla MONTHLY activa (por código) cuyo plazo ya pasó
 --     (día 1 del mes + due_day - 1 < current_date; en el mes en curso equivale a due_day < día de hoy) y sin entrega
 --     ENTREGADA no anulada del equipo con period = día 1 del mes. report_date y turbine_name van en NULL.
 --   Solo proyectos en_ejecucion.
--- Idempotente: CREATE OR REPLACE.
+-- Idempotente: DROP FUNCTION IF EXISTS de hse_daily_expectations (cambió su tipo de retorno al agregar submitted) y
+-- CREATE OR REPLACE de ambas.
 --
 -- Pruebas: docker/local-db/tests/80_hse_08_pendientes_del_mes.sql
 
 BEGIN;
 
+DROP FUNCTION IF EXISTS private.hse_daily_expectations(date, date);
+
 CREATE OR REPLACE FUNCTION private.hse_daily_expectations(p_from date, p_to date)
 RETURNS TABLE (project_id uuid, team_id uuid, report_date date, turbine_id uuid, template_code text,
-               delivered boolean, not_applicable boolean)
+               delivered boolean, submitted boolean, not_applicable boolean)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $$
   WITH dias AS (  -- días trabajados: laborables y con al menos un tramo de TRABAJO
     SELECT r.id AS report_id, r.project_id, r.team_id, r.report_date
@@ -61,6 +67,12 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $$
          EXISTS (SELECT 1 FROM entregas g
                   WHERE g.code = e.code AND g.team_id = e.team_id AND g.report_date = e.report_date
                     AND g.turbine_id IS NOT DISTINCT FROM e.turbine_id AND NOT g.is_late AND NOT g.not_applicable)
+         OR (e.code = 'PT' AND EXISTS (SELECT 1 FROM entregas g
+                                        WHERE g.code = 'PT' AND g.team_id = e.team_id AND g.coverage = 'SEMANAL'
+                                          AND g.report_date < e.report_date AND g.valid_until >= e.report_date)),
+         EXISTS (SELECT 1 FROM entregas g     -- entregada (a tiempo o tarde)
+                  WHERE g.code = e.code AND g.team_id = e.team_id AND g.report_date = e.report_date
+                    AND g.turbine_id IS NOT DISTINCT FROM e.turbine_id AND NOT g.not_applicable)
          OR (e.code = 'PT' AND EXISTS (SELECT 1 FROM entregas g
                                         WHERE g.code = 'PT' AND g.team_id = e.team_id AND g.coverage = 'SEMANAL'
                                           AND g.report_date < e.report_date AND g.valid_until >= e.report_date)),
@@ -97,7 +109,7 @@ BEGIN
     SELECT e.project_id, e.team_id, e.template_code,
            CASE WHEN e.turbine_id IS NULL THEN 'diario' ELSE 'torre' END AS kind, e.report_date, e.turbine_id
       FROM private.hse_daily_expectations(v_from, v_to) e
-     WHERE NOT e.delivered AND NOT e.not_applicable
+     WHERE NOT e.submitted AND NOT e.not_applicable
   ),
   plantillas_mensuales AS (   -- una por código (la versión más alta si hubiera varias activas)
     SELECT DISTINCT ON (f.code) f.code, f.due_day
