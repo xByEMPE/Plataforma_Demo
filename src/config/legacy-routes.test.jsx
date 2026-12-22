@@ -65,6 +65,7 @@ vi.mock('@/pages/operations/ProjectProgressPage', () => mocks.stub('avances'));
 vi.mock('@/pages/admin/AdminRegistryPage', () => mocks.stub('registro'));
 vi.mock('@/pages/operations/projects/ProjectsListPage', () => mocks.stub('proyectos'));
 vi.mock('@/pages/quality/RepairReportsPage', () => mocks.stub('reportes-reparacion'));
+vi.mock('@/pages/operations/review/ClientPublishedRepairsPage', () => mocks.stub('reparaciones-publicadas'));
 
 const asRole = (effectiveRoleKey, { realRoleKey = effectiveRoleKey } = {}) => {
   const permissions = menuPermissionsFor(effectiveRoleKey);
@@ -125,13 +126,12 @@ describe('rutas de siempre con el menú por rol (etapa 1)', () => {
     expect(screen.getByTestId('path')).toHaveTextContent(/^\/calidad\/reportes\/por-revisar$/);
   });
 
-  it('/operaciones/revision: el cliente ve la revisión de solo lectura, sin Aprobar ni Rechazar', async () => {
+  it('/operaciones/revision: el cliente ve Reparaciones publicadas reales, no la maqueta', async () => {
     asRole('client');
     renderAt('/operaciones/revision');
-    expect(await screen.findAllByRole('article')).not.toHaveLength(0);
+    expect(await screen.findByText('pagina:reparaciones-publicadas')).toBeInTheDocument();
     expect(screen.getByTestId('path')).toHaveTextContent(/^\/operaciones\/revision$/);
-    expect(screen.queryByRole('button', { name: 'Aprobar' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Rechazar' })).toBeNull();
+    expect(screen.queryByText('pagina:reportes-reparacion')).toBeNull();
   });
 
   it('/reports-portal sin menu:reports_portal → ForbiddenPage; con él, el portal', async () => {

@@ -24,7 +24,7 @@ const route = (path, permission, title, description, element) => ({ path, permis
 // «Revisión de reparaciones»: el cliente conserva la vista de solo lectura de lo publicado; quien aprueba trabaja en
 // Calidad › Reportes de reparación; el resto del personal (solo lee lo publicado: HSE, reparadores) va al inicio, que
 // elige una pantalla que sí puede ver (nunca un 403).
-const REVIEW_PAGE = page(() => import('@/pages/operations/review/RepairReviewPage'));
+const REVIEW_PAGE = page(() => import('@/pages/operations/review/ClientPublishedRepairsPage'));
 const ReviewRoute = () => {
   const { isClient, can } = usePermissions();
   if (isClient) return REVIEW_PAGE;

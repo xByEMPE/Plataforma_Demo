@@ -5,7 +5,10 @@ import i18n from '@/i18n/i18n';
 import { LanguageProvider, useLanguage } from '@/contexts/LanguageContext';
 import ReportsPortalPage from './ReportsPortalPage';
 
-const mocks = vi.hoisted(() => ({ warmUp: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  warmUp: vi.fn(),
+  perm: { loading: false, effectiveRoleKey: 'supervisor', isClient: false },
+}));
 
 vi.mock('@/lib/supabase', () => ({
   supabase: {
@@ -23,7 +26,7 @@ vi.mock('@/lib/supabase', () => ({
     }),
   },
 }));
-vi.mock('@/contexts/PermissionsContext', () => ({ usePermissions: () => ({ loading: false, effectiveRoleKey: 'supervisor', isClient: false }) }));
+vi.mock('@/contexts/PermissionsContext', () => ({ usePermissions: () => mocks.perm }));
 vi.mock('@/utils/projectFiltering', () => ({
   fetchFilteredProjects: () =>
     Promise.resolve([{ id: 'p1', name: 'Parque Prueba', client: 'Cliente', wind_farm: 'PE', project_type: 'DRONE' }]),
@@ -56,6 +59,7 @@ const iframeLang = () => new URL(document.querySelector('iframe').src).searchPar
 describe('Portal de Reportes: idioma de descarga', () => {
   beforeEach(() => {
     mocks.warmUp.mockClear();
+    mocks.perm = { loading: false, effectiveRoleKey: 'supervisor', isClient: false };
     window.matchMedia = () => ({
       matches: false,
       addEventListener() {},
@@ -78,6 +82,32 @@ describe('Portal de Reportes: idioma de descarga', () => {
     fireEvent.click(btn);
     expect(iframeLang()).toBe('es');
     expect(mocks.warmUp).not.toHaveBeenCalled();
+  });
+
+  it('el cliente no ve el estado interno del proyecto en las tarjetas', async () => {
+    mocks.perm = { loading: false, effectiveRoleKey: 'client', isClient: true };
+    localStorage.setItem('language', 'es');
+    await i18n.changeLanguage('es');
+    render(
+      <LanguageProvider>
+        <ReportsPortalPage />
+      </LanguageProvider>,
+    );
+    await screen.findByText('Parque Prueba');
+    expect(screen.queryByText('Planeación')).toBeNull();
+  });
+
+  it('el personal (planner_palas) sí ve el estado del proyecto', async () => {
+    mocks.perm = { loading: false, effectiveRoleKey: 'planner_palas', isClient: false };
+    localStorage.setItem('language', 'es');
+    await i18n.changeLanguage('es');
+    render(
+      <LanguageProvider>
+        <ReportsPortalPage />
+      </LanguageProvider>,
+    );
+    await screen.findByText('Parque Prueba');
+    expect(screen.getByText('Planeación')).toBeInTheDocument();
   });
 
   it('al cambiar el idioma, la siguiente descarga usa el nuevo idioma', async () => {

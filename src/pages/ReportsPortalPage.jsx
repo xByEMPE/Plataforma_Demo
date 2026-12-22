@@ -322,9 +322,11 @@ const ReportsPortalPage = () => {
                             <span className="mt-0.5 block truncate text-xs text-ink-muted">
                               {project.wind_farm || "N/A"} · {project.client || "N/A"}
                             </span>
-                            <span className="mt-1.5 block">
-                              <StatusTag status={project.status || "Planeación"} />
-                            </span>
+                            {!isClient && (
+                              <span className="mt-1.5 block">
+                                <StatusTag status={project.status || "Planeación"} />
+                              </span>
+                            )}
                           </span>
                           <ChevronRight
                             size={16}
