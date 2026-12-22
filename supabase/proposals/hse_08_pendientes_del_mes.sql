@@ -16,11 +16,15 @@
 --
 -- public.hse_pending_month(p_month DEFAULT mes en curso) RETURNS TABLE (project_id, project_code, project_name, team_name,
 --   template_code, kind, report_date, turbine_name), SECURITY DEFINER; exige hse:read (si no, 42501).
---   Rango: día 1 del mes de p_month a least(fin de mes, current_date - 1); rango vacío (hoy es día 1, o un mes futuro) → 0 filas.
+--   «Hoy» es la fecha local de cada proyecto: (now() AT TIME ZONE projects_backoffice.time_zone)::date (la base corre en UTC;
+--   desde las 18:00 de Ciudad de México current_date ya es mañana y los formatos de hoy saldrían antes de su plazo de 20:00).
+--   Rango: día 1 del mes de p_month hasta least(fin de mes, ayer local del proyecto); rango vacío (hoy local es día 1, o un mes
+--   futuro) → 0 filas de ese proyecto. Límite conocido: el mes por omisión es el de la base (UTC); el front llama sin argumento,
+--   así que en la noche del último día del mes (local) el panel ya muestra el mes siguiente (vacío) hasta la medianoche local.
 --   kind 'diario' / 'torre': filas de hse_daily_expectations con NOT submitted AND NOT not_applicable (una entrega tardía
 --     no falta, aunque para el KPI no cuente como entregada).
 --   kind 'mensual': por equipo activo, cada plantilla MONTHLY activa (por código) cuyo plazo ya pasó
---     (día 1 del mes + due_day - 1 < current_date; en el mes en curso equivale a due_day < día de hoy) y sin entrega
+--     (día 1 del mes + due_day - 1 < hoy local; en el mes en curso equivale a due_day < día de hoy) y sin entrega
 --     ENTREGADA no anulada del equipo con period = día 1 del mes. report_date y turbine_name van en NULL.
 --   Solo proyectos en_ejecucion.
 -- Idempotente: DROP FUNCTION IF EXISTS de hse_daily_expectations (cambió su tipo de retorno al agregar submitted) y
@@ -91,7 +95,9 @@ LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO '' AS $$
 #variable_conflict use_column
 DECLARE
   v_from date := date_trunc('month', p_month)::date;
-  v_to date := least((date_trunc('month', p_month) + interval '1 month')::date - 1, current_date - 1);
+  -- Tope amplio del rango: ninguna zona va más de un día por delante de UTC, así que «ayer» local <= current_date. El tope
+  -- real (ayer en la fecha local de cada proyecto) se aplica por proyecto abajo.
+  v_to date := least((date_trunc('month', p_month) + interval '1 month')::date - 1, current_date);
 BEGIN
   IF NOT (SELECT private.has_permission('hse', 'read')) THEN
     RAISE EXCEPTION 'Sin permiso para ver los pendientes HSE' USING ERRCODE = '42501';
@@ -102,14 +108,17 @@ BEGIN
   END IF;
 
   RETURN QUERY
-  WITH proyectos AS (
-    SELECT p.id, p.code, p.name FROM public.projects_backoffice p WHERE p.status = 'en_ejecucion'
+  WITH proyectos AS (   -- hoy = fecha local del proyecto (la base corre en UTC; el plazo de 20:00 es hora local)
+    SELECT p.id, p.code, p.name, (now() AT TIME ZONE p.time_zone)::date AS hoy
+      FROM public.projects_backoffice p WHERE p.status = 'en_ejecucion'
   ),
   diarios AS (
     SELECT e.project_id, e.team_id, e.template_code,
            CASE WHEN e.turbine_id IS NULL THEN 'diario' ELSE 'torre' END AS kind, e.report_date, e.turbine_id
       FROM private.hse_daily_expectations(v_from, v_to) e
+      JOIN proyectos p ON p.id = e.project_id
      WHERE NOT e.submitted AND NOT e.not_applicable
+       AND e.report_date < p.hoy   -- hasta ayer en la fecha local del proyecto
   ),
   plantillas_mensuales AS (   -- una por código (la versión más alta si hubiera varias activas)
     SELECT DISTINCT ON (f.code) f.code, f.due_day
@@ -123,7 +132,7 @@ BEGIN
       FROM public.project_teams t JOIN proyectos p ON p.id = t.project_id
       CROSS JOIN plantillas_mensuales m
      WHERE t.is_active
-       AND v_from + (m.due_day - 1) < current_date
+       AND v_from + (m.due_day - 1) < p.hoy   -- plazo vencido en la fecha local del proyecto
        AND NOT EXISTS (SELECT 1 FROM public.hse_submissions s JOIN public.hse_form_templates g ON g.id = s.template_id
                         WHERE g.code = m.code AND s.team_id = t.id AND s.period = v_from
                           AND s.status = 'ENTREGADA' AND NOT s.voided)

@@ -7,11 +7,14 @@
 -- Cuentas del seed ficticio: hse@vindgroup.test (hse:read) y comercial@vindgroup.test (sin hse:read).
 -- Datos propios (ids 80800000-…) en el equipo demo d0d00000-…-0001 de PE-0001-26, con el técnico ficticio …-0000000000a1.
 --
--- Fechas (la prueba no depende del día en que corre):
---   mes = date_trunc('month', current_date - 2); d1 = día 1 de ese mes, d2 = día 2. Si hoy es día 3 o más, mes es el mes en curso
---   (d1 y d2 ya pasaron); si hoy es día 1 o 2, mes es el anterior (entero en el pasado). Así d1 y d2 son siempre < current_date.
---   hse_pending_month se llama con p_month = mes (y, si mes es el mes en curso, se compara con la llamada sin argumento).
---   Además hay un parte de HOY (current_date, siempre en el mes en curso) que nunca debe salir como pendiente (T3).
+-- Fechas (la prueba no depende del día ni de la hora en que corre). «Hoy» es la fecha LOCAL del proyecto
+-- (now() AT TIME ZONE projects_backoffice.time_zone), no current_date (la base corre en UTC: desde las 18:00 de Ciudad de México
+-- current_date ya es mañana):
+--   hoy = fecha local de PE-0001-26; mes = date_trunc('month', hoy - 2); d1 = día 1 de ese mes, d2 = día 2. Si hoy es día 3 o
+--   más, mes es el mes en curso (d1 y d2 ya pasaron); si hoy es día 1 o 2, mes es el anterior. Así d1 y d2 son siempre < hoy.
+--   hse_pending_month se llama con p_month = mes (y, si mes es el mes en curso de la base, se compara con la llamada sin argumento).
+--   Además hay un parte de HOY (fecha local) que nunca debe salir como pendiente (T3, contra la fecha local de cada proyecto).
+-- T7: con una zona cuya fecha local difiere de la de UTC en este momento, «ayer» y el plazo mensual siguen la fecha local.
 -- Partes con TRABAJO: d1 en la torre A; d2 en las torres B y C; hoy en la torre A.
 -- Entregas: d1 PLATICA y PT (DIARIO) a tiempo; d2 SIGNOS_VITALES tarde (21:00 local, plazo 20:00): no falta para el panel
 -- pero no cuenta como entregado para el KPI; d2 LOTO de la torre C como «no aplica»; EPP mensual del mes.
@@ -24,14 +27,17 @@ SELECT set_config('t.hse', (SELECT id::text FROM auth.users WHERE email = 'hse@v
        set_config('t.p1', 'f0f00000-0000-4000-8000-000000000001', true),
        set_config('t.team', 'd0d00000-0000-4000-8000-000000000001', true),
        set_config('t.tec', '00000000-0000-4000-8000-0000000000a1', true),
-       set_config('t.mes', date_trunc('month', current_date - 2)::date::text, true),
-       set_config('t.d1', date_trunc('month', current_date - 2)::date::text, true),
-       set_config('t.d2', (date_trunc('month', current_date - 2)::date + 1)::text, true),
-       set_config('t.hoy', current_date::text, true),
        set_config('t.mes_actual', date_trunc('month', current_date)::date::text, true);
 SELECT set_config('t.tec_user', (SELECT user_id::text FROM public.collaborators WHERE id = current_setting('t.tec')::uuid), true),
        set_config('t.tz', (SELECT coalesce(time_zone, 'America/Mexico_City') FROM public.projects_backoffice
                             WHERE id = current_setting('t.p1')::uuid), true);
+SELECT set_config('t.hoy', (now() AT TIME ZONE current_setting('t.tz'))::date::text, true);
+SELECT set_config('t.mes', date_trunc('month', current_setting('t.hoy')::date - 2)::date::text, true),
+       set_config('t.d1', date_trunc('month', current_setting('t.hoy')::date - 2)::date::text, true),
+       set_config('t.d2', (date_trunc('month', current_setting('t.hoy')::date - 2)::date + 1)::text, true),
+       -- fecha local de cada proyecto (para T3), calculada como postgres
+       set_config('t.hoy_por_proyecto', (SELECT jsonb_object_agg(p.id::text, (now() AT TIME ZONE p.time_zone)::date)::text
+                                           FROM public.projects_backoffice p), true);
 SELECT set_config('t.wa', (SELECT w.id::text FROM public.wind_turbines w JOIN public.projects_backoffice p ON p.wind_farm_id = w.farm_id
                             WHERE p.id = current_setting('t.p1')::uuid ORDER BY w.name, w.id OFFSET 0 LIMIT 1), true),
        set_config('t.wb', (SELECT w.id::text FROM public.wind_turbines w JOIN public.projects_backoffice p ON p.wind_farm_id = w.farm_id
@@ -69,7 +75,7 @@ DO $$ BEGIN
   ASSERT NOT EXISTS (SELECT 1 FROM public.user_roles ur JOIN public.role_permissions rp ON rp.role_key = ur.role_key
                       WHERE ur.user_id = current_setting('t.com')::uuid AND rp.module_code = 'hse' AND rp.action = 'read'),
          'datos: comercial@ tiene hse:read';
-  ASSERT current_setting('t.d2')::date < current_date, 'datos: d2 no es anterior a hoy';
+  ASSERT current_setting('t.d2')::date < current_setting('t.hoy')::date, 'datos: d2 no es anterior a hoy (fecha local)';
 END $$;
 
 -- Datos propios ---------------------------------------------------------------------------------------------------------------
@@ -146,10 +152,11 @@ BEGIN
 END $$;
 
 -- T2 hse@: pendientes del mes de PE-0001-26 ----------------------------------------------------------------------------------
--- mensuales esperados (calculados como postgres): plantillas MONTHLY activas cuyo plazo (día due_day) ya pasó, menos EPP (entregado)
+-- mensuales esperados (calculados como postgres): plantillas MONTHLY activas cuyo plazo (día due_day) ya pasó en la fecha local
+-- del proyecto, menos EPP (entregado)
 SELECT set_config('t.want_m', (SELECT coalesce(array_agg(f.code ORDER BY f.code), '{}')::text FROM public.hse_form_templates f
                                 WHERE f.frequency = 'MONTHLY' AND f.active AND f.code <> 'EPP'
-                                  AND current_setting('t.mes')::date + (f.due_day - 1) < current_date), true);
+                                  AND current_setting('t.mes')::date + (f.due_day - 1) < current_setting('t.hoy')::date), true);
 SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.hse'), 'email', 'hse@vindgroup.test',
                                                           'role', 'authenticated')::text, true);
 SET LOCAL ROLE authenticated;
@@ -198,17 +205,22 @@ BEGIN
 END $$;
 RESET ROLE;
 
--- T3 hse@: nunca fechas de hoy o futuras (hay un parte de hoy con TRABAJO y sin entregas) ---------------------------------------
+-- T3 hse@: nunca fechas de hoy o futuras en la fecha LOCAL de cada proyecto (hay un parte de hoy con TRABAJO y sin entregas) ----
 SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.hse'), 'email', 'hse@vindgroup.test',
                                                           'role', 'authenticated')::text, true);
 SET LOCAL ROLE authenticated;
 DO $$
-DECLARE n bigint;
+DECLARE n bigint; hoy jsonb := current_setting('t.hoy_por_proyecto')::jsonb;
 BEGIN
-  SELECT count(*) INTO n FROM public.hse_pending_month() WHERE report_date >= current_date;
-  ASSERT n = 0, format('T3 hse_pending_month() trae %s fila(s) con fecha de hoy o futura', n);
-  SELECT count(*) INTO n FROM public.hse_pending_month(current_setting('t.mes')::date) WHERE report_date >= current_date;
-  ASSERT n = 0, format('T3 hse_pending_month(mes) trae %s fila(s) con fecha de hoy o futura', n);
+  SELECT count(*) INTO n FROM public.hse_pending_month() h
+   WHERE h.report_date >= (hoy ->> h.project_id::text)::date;
+  ASSERT n = 0, format('T3 hse_pending_month() trae %s fila(s) con fecha de hoy o futura (local)', n);
+  SELECT count(*) INTO n FROM public.hse_pending_month(current_setting('t.mes')::date) h
+   WHERE h.report_date >= (hoy ->> h.project_id::text)::date;
+  ASSERT n = 0, format('T3 hse_pending_month(mes) trae %s fila(s) con fecha de hoy o futura (local)', n);
+  SELECT count(*) INTO n FROM public.hse_pending_month(current_setting('t.mes')::date) h
+   WHERE h.project_id = current_setting('t.p1')::uuid AND h.report_date = current_setting('t.hoy')::date;
+  ASSERT n = 0, format('T3 el parte de hoy (fecha local) de PE-0001-26 sale con %s pendiente(s)', n);
 END $$;
 RESET ROLE;
 
@@ -255,6 +267,72 @@ DO $$ BEGIN
      AND NOT has_function_privilege('anon', 'private.hse_daily_expectations(date, date)', 'EXECUTE'),
          'T6 authenticated o anon pueden ejecutar private.hse_daily_expectations';
 END $$;
+
+-- T7 «hoy» es la fecha local del proyecto, no la de la base (UTC) ------------------------------------------------------------
+-- Se pone a PE-0001-26 una zona cuya fecha local difiere de current_date en este momento: si en UTC son las 10:00 o más,
+-- Pacific/Kiritimati (UTC+14: allá ya es mañana); si no, Pacific/Pago_Pago (UTC-11: allá aún es ayer).
+--   «ya es mañana»: el parte de current_date (el de «hoy» o uno nuevo) es AYER en local → sus formatos faltan; con current_date
+--     la base no los mostraría.
+--   «aún es ayer»: un parte de current_date - 1 es HOY en local → no falta todavía; con current_date la base lo mostraría.
+--   En ambos casos: ninguna fila con fecha >= fecha local, y el plazo mensual se compara con la fecha local.
+SELECT set_config('t.tz7', CASE WHEN extract(hour FROM now() AT TIME ZONE 'UTC') >= 10 THEN 'Pacific/Kiritimati'
+                                ELSE 'Pacific/Pago_Pago' END, true);
+SELECT set_config('t.local7', (now() AT TIME ZONE current_setting('t.tz7'))::date::text, true);
+-- partes con TRABAJO en current_date - 1 y current_date si el equipo aún no tiene uno ese día
+INSERT INTO public.daily_reports (id, project_id, team_id, report_date, flow, status, planned_minutes, technician_count,
+                                  is_non_working_day, opened_by, opened_at)
+SELECT x.id, current_setting('t.p1')::uuid, current_setting('t.team')::uuid, x.dia, 'REPARACION_PALAS', 'CLOSED', 480, 2, false,
+       current_setting('t.tec')::uuid, (x.dia + time '07:00') AT TIME ZONE current_setting('t.tz')
+  FROM (VALUES ('80800000-0000-4000-8000-000000000004'::uuid, current_date - 1),
+               ('80800000-0000-4000-8000-000000000005'::uuid, current_date)) AS x(id, dia)
+ WHERE NOT EXISTS (SELECT 1 FROM public.daily_reports r WHERE r.team_id = current_setting('t.team')::uuid AND r.report_date = x.dia);
+INSERT INTO public.daily_report_segments (report_id, seq, pdf_row, kind, turbine_id, started_at, ended_at, minutes, bucket)
+SELECT r.id, 1, 1, 'TRABAJO', current_setting('t.wa')::uuid,
+       (r.report_date + time '08:00') AT TIME ZONE current_setting('t.tz'),
+       (r.report_date + time '10:00') AT TIME ZONE current_setting('t.tz'), 120, 'ORDINARIA'
+  FROM public.daily_reports r
+ WHERE r.id IN ('80800000-0000-4000-8000-000000000004'::uuid, '80800000-0000-4000-8000-000000000005'::uuid);
+UPDATE public.projects_backoffice SET time_zone = current_setting('t.tz7') WHERE id = current_setting('t.p1')::uuid;
+-- mensuales esperados del mes en curso de la base, con la fecha local (calculados como postgres)
+SELECT set_config('t.want_m7', (SELECT coalesce(array_agg(f.code ORDER BY f.code), '{}')::text
+                                  FROM (SELECT DISTINCT ON (g.code) g.code, g.due_day FROM public.hse_form_templates g
+                                         WHERE g.frequency = 'MONTHLY' AND g.active ORDER BY g.code, g.version DESC) f
+                                 WHERE current_setting('t.mes_actual')::date + (f.due_day - 1) < current_setting('t.local7')::date
+                                   AND NOT EXISTS (SELECT 1 FROM public.hse_submissions s JOIN public.hse_form_templates g ON g.id = s.template_id
+                                                    WHERE g.code = f.code AND s.team_id = current_setting('t.team')::uuid
+                                                      AND s.period = current_setting('t.mes_actual')::date
+                                                      AND s.status = 'ENTREGADA' AND NOT s.voided)), true);
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.hse'), 'email', 'hse@vindgroup.test',
+                                                          'role', 'authenticated')::text, true);
+SET LOCAL ROLE authenticated;
+DO $$
+DECLARE
+  local7 date := current_setting('t.local7')::date;
+  n bigint; got text[]; want text[]; got_m text[];
+BEGIN
+  ASSERT local7 <> current_date, format('T7 datos: la zona %s tiene la misma fecha que UTC (%s)', current_setting('t.tz7'), local7);
+  SELECT count(*) INTO n
+    FROM (SELECT * FROM public.hse_pending_month((current_date - 1)) UNION ALL SELECT * FROM public.hse_pending_month(current_date)) h
+   WHERE h.project_id = current_setting('t.p1')::uuid AND h.report_date >= local7;
+  ASSERT n = 0, format('T7 (%s) PE-0001-26 trae %s fila(s) con fecha >= su fecha local %s', current_setting('t.tz7'), n, local7);
+  IF local7 > current_date THEN
+    -- allá ya es mañana: el parte de current_date es de ayer y todos sus formatos faltan
+    SELECT coalesce(array_agg(x ORDER BY x), '{}') INTO got
+      FROM (SELECT h.kind || '|' || h.template_code || '|' || coalesce(h.turbine_name, '') AS x
+              FROM public.hse_pending_month(current_date) h
+             WHERE h.project_id = current_setting('t.p1')::uuid AND h.report_date = current_date) s;
+    SELECT array_agg(x ORDER BY x) INTO want
+      FROM unnest(ARRAY['diario|SIGNOS_VITALES|', 'diario|PLATICA|', 'diario|PT|', 'diario|JSA_AST|',
+                        'torre|LOTO|' || current_setting('t.wa_name')]) AS x;
+    ASSERT got = want, format('T7 (ya es mañana) faltantes del parte de %s: %s (esperados %s)', current_date, got, want);
+  END IF;
+  SELECT coalesce(array_agg(h.template_code ORDER BY h.template_code), '{}') INTO got_m
+    FROM public.hse_pending_month(current_setting('t.mes_actual')::date) h
+   WHERE h.project_id = current_setting('t.p1')::uuid AND h.kind = 'mensual';
+  ASSERT got_m = current_setting('t.want_m7')::text[],
+         format('T7 (%s) mensuales de PE-0001-26: %s (esperados %s)', current_setting('t.tz7'), got_m, current_setting('t.want_m7'));
+END $$;
+RESET ROLE;
 
 SELECT 'OK: todas las pruebas de hse_08 (pendientes HSE del mes) pasaron';
 
