@@ -55,7 +55,7 @@ docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -
 ## 4. Pruebas
 
 ```
-npx vitest run          # 104 archivos, 1615 pruebas en verde al 21-dic
+npx vitest run          # 118 archivos, 1756 pruebas en verde al 22-dic
 npm run lint            # 0 errores
 npx vite build          # en Windows, `npm run build` no llega a vite (falla el `|| true` en cmd): correr vite build aparte
 ```
@@ -66,9 +66,9 @@ Pruebas de la base (cada archivo hace BEGIN…ROLLBACK, salvo la 16, que escribe
 docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < docker/local-db/tests/77_ops_04_acceso_y_marca_segun_modelo.sql
 ```
 
-De la 18 a la 77 pasan todas salvo **19 y 20** (cuentan cuentas de prueba) y **38** (falla los lunes). Son fallas conocidas, no regresiones.
+De la 18 a la 80 pasan todas salvo **19 y 20** (cuentan cuentas de prueba), **38** (falla los lunes) y **77** (T2 espera 844 filas en el respaldo `legacy_archive`, datos borrados el 21-dic). Son fallas conocidas, no regresiones. La 76 omite T3–T4b con un aviso (no hay segunda empresa cliente en el seed).
 
-Propuesta nueva = `supabase/proposals/<area>_NN_<tema>.sql` + `docker/local-db/tests/NN_<tema>.sql` (siguiente número: **78**). Se prueba en seco antes de aplicar:
+Propuesta nueva = `supabase/proposals/<area>_NN_<tema>.sql` + `docker/local-db/tests/NN_<tema>.sql` (siguiente número: **81**). Se prueba en seco antes de aplicar:
 
 ```
 (sed 's/^COMMIT;$/-- (en seco)/' supabase/proposals/X.sql; sed '' docker/local-db/tests/NN_X.sql) | docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f -
@@ -81,22 +81,25 @@ Origen: la solicitud de correcciones del usuario (Etapa 1 → 5).
 | Etapa | Qué | Estado | Documentos |
 |---|---|---|---|
 | 1 | Menús y permisos por rol, avance dentro de Proyectos, coordenadas en el asistente, lista de parques, Calidad unificada, edición de proyecto | **Hecha**, revisada y probada rol por rol en Docker | `specs/2026-12-19-portal-correcciones-etapa1-design.md`, `plans/2026-12-20-portal-correcciones-etapa1.md` |
-| 1b | Paneles de Mi panel por rol, cliente sin estados internos, datos de inspección (mapa, fotos, daños, visor LPS nuevo), aprobación comercial real, gestor documental, HSE/hse_aux, almacén | **Diseño escrito, falta que el usuario lo apruebe**; luego plan y ejecución | `specs/2026-12-21-portal-correcciones-etapa1b-design.md` |
+| 1b | Paneles de Mi panel por rol, cliente sin estados internos, datos de inspección, aprobación comercial real, edición de técnicos y equipos | **Hecha** (rama `feat/portal-etapa1b`, 22-dic) | `specs/2026-12-21-portal-correcciones-etapa1b-design.md`, `plans/2026-12-22-portal-correcciones-etapa1b.md` |
 | 2 | Almacén (Excel y lo demás) | Pendiente | — |
 | 3 | Reportes y Revisión con datos reales, informe de reparación automático (uno por daño, sin procesos NA, herramientas editables, firmas técnico/coordinador/cliente). Propuesta: sumar aquí la cuadrícula de Cumplimiento mensual HSE | Pendiente | — |
 | 4 | Gantt automático | Pendiente | — |
 | 5 | Mi panel del cliente | Pendiente (la 1b adelanta parte) | — |
 
+La etapa 1b entrega:
+- Cliente: lee solo las columnas permitidas de sus proyectos mediante vistas (propuesta per_11, prueba 78); sin estados ni datos internos.
+- Palas: mapa con datos de inspección y visor LPS nuevo.
+- Comercial aprueba y rechaza proyectos de verdad (propuesta ops_05, prueba 79), con aviso al planner.
+- Paneles en Mi panel para gestor documental, HSE y hse_aux (pendientes del mes, propuesta hse_08, prueba 80), almacén (control semanal) y un panel neutro para los roles sin panel propio.
+- Editar un proyecto cambia técnicos y su equipo, también en ejecución.
+- El asistente de proyecto guarda la línea de servicio (`service_line`).
+
 Base: la propuesta **ops_04** (21-dic) dejó Docker igual al diagrama relacional V7 (`access_method_code`, `brand_id`); las 190 tablas del diagrama existen.
 
 ## 6. Decisiones que esperan al usuario
 
-1. Aprobar el diseño de la etapa 1b (sus decisiones «mías» están marcadas en el documento).
-2. Técnicos de un proyecto en ejecución: ¿se cambian al editar el proyecto o solo con el flujo de reemplazo?
-3. Lo que tenía Progreso General y no pasó a Proyectos: borrar reportes desde el mapa y la lista por aerogenerador de LPS (la 1b trae un visor LPS nuevo). ¿Se usaban?
-4. Nombres de proyectos heredados con el nombre del equipo («_Fernando», «(Equipo …)»): el cliente los ve. ¿Se limpian?
-5. El cliente puede leer todas las columnas de sus proyectos (comentarios, motivo de rechazo). ¿Vista con columnas permitidas?
-6. El asistente no llena `service_line`: los proyectos nuevos no aparecen para planners y supervisor salvo asignación por nombre. Conviene corregirlo en la 1b o la 2.
+1. Lo que tenía Progreso General y no pasó a Proyectos: borrar reportes desde el mapa. ¿Se usaba? (La lista por aerogenerador de LPS ya la cubre el visor LPS de la 1b.)
 
 ## 7. Reglas del proyecto (no negociables)
 
