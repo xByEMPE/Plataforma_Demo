@@ -34,7 +34,9 @@ SELECT set_config('t.quality', (SELECT id::text FROM auth.users WHERE email = 'q
        set_config('t.r_ar', '84840000-0000-4000-8000-0000000000e3', true),
        set_config('t.r_sin', '84840000-0000-4000-8000-0000000000e4', true),
        set_config('t.r_ajeno', '84840000-0000-4000-8000-0000000000e5', true),
-       set_config('t.r_d4', '84840000-0000-4000-8000-0000000000e6', true);
+       set_config('t.r_d4', '84840000-0000-4000-8000-0000000000e6', true),
+       set_config('t.d5', '84840000-0000-4000-8000-0000000000d5', true),
+       set_config('t.d6', '84840000-0000-4000-8000-0000000000d6', true);
 SELECT set_config('t.tec_user', (SELECT user_id::text FROM public.collaborators WHERE id = current_setting('t.tec')::uuid), true),
        set_config('t.turbina', (SELECT turbine_id::text FROM public.repair_damages WHERE id = current_setting('t.dano_seed')::uuid), true),
        set_config('t.pala', (SELECT blade_id::text FROM public.repair_damages WHERE id = current_setting('t.dano_seed')::uuid), true),
@@ -72,8 +74,19 @@ SELECT x.id, x.proyecto, current_setting('t.turbina')::uuid, current_setting('t.
   FROM (VALUES (current_setting('t.d1')::uuid, current_setting('t.p1')::uuid, 'en_proceso', 'INF-84-001'),
                (current_setting('t.d2')::uuid, current_setting('t.p1')::uuid, 'en_proceso', 'INF-84-002'),
                (current_setting('t.d3')::uuid, current_setting('t.p4')::uuid, 'en_proceso', 'INF-84-003'),
-               (current_setting('t.d4')::uuid, current_setting('t.p1')::uuid, 'finalizado', 'INF-84-004'))
+               (current_setting('t.d4')::uuid, current_setting('t.p1')::uuid, 'finalizado', 'INF-84-004'),
+               (current_setting('t.d5')::uuid, current_setting('t.p1')::uuid, 'finalizado', 'INF-84-005'),
+               (current_setting('t.d6')::uuid, current_setting('t.p1')::uuid, 'finalizado', 'INF-84-006'))
        AS x(id, proyecto, estado, informe);
+-- D5 y D6 finalizados con un proceso APROBADO y otro todavía ENVIADO_A_CALIDAD (D5) o en BORRADOR (D6): no se liberan
+INSERT INTO public.process_runs (id, damage_id, process_id, collaborator_id, status, params, submitted_at)
+SELECT gen_random_uuid(), x.dano, x.proceso, current_setting('t.tec')::uuid, x.estado, '{}'::jsonb,
+       CASE WHEN x.estado <> 'BORRADOR' THEN now() END
+  FROM (VALUES (current_setting('t.d5')::uuid, current_setting('t.proc_epdr')::smallint, 'APROBADO'),
+               (current_setting('t.d5')::uuid, current_setting('t.proc_lfv')::smallint, 'ENVIADO_A_CALIDAD'),
+               (current_setting('t.d6')::uuid, current_setting('t.proc_epdr')::smallint, 'APROBADO'),
+               (current_setting('t.d6')::uuid, current_setting('t.proc_ar')::smallint, 'BORRADOR'))
+       AS x(dano, proceso, estado);
 INSERT INTO public.process_runs (id, damage_id, process_id, collaborator_id, status, params, submitted_at)
 SELECT x.id, x.dano, x.proceso, x.tecnico, x.estado, x.params, CASE WHEN x.estado = 'ENVIADO_A_CALIDAD' THEN now() END
   FROM (VALUES (current_setting('t.r_epdr')::uuid, current_setting('t.d1')::uuid, current_setting('t.proc_epdr')::smallint,
@@ -226,6 +239,8 @@ BEGIN
   FOR caso IN SELECT * FROM (VALUES
       ('LFV RECHAZADO',            current_setting('t.d1'), 'P0001', 'El daño tiene procesos sin aprobar'),
       ('solo procesos NO_REALIZADO', current_setting('t.d4'), 'P0001', 'El daño tiene procesos sin aprobar'),
+      ('uno ENVIADO_A_CALIDAD',    current_setting('t.d5'), 'P0001', 'El daño tiene procesos sin aprobar'),
+      ('uno en BORRADOR',          current_setting('t.d6'), 'P0001', 'El daño tiene procesos sin aprobar'),
       ('daño inexistente',         '84840000-0000-4000-8000-0000000000ff', '42501', 'Sin permiso para liberar este daño')
     ) AS x(nombre, dano, estado, mensaje)
   LOOP
@@ -249,7 +264,8 @@ END $$;
 RESET ROLE;
 
 DO $$ BEGIN
-  ASSERT NOT EXISTS (SELECT 1 FROM public.repair_damage_signoffs WHERE damage_id IN (current_setting('t.d1')::uuid, current_setting('t.d4')::uuid)),
+  ASSERT NOT EXISTS (SELECT 1 FROM public.repair_damage_signoffs WHERE damage_id IN (current_setting('t.d1')::uuid, current_setting('t.d4')::uuid,
+                       current_setting('t.d5')::uuid, current_setting('t.d6')::uuid)),
          'T3 un intento de liberación fallido dejó firma';
   ASSERT EXISTS (SELECT 1 FROM public.process_runs WHERE id = current_setting('t.r_lfv')::uuid AND status = 'APROBADO'
                     AND quality_comment IS NULL AND quality_reviewed_by = current_setting('t.quality')::uuid),
@@ -480,6 +496,181 @@ DO $$ BEGIN
      AND EXISTS (SELECT 1 FROM public.repair_damage_signoffs WHERE damage_id = current_setting('t.dano_seed_lib')::uuid
                     AND signer_role = 'calidad' AND legacy_signer_id = 'seed'),
          'T7 una firma calidad existente se borró o cambió a mano';
+END $$;
+
+-- T8 sin atajos en process_runs: la app sigue igual; un revisor solo revisa con las funciones --------------------------------------
+-- D7 propio (en_proceso, PE-0001-26). repairer@ (técnico a1, equipo d0d00000-…-000000000001) captura con la app.
+SELECT set_config('t.d7', '84840000-0000-4000-8000-0000000000d7', true),
+       set_config('t.r8a', '84840000-0000-4000-8000-0000000000f1', true),
+       set_config('t.r8b', '84840000-0000-4000-8000-0000000000f2', true),
+       set_config('t.r8c', '84840000-0000-4000-8000-0000000000f3', true),
+       set_config('t.equipo', 'd0d00000-0000-4000-8000-000000000001', true),
+       set_config('t.q_colab', '84840000-0000-4000-8000-0000000000a3', true),
+       set_config('t.proc_egcl', (SELECT id::text FROM public.repair_processes WHERE code = 'EGCL'), true),
+       set_config('t.corr_antes', (SELECT count(*)::text FROM public.process_run_corrections), true);
+INSERT INTO public.repair_damages (id, project_id, turbine_id, blade_id, blade_position, status, repair_number)
+VALUES (current_setting('t.d7')::uuid, current_setting('t.p1')::uuid, current_setting('t.turbina')::uuid, current_setting('t.pala')::uuid,
+        'A', 'en_proceso', 'INF-84-007');
+DO $$ BEGIN
+  ASSERT EXISTS (SELECT 1 FROM public.project_technicians WHERE project_id = current_setting('t.p1')::uuid
+                    AND collaborator_id = current_setting('t.tec')::uuid AND team_id = current_setting('t.equipo')::uuid AND is_active),
+         'datos: el técnico a1 no está activo en el equipo d0d00000-…-000000000001 de PE-0001-26';
+  ASSERT current_setting('t.proc_egcl') <> '', 'datos: falta el proceso EGCL';
+END $$;
+
+-- T8a flujo de la app (técnico): BORRADOR → ENVIADO, NO_REALIZADO, ENVIADO directo; no aprueba
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.tec_user'), 'email', 'repairer@vindgroup.test',
+                                                          'role', 'authenticated')::text, true);
+SET LOCAL ROLE authenticated;
+DO $$
+DECLARE estado text; msg text;
+BEGIN
+  INSERT INTO public.process_runs (id, damage_id, process_id, collaborator_id, status, params)
+  VALUES (current_setting('t.r8a')::uuid, current_setting('t.d7')::uuid, current_setting('t.proc_epdr')::smallint,
+          current_setting('t.tec')::uuid, 'BORRADOR', '{"resultado": "ok"}');
+  UPDATE public.process_runs SET status = 'ENVIADO_A_CALIDAD', submitted_at = now() WHERE id = current_setting('t.r8a')::uuid;
+  INSERT INTO public.process_runs (id, damage_id, process_id, collaborator_id, status, params)
+  VALUES (current_setting('t.r8b')::uuid, current_setting('t.d7')::uuid, current_setting('t.proc_ar')::smallint,
+          current_setting('t.tec')::uuid, 'NO_REALIZADO', '{}');
+  INSERT INTO public.process_runs (id, damage_id, process_id, collaborator_id, status, params, submitted_at)
+  VALUES (current_setting('t.r8c')::uuid, current_setting('t.d7')::uuid, current_setting('t.proc_lfv')::smallint,
+          current_setting('t.tec')::uuid, 'ENVIADO_A_CALIDAD', '{"espesor_mm": 2}', now());
+  BEGIN UPDATE public.process_runs SET status = 'APROBADO' WHERE id = current_setting('t.r8a')::uuid;
+  EXCEPTION WHEN OTHERS THEN estado := SQLSTATE; msg := SQLERRM; END;
+  ASSERT estado = '42501' AND msg = 'Solo Calidad aprueba o rechaza un proceso',
+         format('T8a el técnico aprobó su proceso (fue %s «%s»)', estado, coalesce(msg, 'sin error'));
+END $$;
+RESET ROLE;
+
+-- Calidad, con las funciones: aprueba r8a y rechaza r8c
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.quality'), 'email', 'quality@vindgroup.test',
+                                                          'role', 'authenticated')::text, true);
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN
+  PERFORM public.review_process_run(current_setting('t.r8a')::uuid, true);
+  PERFORM public.review_process_run(current_setting('t.r8c')::uuid, false, 'Falta medir el espesor final');
+END $$;
+RESET ROLE;
+
+-- La app reenvía el rechazado (intento 2, valores nuevos) y no toca el aprobado
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.tec_user'), 'email', 'repairer@vindgroup.test',
+                                                          'role', 'authenticated')::text, true);
+SET LOCAL ROLE authenticated;
+DO $$
+DECLARE estado text; msg text;
+BEGIN
+  UPDATE public.process_runs SET status = 'ENVIADO_A_CALIDAD', attempt = 2, params = '{"espesor_mm": 4}', submitted_at = now(),
+                                 quality_comment = NULL, quality_reviewed_by = NULL
+   WHERE id = current_setting('t.r8c')::uuid;
+  BEGIN UPDATE public.process_runs SET params = '{"resultado": "otro"}' WHERE id = current_setting('t.r8a')::uuid;
+  EXCEPTION WHEN OTHERS THEN estado := SQLSTATE; msg := SQLERRM; END;
+  ASSERT estado = '42501' AND msg = 'El proceso ya está aprobado por Calidad',
+         format('T8a la app cambió un proceso aprobado (fue %s «%s»)', estado, coalesce(msg, 'sin error'));
+END $$;
+RESET ROLE;
+
+DO $$ BEGIN
+  ASSERT (SELECT status FROM public.process_runs WHERE id = current_setting('t.r8b')::uuid) = 'NO_REALIZADO',
+         'T8a el NO_REALIZADO de la app no quedó';
+  ASSERT EXISTS (SELECT 1 FROM public.process_runs WHERE id = current_setting('t.r8a')::uuid AND status = 'APROBADO'
+                    AND params = '{"resultado": "ok"}'::jsonb AND quality_reviewed_by = current_setting('t.quality')::uuid),
+         'T8a el BORRADOR → ENVIADO de la app no llegó a APROBADO con la función, o la app lo cambió después';
+  ASSERT EXISTS (SELECT 1 FROM public.process_runs WHERE id = current_setting('t.r8c')::uuid AND status = 'ENVIADO_A_CALIDAD'
+                    AND attempt = 2 AND params = '{"espesor_mm": 4}'::jsonb AND quality_comment = 'Falta medir el espesor final'
+                    AND quality_reviewed_by = current_setting('t.quality')::uuid),
+         'T8a el reenvío de la app tras el rechazo no quedó (intento 2, valores nuevos, conservando lo de Calidad)';
+END $$;
+
+-- T8b quality@ (approve, fuera del equipo) directo sobre process_runs: no cambia nada ni inserta
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.quality'), 'email', 'quality@vindgroup.test',
+                                                          'role', 'authenticated')::text, true);
+SET LOCAL ROLE authenticated;
+DO $$
+DECLARE caso record; n bigint; estado text; msg text;
+BEGIN
+  FOR caso IN SELECT * FROM (VALUES
+      ('aprobar un ENVIADO',           format('UPDATE public.process_runs SET status = ''APROBADO'' WHERE id = %L', current_setting('t.r8c'))),
+      ('rechazar sin motivo',          format('UPDATE public.process_runs SET status = ''RECHAZADO'' WHERE id = %L', current_setting('t.r8c'))),
+      ('params de un APROBADO',        format('UPDATE public.process_runs SET params = ''{"resultado": "mal"}'' WHERE id = %L', current_setting('t.r_epdr'))),
+      ('params de un ENVIADO',         format('UPDATE public.process_runs SET params = ''{"espesor_mm": 9}'' WHERE id = %L', current_setting('t.r8c'))),
+      ('quality_comment',              format('UPDATE public.process_runs SET quality_comment = ''manual'' WHERE id = %L', current_setting('t.r8c'))),
+      ('devolver a BORRADOR',          format('UPDATE public.process_runs SET status = ''BORRADOR'' WHERE id = %L', current_setting('t.r8c')))
+    ) AS x(nombre, sentencia)
+  LOOP
+    EXECUTE caso.sentencia;
+    GET DIAGNOSTICS n = ROW_COUNT;
+    ASSERT n = 0, format('T8b quality@ hizo «%s» directo en process_runs (%s filas)', caso.nombre, n);
+  END LOOP;
+
+  FOR caso IN SELECT * FROM (VALUES ('APROBADO'), ('RECHAZADO'), ('BORRADOR')) AS x(nombre) LOOP
+    estado := NULL; msg := NULL;
+    BEGIN
+      INSERT INTO public.process_runs (id, damage_id, process_id, collaborator_id, status, params, quality_comment)
+      VALUES (gen_random_uuid(), current_setting('t.d7')::uuid, current_setting('t.proc_egcl')::smallint, current_setting('t.tec')::uuid,
+              caso.nombre, '{}', 'insertado a mano');
+    EXCEPTION WHEN OTHERS THEN estado := SQLSTATE; msg := SQLERRM;
+    END;
+    ASSERT estado = '42501', format('T8b quality@ insertó un proceso %s directo (fue %s «%s»)', caso.nombre, estado, coalesce(msg, 'sin error'));
+  END LOOP;
+END $$;
+RESET ROLE;
+
+DO $$ BEGIN
+  ASSERT EXISTS (SELECT 1 FROM public.process_runs WHERE id = current_setting('t.r8c')::uuid AND status = 'ENVIADO_A_CALIDAD'
+                    AND params = '{"espesor_mm": 4}'::jsonb AND quality_comment = 'Falta medir el espesor final'),
+         'T8b un UPDATE directo de quality@ cambió el proceso enviado';
+  ASSERT (SELECT params FROM public.process_runs WHERE id = current_setting('t.r_epdr')::uuid) = '{"resultado": "ok"}'::jsonb,
+         'T8b un UPDATE directo de quality@ cambió params de un APROBADO';
+  ASSERT NOT EXISTS (SELECT 1 FROM public.process_runs WHERE damage_id = current_setting('t.d7')::uuid
+                        AND process_id = current_setting('t.proc_egcl')::smallint),
+         'T8b quedó un proceso insertado a mano por quality@';
+  ASSERT (SELECT count(*) FROM public.process_run_corrections) = current_setting('t.corr_antes')::bigint,
+         'T8b hubo correcciones sin pasar por la función';
+END $$;
+
+-- T8c aunque el revisor esté en el equipo del daño (la RLS lo deja escribir), el guarda no le da poderes de revisor
+INSERT INTO public.collaborators (id, first_name, last_name, user_id)
+VALUES (current_setting('t.q_colab')::uuid, 'Calidad', 'En Equipo (prueba 84)', current_setting('t.quality')::uuid);
+INSERT INTO public.project_technicians (project_id, collaborator_id, team_id)
+VALUES (current_setting('t.p1')::uuid, current_setting('t.q_colab')::uuid, current_setting('t.equipo')::uuid);
+SET LOCAL ROLE authenticated;   -- request.jwt.claims sigue siendo quality@
+DO $$
+DECLARE caso record; estado text; msg text;
+BEGIN
+  ASSERT private.is_damage_member(current_setting('t.d7')::uuid), 'datos: quality@ no quedó en el equipo de D7';
+  FOR caso IN SELECT * FROM (VALUES
+      ('aprobar un ENVIADO',    format('UPDATE public.process_runs SET status = ''APROBADO'' WHERE id = %L', current_setting('t.r8c')),
+                                'Solo Calidad aprueba o rechaza un proceso'),
+      ('rechazar un ENVIADO',   format('UPDATE public.process_runs SET status = ''RECHAZADO'', quality_comment = ''Motivo largo de prueba'' WHERE id = %L',
+                                       current_setting('t.r8c')),
+                                'Solo Calidad aprueba o rechaza un proceso'),
+      ('params de un APROBADO', format('UPDATE public.process_runs SET params = ''{"resultado": "mal"}'' WHERE id = %L', current_setting('t.r8a')),
+                                'El proceso ya está aprobado por Calidad'),
+      ('insertar APROBADO',     format('INSERT INTO public.process_runs (id, damage_id, process_id, collaborator_id, status, params) '
+                                       'VALUES (gen_random_uuid(), %L, %s, %L, ''APROBADO'', ''{}'')',
+                                       current_setting('t.d7'), current_setting('t.proc_egcl'), current_setting('t.q_colab')),
+                                'Solo Calidad aprueba o rechaza un proceso')
+    ) AS x(nombre, sentencia, mensaje)
+  LOOP
+    estado := NULL; msg := NULL;
+    BEGIN EXECUTE caso.sentencia; EXCEPTION WHEN OTHERS THEN estado := SQLSTATE; msg := SQLERRM; END;
+    ASSERT estado = '42501' AND msg = caso.mensaje,
+           format('T8c quality@ en el equipo pudo «%s» directo (se esperaba «%s» y fue %s «%s»)', caso.nombre, caso.mensaje, estado,
+                  coalesce(msg, 'sin error'));
+  END LOOP;
+  -- tocar los campos de Calidad no tiene efecto
+  UPDATE public.process_runs SET quality_comment = 'manual', quality_reviewed_by = NULL, quality_reviewed_at = NULL
+   WHERE id = current_setting('t.r8c')::uuid;
+END $$;
+RESET ROLE;
+
+DO $$ BEGIN
+  ASSERT EXISTS (SELECT 1 FROM public.process_runs WHERE id = current_setting('t.r8c')::uuid AND status = 'ENVIADO_A_CALIDAD'
+                    AND quality_comment = 'Falta medir el espesor final' AND quality_reviewed_by = current_setting('t.quality')::uuid
+                    AND quality_reviewed_at IS NOT NULL),
+         'T8c un UPDATE directo cambió el estado o los campos de Calidad';
+  ASSERT (SELECT params FROM public.process_runs WHERE id = current_setting('t.r8a')::uuid) = '{"resultado": "ok"}'::jsonb,
+         'T8c un UPDATE directo cambió params de un APROBADO';
 END $$;
 
 ROLLBACK;

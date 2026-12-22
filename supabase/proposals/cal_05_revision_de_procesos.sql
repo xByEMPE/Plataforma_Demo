@@ -15,6 +15,8 @@
 -- 1) repair_damage_signoffs: signed_by uuid (→ auth.users, ON DELETE SET NULL) y signed_at timestamptz NOT NULL DEFAULT now(). Las
 --    firmas que ya existían quedan con el now() de esta migración (no se sabe cuándo se firmaron).
 --    1b) (corrección de la revisión) la firma 'calidad' ya no se escribe a mano: solo con release_repair_damage.
+-- 6) (corrección de la revisión) process_runs ya no se escribe directo con approve: guard_process_run_review solo da poderes de
+--    revisor fuera de authenticated y process_runs_insert/update quedan para el equipo del daño (la app).
 -- 2) Tabla public.process_run_corrections: bitácora de valores corregidos por Calidad (valor anterior y nuevo, quién y cuándo).
 --    RLS: SELECT con la misma regla que process_runs_select (miembro del equipo del daño o daño visible; nunca el cliente, per_11).
 --    authenticated no inserta, cambia ni borra: solo la escribe public.correct_process_run_value. Auditada (audit_row_change).
@@ -208,8 +210,67 @@ ALTER FUNCTION public.release_repair_damage(uuid) OWNER TO postgres;
 REVOKE ALL ON FUNCTION public.release_repair_damage(uuid) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.release_repair_damage(uuid) TO authenticated;
 
+-- 6) Sin atajos: la revisión solo pasa por las funciones de arriba ------------------------------------------------------------------
+--    Antes (app_02/per_06) quien tenía repair_reviews:approve escribía process_runs directo (PATCH /process_runs): aprobaba un
+--    BORRADOR o un RECHAZADO, rechazaba sin motivo ni aviso, cambiaba params de un APROBADO sin bitácora o insertaba procesos ya
+--    APROBADO, y luego release_repair_damage aceptaba el daño. Ahora:
+--    - guard_process_run_review: los poderes de revisor (APROBADO/RECHAZADO y los campos quality_*) solo los tiene quien NO es
+--      authenticated: el dueño de las funciones SECURITY DEFINER (postgres) o un rol de servicio. Toda cuenta del portal o de la app,
+--      tenga o no approve, sigue las reglas de la app (un APROBADO ya no se toca; no aprueba ni rechaza; quality_* se conservan).
+--      La rama de la app queda exactamente como estaba.
+--    - process_runs_insert / process_runs_update: solo el equipo del daño (la app). Se quita la rama de approve: un revisor que no
+--      está en el equipo no escribe la tabla (ni BORRADOR); revisa y corrige con review_process_run / correct_process_run_value.
+--      Se eligió quitarla de la política (además del guarda) porque con solo el guarda un revisor fuera del equipo seguiría pudiendo
+--      cambiar params de un ENVIADO o RECHAZADO sin bitácora, o devolverlo a BORRADOR.
+--    OJO: volver a correr app_02 o per_06 después de cal_05 regresaría la rama de approve; correr cal_05 otra vez.
+CREATE OR REPLACE FUNCTION private.guard_process_run_review()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path TO ''
+AS $$
+DECLARE
+  -- cal_05: solo las funciones de revisión (dueño postgres) o un rol de servicio; ninguna cuenta authenticated, aunque tenga approve
+  v_reviewer boolean := current_user <> 'authenticated';
+BEGIN
+  IF NOT v_reviewer THEN
+    IF TG_OP = 'UPDATE' AND OLD.status = 'APROBADO' THEN
+      RAISE EXCEPTION 'El proceso ya está aprobado por Calidad' USING ERRCODE = '42501';
+    END IF;
+    IF NEW.status IN ('APROBADO', 'RECHAZADO') AND (TG_OP = 'INSERT' OR NEW.status IS DISTINCT FROM OLD.status) THEN
+      RAISE EXCEPTION 'Solo Calidad aprueba o rechaza un proceso' USING ERRCODE = '42501';
+    END IF;
+    -- los campos de Calidad no los cambia la app: se conservan aunque los reenvíe
+    IF TG_OP = 'UPDATE' THEN
+      NEW.quality_reviewed_by := OLD.quality_reviewed_by;
+      NEW.quality_reviewed_at := OLD.quality_reviewed_at;
+      NEW.quality_comment := OLD.quality_comment;
+    ELSE
+      NEW.quality_reviewed_by := NULL;
+      NEW.quality_reviewed_at := NULL;
+      NEW.quality_comment := NULL;
+    END IF;
+  ELSIF NEW.status IN ('APROBADO', 'RECHAZADO') AND (TG_OP = 'INSERT' OR NEW.status IS DISTINCT FROM OLD.status) THEN
+    NEW.quality_reviewed_by := coalesce(NEW.quality_reviewed_by,
+                                        (SELECT s.user_id FROM public.staff_members s WHERE s.user_id = (SELECT auth.uid())));
+    NEW.quality_reviewed_at := coalesce(NEW.quality_reviewed_at, now());
+  END IF;
+  RETURN NEW;
+END $$;
+
+ALTER POLICY process_runs_insert ON public.process_runs
+  WITH CHECK (private.is_damage_member(damage_id));
+ALTER POLICY process_runs_update ON public.process_runs
+  USING (private.is_damage_member(damage_id))
+  WITH CHECK (private.is_damage_member(damage_id));
+
 -- Seguros ----------------------------------------------------------------------------------------------------------------------------
 DO $$ BEGIN
+  ASSERT (SELECT prosrc NOT LIKE '%has_permission%' AND prosrc LIKE '%current_user <> ''authenticated''%'
+            FROM pg_proc WHERE oid = 'private.guard_process_run_review()'::regprocedure),
+         'cal_05: guard_process_run_review todavía da poderes de revisor a una cuenta authenticated';
+  ASSERT NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = 'process_runs' AND cmd <> 'SELECT'
+                        AND (coalesce(qual, '') LIKE '%repair_reviews%' OR coalesce(with_check, '') LIKE '%repair_reviews%')),
+         'cal_05: una política de escritura de process_runs todavía deja escribir a quien tiene approve';
   ASSERT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = 'process_runs'
                     AND policyname = 'process_runs_select' AND qual LIKE '%has_role(''client''::text)%'),
          'cal_05: process_runs_select ya no excluye al cliente (per_11); revisar la política de process_run_corrections';
@@ -241,4 +302,6 @@ COMMIT;
 --   USING ((SELECT private.has_permission('repair_reviews', 'approve')) AND damage_id IN (SELECT private.visible_damage_ids()))
 --   WITH CHECK ((SELECT private.has_permission('repair_reviews', 'approve')));   -- la de per_07
 -- GRANT TRUNCATE, REFERENCES, TRIGGER ON public.repair_damage_signoffs TO authenticated;   -- (no recomendado)
+-- Para 6): volver a correr la sección de private.guard_process_run_review de app_02 (v_reviewer := current_user <> 'authenticated'
+-- OR has_permission('repair_reviews', 'approve')) y las ALTER POLICY process_runs_insert / process_runs_update de per_06.
 -- Antes de revertir en la base, revertir también el front de revisión (T2/T3 de la etapa 3), que llama a estas funciones.
