@@ -1,0 +1,215 @@
+-- cal_05_revision_de_procesos.sql  (APLICADO en avances-norm-db 2026-12-22; prueba 84 en verde)
+-- Etapa 3, parte 1 de Calidad (spec docs/superpowers/specs/2026-12-22-revision-reparaciones-design.md; plan
+-- docs/superpowers/plans/2026-12-22-revision-reparaciones.md, tarea 1): revisión en el portal de los procesos que manda la app de
+-- campo, corrección de valores con rastro y liberación del daño. SOLO Docker (ensayo en avances-norm-db). Nunca se aplica en
+-- Supabase nube.
+--
+-- Por qué: la pantalla de revisión era una maqueta. Aprobar/rechazar, corregir y liberar se hacen con funciones que validan todo
+-- de una vez (permiso, alcance, estado) para no dejar cambios a medias ni depender del orden de los guardas.
+--
+-- Revisor = quien tiene repair_reviews:approve (quality, coord_palas, planner_palas, ti_lead) Y ve el daño por
+-- private.visible_damage_ids(). Las tres funciones son SECURITY DEFINER (dueño postgres): corren con current_user = postgres, así
+-- que private.guard_process_run_review y private.guard_finalized_damage_children las dejan pasar (también sobre un daño ya
+-- finalizado, que es justo el que se libera). Por eso cada función valida el permiso y el alcance por su cuenta.
+--
+-- 1) repair_damage_signoffs: signed_by uuid (→ auth.users, ON DELETE SET NULL) y signed_at timestamptz NOT NULL DEFAULT now(). Las
+--    firmas que ya existían quedan con el now() de esta migración (no se sabe cuándo se firmaron).
+-- 2) Tabla public.process_run_corrections: bitácora de valores corregidos por Calidad (valor anterior y nuevo, quién y cuándo).
+--    RLS: SELECT con la misma regla que process_runs_select (miembro del equipo del daño o daño visible; nunca el cliente, per_11).
+--    authenticated no inserta, cambia ni borra: solo la escribe public.correct_process_run_value. Auditada (audit_row_change).
+-- 3) public.review_process_run(p_run, p_approve, p_comment DEFAULT NULL): solo ENVIADO_A_CALIDAD. Rechazar exige motivo de 10+
+--    caracteres (sin espacios a los lados) y avisa al usuario del técnico (private.notify_user; si el técnico no tiene cuenta no
+--    avisa y no falla). Al aprobar, quality_comment queda con el comentario opcional (o NULL): así no se arrastra el motivo de un
+--    rechazo anterior que la app reenvió.
+-- 4) public.correct_process_run_value(p_run, p_key, p_value): solo ENVIADO_A_CALIDAD y solo una clave que ya existe en params.
+--    p_value NULL (SQL) se guarda como JSON null. Si el valor no cambia no escribe nada.
+-- 5) public.release_repair_damage(p_damage): daño finalizado; todos sus procesos distintos de NO_REALIZADO en APROBADO y al menos
+--    uno; sin firma calidad previa. Escribe la firma 'calidad' (legacy_signer_id = auth.uid()::text, signed_by = auth.uid()).
+--    Bloquea la fila del daño (FOR UPDATE): dos liberaciones simultáneas dan una firma y un «ya está liberado».
+-- Errores: 42501 «Sin permiso para revisar este proceso» (revisar y corregir; también si el proceso no existe) y «Sin permiso para
+-- liberar este daño»; P0001 para las reglas de estado y motivo (textos en la prueba 84).
+-- Solo authenticated ejecuta las tres funciones. Idempotente: se puede volver a correr completa.
+--
+-- Pruebas: docker/local-db/tests/84_cal_05_revision_de_procesos.sql
+
+BEGIN;
+
+-- 1) Fecha y autor de la firma de liberación -----------------------------------------------------------------------------------
+ALTER TABLE public.repair_damage_signoffs
+  ADD COLUMN IF NOT EXISTS signed_by uuid REFERENCES auth.users (id) ON DELETE SET NULL,
+  ADD COLUMN IF NOT EXISTS signed_at timestamptz NOT NULL DEFAULT now();
+
+-- 2) Bitácora de correcciones ----------------------------------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.process_run_corrections (
+  id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  run_id       uuid NOT NULL REFERENCES public.process_runs (id) ON DELETE CASCADE,
+  param_key    text NOT NULL,
+  old_value    jsonb,
+  new_value    jsonb,
+  corrected_by uuid NOT NULL,
+  corrected_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS process_run_corrections_run_id_idx ON public.process_run_corrections (run_id);
+
+ALTER TABLE public.process_run_corrections ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS process_run_corrections_select ON public.process_run_corrections;
+CREATE POLICY process_run_corrections_select ON public.process_run_corrections FOR SELECT TO authenticated
+  USING (NOT (SELECT private.has_role('client'))
+         AND EXISTS (SELECT 1 FROM public.process_runs r
+                      WHERE r.id = run_id
+                        AND (private.is_damage_member(r.damage_id) OR r.damage_id IN (SELECT private.visible_damage_ids()))));
+
+REVOKE ALL ON public.process_run_corrections FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.process_run_corrections TO authenticated;
+
+DROP TRIGGER IF EXISTS audit_capture_row_changes ON public.process_run_corrections;
+CREATE TRIGGER audit_capture_row_changes AFTER INSERT OR DELETE OR UPDATE ON public.process_run_corrections
+  FOR EACH ROW EXECUTE FUNCTION private.audit_row_change();
+
+-- 3) Aprobar o rechazar un proceso enviado -------------------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.review_process_run(p_run uuid, p_approve boolean, p_comment text DEFAULT NULL)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO ''
+AS $$
+DECLARE
+  v_run public.process_runs%ROWTYPE;
+  v_approve boolean := coalesce(p_approve, false);   -- NULL no aprueba: se trata como rechazo (y exige motivo)
+  v_comment text := nullif(btrim(p_comment), '');
+  v_user uuid;
+  v_process text;
+  v_project text;
+BEGIN
+  SELECT * INTO v_run FROM public.process_runs WHERE id = p_run FOR UPDATE;
+  IF NOT FOUND OR NOT (SELECT private.has_permission('repair_reviews', 'approve'))
+     OR v_run.damage_id NOT IN (SELECT private.visible_damage_ids()) THEN
+    RAISE EXCEPTION 'Sin permiso para revisar este proceso' USING ERRCODE = '42501';
+  END IF;
+  IF v_run.status <> 'ENVIADO_A_CALIDAD' THEN
+    RAISE EXCEPTION 'El proceso no está enviado a Calidad' USING ERRCODE = 'P0001';
+  END IF;
+  IF NOT v_approve AND coalesce(char_length(v_comment), 0) < 10 THEN
+    RAISE EXCEPTION 'El motivo del rechazo debe tener al menos 10 caracteres' USING ERRCODE = 'P0001';
+  END IF;
+
+  UPDATE public.process_runs
+     SET status = CASE WHEN v_approve THEN 'APROBADO' ELSE 'RECHAZADO' END,
+         quality_comment = v_comment,
+         quality_reviewed_by = (SELECT auth.uid()),
+         quality_reviewed_at = now(),
+         updated_at = now()
+   WHERE id = p_run;
+
+  IF NOT v_approve THEN
+    SELECT c.user_id INTO v_user FROM public.collaborators c WHERE c.id = v_run.collaborator_id;
+    IF v_user IS NOT NULL THEN
+      SELECT rp.name INTO v_process FROM public.repair_processes rp WHERE rp.id = v_run.process_id;
+      SELECT p.code INTO v_project
+        FROM public.repair_damages d JOIN public.projects_backoffice p ON p.id = d.project_id
+       WHERE d.id = v_run.damage_id;
+      PERFORM private.notify_user(v_user, 'sistema', 'Proceso rechazado por Calidad',
+                                  concat_ws(' · ', v_process, v_project, v_comment), NULL);
+    END IF;
+  END IF;
+END $$;
+
+ALTER FUNCTION public.review_process_run(uuid, boolean, text) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.review_process_run(uuid, boolean, text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.review_process_run(uuid, boolean, text) TO authenticated;
+
+-- 4) Corregir un valor capturado, con rastro -------------------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.correct_process_run_value(p_run uuid, p_key text, p_value jsonb)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO ''
+AS $$
+DECLARE
+  v_run public.process_runs%ROWTYPE;
+  v_new jsonb := coalesce(p_value, 'null'::jsonb);
+BEGIN
+  SELECT * INTO v_run FROM public.process_runs WHERE id = p_run FOR UPDATE;
+  IF NOT FOUND OR NOT (SELECT private.has_permission('repair_reviews', 'approve'))
+     OR v_run.damage_id NOT IN (SELECT private.visible_damage_ids()) THEN
+    RAISE EXCEPTION 'Sin permiso para revisar este proceso' USING ERRCODE = '42501';
+  END IF;
+  IF v_run.status <> 'ENVIADO_A_CALIDAD' THEN
+    RAISE EXCEPTION 'El proceso no está enviado a Calidad' USING ERRCODE = 'P0001';
+  END IF;
+  IF p_key IS NULL OR NOT (v_run.params ? p_key) THEN
+    RAISE EXCEPTION 'El valor no existe en el proceso' USING ERRCODE = 'P0001';
+  END IF;
+  IF v_run.params -> p_key = v_new THEN
+    RETURN;
+  END IF;
+
+  INSERT INTO public.process_run_corrections (run_id, param_key, old_value, new_value, corrected_by)
+  VALUES (p_run, p_key, v_run.params -> p_key, v_new, (SELECT auth.uid()));
+
+  UPDATE public.process_runs
+     SET params = jsonb_set(params, ARRAY[p_key], v_new),
+         updated_at = now()
+   WHERE id = p_run;
+END $$;
+
+ALTER FUNCTION public.correct_process_run_value(uuid, text, jsonb) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.correct_process_run_value(uuid, text, jsonb) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.correct_process_run_value(uuid, text, jsonb) TO authenticated;
+
+-- 5) Liberar el daño (firma calidad) ----------------------------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.release_repair_damage(p_damage uuid)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO ''
+AS $$
+DECLARE
+  v_status text;
+BEGIN
+  SELECT d.status INTO v_status FROM public.repair_damages d WHERE d.id = p_damage FOR UPDATE;
+  IF NOT FOUND OR NOT (SELECT private.has_permission('repair_reviews', 'approve'))
+     OR p_damage NOT IN (SELECT private.visible_damage_ids()) THEN
+    RAISE EXCEPTION 'Sin permiso para liberar este daño' USING ERRCODE = '42501';
+  END IF;
+  IF v_status <> 'finalizado' THEN
+    RAISE EXCEPTION 'El daño no está finalizado' USING ERRCODE = 'P0001';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.process_runs r
+              WHERE r.damage_id = p_damage AND r.status NOT IN ('APROBADO', 'NO_REALIZADO'))
+     OR NOT EXISTS (SELECT 1 FROM public.process_runs r WHERE r.damage_id = p_damage AND r.status = 'APROBADO') THEN
+    RAISE EXCEPTION 'El daño tiene procesos sin aprobar' USING ERRCODE = 'P0001';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.repair_damage_signoffs s WHERE s.damage_id = p_damage AND s.signer_role = 'calidad') THEN
+    RAISE EXCEPTION 'El daño ya está liberado' USING ERRCODE = 'P0001';
+  END IF;
+
+  INSERT INTO public.repair_damage_signoffs (damage_id, signer_role, legacy_signer_id, signed_by)
+  VALUES (p_damage, 'calidad', (SELECT auth.uid())::text, (SELECT auth.uid()));
+END $$;
+
+ALTER FUNCTION public.release_repair_damage(uuid) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.release_repair_damage(uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.release_repair_damage(uuid) TO authenticated;
+
+-- Seguros ----------------------------------------------------------------------------------------------------------------------------
+DO $$ BEGIN
+  ASSERT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = 'process_runs'
+                    AND policyname = 'process_runs_select' AND qual LIKE '%has_role(''client''::text)%'),
+         'cal_05: process_runs_select ya no excluye al cliente (per_11); revisar la política de process_run_corrections';
+  ASSERT NOT has_table_privilege('authenticated', 'public.process_run_corrections', 'INSERT')
+     AND NOT has_table_privilege('authenticated', 'public.process_run_corrections', 'UPDATE')
+     AND NOT has_table_privilege('authenticated', 'public.process_run_corrections', 'DELETE'),
+         'cal_05: authenticated no debe escribir process_run_corrections (solo la función)';
+  ASSERT NOT has_function_privilege('anon', 'public.review_process_run(uuid, boolean, text)', 'EXECUTE')
+     AND NOT has_function_privilege('anon', 'public.correct_process_run_value(uuid, text, jsonb)', 'EXECUTE')
+     AND NOT has_function_privilege('anon', 'public.release_repair_damage(uuid)', 'EXECUTE'),
+         'cal_05: anon ejecuta alguna función de revisión';
+END $$;
+
+COMMIT;
+
+-- Reversa (solo Docker): DROP FUNCTION public.release_repair_damage(uuid); DROP FUNCTION public.correct_process_run_value(uuid, text, jsonb);
+-- DROP FUNCTION public.review_process_run(uuid, boolean, text); DROP TABLE public.process_run_corrections;
+-- ALTER TABLE public.repair_damage_signoffs DROP COLUMN signed_at, DROP COLUMN signed_by;
+-- Antes de revertir en la base, revertir también el front de revisión (T2/T3 de la etapa 3), que llama a estas funciones.

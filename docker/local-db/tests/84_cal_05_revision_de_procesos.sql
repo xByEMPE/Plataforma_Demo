@@ -1,0 +1,420 @@
+-- Pruebas de supabase/proposals/cal_05_revision_de_procesos.sql. Todo se revierte (ROLLBACK).
+-- En seco (antes de aplicar):
+--   (sed 's/^COMMIT;$/-- (en seco)/' supabase/proposals/cal_05_revision_de_procesos.sql; sed '' docker/local-db/tests/84_cal_05_revision_de_procesos.sql) \
+--     | docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f -
+-- Ya aplicada (por stdin):
+--   docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < docker/local-db/tests/84_cal_05_revision_de_procesos.sql
+-- Cuentas del seed ficticio: quality@ (repair_reviews:approve, ve todos los proyectos), planner_palas@ (approve, solo la línea
+-- PALAS), supervisor@ (sin approve), client@ (rol client) y repairer@ (usuario del técnico 00000000-…-0000000000a1); todas
+-- @vindgroup.test. Proyectos PE-0001-26 (PALAS, f0f00000-…-000000000001) y PE-0004-26 (MANTENIMIENTO, …-000000000004).
+-- Datos propios (ids 84840000-…), con la turbina y la pala del daño del seed 1b000000-…-0000000004d2:
+--   D1 en PE-0001-26: EPDR y LFV ENVIADO_A_CALIDAD (técnico a1, con cuenta; LFV con espesor_mm = 2) y AR NO_REALIZADO.
+--   D2 en PE-0001-26: LFV ENVIADO_A_CALIDAD de un técnico sin cuenta (espesor_mm = 2, capas = 3).
+--   D3 en PE-0004-26 (planner_palas no lo ve): EPDR ENVIADO_A_CALIDAD.
+--   D4 en PE-0001-26 finalizado, con solo un proceso NO_REALIZADO (no se libera: hace falta al menos un proceso aprobado).
+-- Lo esperado se lee aparte, como postgres (sin RLS).
+
+BEGIN;
+
+SELECT set_config('t.quality', (SELECT id::text FROM auth.users WHERE email = 'quality@vindgroup.test'), true),
+       set_config('t.planner', (SELECT id::text FROM auth.users WHERE email = 'planner_palas@vindgroup.test'), true),
+       set_config('t.supervisor', (SELECT id::text FROM auth.users WHERE email = 'supervisor@vindgroup.test'), true),
+       set_config('t.cliente', (SELECT id::text FROM auth.users WHERE email = 'client@vindgroup.test'), true),
+       set_config('t.p1', 'f0f00000-0000-4000-8000-000000000001', true),
+       set_config('t.p4', 'f0f00000-0000-4000-8000-000000000004', true),
+       set_config('t.tec', '00000000-0000-4000-8000-0000000000a1', true),
+       set_config('t.tec_sin', '84840000-0000-4000-8000-0000000000a2', true),
+       set_config('t.dano_seed', '1b000000-0000-4000-8000-0000000004d2', true),
+       set_config('t.d1', '84840000-0000-4000-8000-0000000000d1', true),
+       set_config('t.d2', '84840000-0000-4000-8000-0000000000d2', true),
+       set_config('t.d3', '84840000-0000-4000-8000-0000000000d3', true),
+       set_config('t.d4', '84840000-0000-4000-8000-0000000000d4', true),
+       set_config('t.r_epdr', '84840000-0000-4000-8000-0000000000e1', true),
+       set_config('t.r_lfv', '84840000-0000-4000-8000-0000000000e2', true),
+       set_config('t.r_ar', '84840000-0000-4000-8000-0000000000e3', true),
+       set_config('t.r_sin', '84840000-0000-4000-8000-0000000000e4', true),
+       set_config('t.r_ajeno', '84840000-0000-4000-8000-0000000000e5', true),
+       set_config('t.r_d4', '84840000-0000-4000-8000-0000000000e6', true);
+SELECT set_config('t.tec_user', (SELECT user_id::text FROM public.collaborators WHERE id = current_setting('t.tec')::uuid), true),
+       set_config('t.turbina', (SELECT turbine_id::text FROM public.repair_damages WHERE id = current_setting('t.dano_seed')::uuid), true),
+       set_config('t.pala', (SELECT blade_id::text FROM public.repair_damages WHERE id = current_setting('t.dano_seed')::uuid), true),
+       set_config('t.proc_epdr', (SELECT id::text FROM public.repair_processes WHERE code = 'EPDR'), true),
+       set_config('t.proc_lfv', (SELECT id::text FROM public.repair_processes WHERE code = 'LFV'), true),
+       set_config('t.proc_ar', (SELECT id::text FROM public.repair_processes WHERE code = 'AR'), true),
+       set_config('t.lfv_nombre', (SELECT name FROM public.repair_processes WHERE code = 'LFV'), true);
+
+DO $$ BEGIN
+  ASSERT current_setting('t.quality') <> '' AND current_setting('t.planner') <> '' AND current_setting('t.supervisor') <> ''
+     AND current_setting('t.cliente') <> '',
+         'datos: falta alguna cuenta del seed (quality@, planner_palas@, supervisor@, client@)';
+  ASSERT current_setting('t.tec_user') <> '', 'datos: el técnico 00000000-…-0000000000a1 no tiene cuenta (repairer@)';
+  ASSERT EXISTS (SELECT 1 FROM public.staff_members WHERE user_id = current_setting('t.quality')::uuid),
+         'datos: quality@ no está en staff_members (quality_reviewed_by apunta ahí)';
+  ASSERT current_setting('t.turbina') <> '' AND current_setting('t.pala') <> '',
+         'datos: falta el daño del seed 1b000000-…-0000000004d2 (turbina y pala de PE-0001-26)';
+  ASSERT current_setting('t.proc_epdr') <> '' AND current_setting('t.proc_lfv') <> '' AND current_setting('t.proc_ar') <> '',
+         'datos: faltan los procesos EPDR, LFV o AR en repair_processes';
+  ASSERT (SELECT code FROM public.projects_backoffice WHERE id = current_setting('t.p1')::uuid) = 'PE-0001-26'
+     AND (SELECT service_line FROM public.projects_backoffice WHERE id = current_setting('t.p4')::uuid) = 'MANTENIMIENTO',
+         'datos: PE-0001-26 o PE-0004-26 (MANTENIMIENTO) no son los del seed';
+  ASSERT NOT EXISTS (SELECT 1 FROM public.user_roles ur JOIN public.role_permissions rp ON rp.role_key = ur.role_key
+                      WHERE ur.user_id = current_setting('t.supervisor')::uuid AND rp.module_code = 'repair_reviews' AND rp.action = 'approve'),
+         'datos: supervisor@ tiene repair_reviews:approve';
+  ASSERT EXISTS (SELECT 1 FROM public.user_roles ur JOIN public.role_permissions rp ON rp.role_key = ur.role_key
+                  WHERE ur.user_id = current_setting('t.planner')::uuid AND rp.module_code = 'repair_reviews' AND rp.action = 'approve'),
+         'datos: planner_palas@ no tiene repair_reviews:approve';
+END $$;
+
+-- Datos propios ---------------------------------------------------------------------------------------------------------------
+INSERT INTO public.collaborators (id, first_name, last_name) VALUES (current_setting('t.tec_sin')::uuid, 'Técnico', 'Sin Cuenta (prueba 84)');
+INSERT INTO public.repair_damages (id, project_id, turbine_id, blade_id, blade_position, status, repair_number)
+SELECT x.id, x.proyecto, current_setting('t.turbina')::uuid, current_setting('t.pala')::uuid, 'A', x.estado, x.informe
+  FROM (VALUES (current_setting('t.d1')::uuid, current_setting('t.p1')::uuid, 'en_proceso', 'INF-84-001'),
+               (current_setting('t.d2')::uuid, current_setting('t.p1')::uuid, 'en_proceso', 'INF-84-002'),
+               (current_setting('t.d3')::uuid, current_setting('t.p4')::uuid, 'en_proceso', 'INF-84-003'),
+               (current_setting('t.d4')::uuid, current_setting('t.p1')::uuid, 'finalizado', 'INF-84-004'))
+       AS x(id, proyecto, estado, informe);
+INSERT INTO public.process_runs (id, damage_id, process_id, collaborator_id, status, params, submitted_at)
+SELECT x.id, x.dano, x.proceso, x.tecnico, x.estado, x.params, CASE WHEN x.estado = 'ENVIADO_A_CALIDAD' THEN now() END
+  FROM (VALUES (current_setting('t.r_epdr')::uuid, current_setting('t.d1')::uuid, current_setting('t.proc_epdr')::smallint,
+                current_setting('t.tec')::uuid, 'ENVIADO_A_CALIDAD', '{"resultado": "ok"}'::jsonb),
+               (current_setting('t.r_lfv')::uuid, current_setting('t.d1')::uuid, current_setting('t.proc_lfv')::smallint,
+                current_setting('t.tec')::uuid, 'ENVIADO_A_CALIDAD', '{"espesor_mm": 2}'::jsonb),
+               (current_setting('t.r_ar')::uuid, current_setting('t.d1')::uuid, current_setting('t.proc_ar')::smallint,
+                current_setting('t.tec')::uuid, 'NO_REALIZADO', '{}'::jsonb),
+               (current_setting('t.r_sin')::uuid, current_setting('t.d2')::uuid, current_setting('t.proc_lfv')::smallint,
+                current_setting('t.tec_sin')::uuid, 'ENVIADO_A_CALIDAD', '{"espesor_mm": 2, "capas": 3}'::jsonb),
+               (current_setting('t.r_ajeno')::uuid, current_setting('t.d3')::uuid, current_setting('t.proc_epdr')::smallint,
+                current_setting('t.tec')::uuid, 'ENVIADO_A_CALIDAD', '{"espesor_mm": 2}'::jsonb),
+               (current_setting('t.r_d4')::uuid, current_setting('t.d4')::uuid, current_setting('t.proc_ar')::smallint,
+                current_setting('t.tec')::uuid, 'NO_REALIZADO', '{}'::jsonb))
+       AS x(id, dano, proceso, tecnico, estado, params);
+SELECT set_config('t.avisos_antes', (SELECT count(*)::text FROM public.notifications), true);
+
+DO $$ BEGIN
+  ASSERT (SELECT count(*) FROM public.process_runs WHERE damage_id IN (current_setting('t.d1')::uuid, current_setting('t.d2')::uuid,
+            current_setting('t.d3')::uuid, current_setting('t.d4')::uuid)) = 6,
+         'datos: no se crearon los seis procesos de la prueba';
+  ASSERT (SELECT user_id FROM public.collaborators WHERE id = current_setting('t.tec_sin')::uuid) IS NULL,
+         'datos: el técnico sin cuenta tiene user_id';
+END $$;
+
+-- T1 Calidad aprueba y rechaza ----------------------------------------------------------------------------------------------------
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.quality'), 'email', 'quality@vindgroup.test',
+                                                          'role', 'authenticated')::text, true);
+SET LOCAL ROLE authenticated;
+DO $$
+DECLARE caso record; estado text; msg text;
+BEGIN
+  PERFORM public.review_process_run(current_setting('t.r_epdr')::uuid, true);
+  -- el motivo corto (o con relleno de espacios, o vacío) no rechaza, y el proceso sigue ENVIADO
+  FOR caso IN SELECT * FROM (VALUES
+      ('motivo corto',      format('SELECT public.review_process_run(%L::uuid, false, %L)', current_setting('t.r_lfv'), 'corto'),
+                            'P0001', 'El motivo del rechazo debe tener al menos 10 caracteres'),
+      ('motivo con relleno', format('SELECT public.review_process_run(%L::uuid, false, %L)', current_setting('t.r_lfv'), '   corto    '),
+                            'P0001', 'El motivo del rechazo debe tener al menos 10 caracteres'),
+      ('sin motivo',        format('SELECT public.review_process_run(%L::uuid, false)', current_setting('t.r_lfv')),
+                            'P0001', 'El motivo del rechazo debe tener al menos 10 caracteres')
+    ) AS x(nombre, sentencia, estado, mensaje)
+  LOOP
+    estado := NULL; msg := NULL;
+    BEGIN EXECUTE caso.sentencia; EXCEPTION WHEN OTHERS THEN estado := SQLSTATE; msg := SQLERRM; END;
+    ASSERT estado = caso.estado AND msg = caso.mensaje,
+           format('T1 (%s) se esperaba %s «%s» y fue %s «%s»', caso.nombre, caso.estado, caso.mensaje, estado, coalesce(msg, 'sin error'));
+  END LOOP;
+  ASSERT (SELECT status FROM public.process_runs WHERE id = current_setting('t.r_lfv')::uuid) = 'ENVIADO_A_CALIDAD',
+         'T1 un rechazo con motivo corto cambió el estado del proceso';
+
+  PERFORM public.review_process_run(current_setting('t.r_lfv')::uuid, false, '  Falta foto final del laminado ');
+
+  FOR caso IN SELECT * FROM (VALUES
+      ('aprobar un APROBADO', format('SELECT public.review_process_run(%L::uuid, true)', current_setting('t.r_epdr')),
+                              'P0001', 'El proceso no está enviado a Calidad'),
+      ('rechazar un RECHAZADO', format('SELECT public.review_process_run(%L::uuid, false, %L)', current_setting('t.r_lfv'),
+                                       'Otro motivo suficientemente largo'),
+                              'P0001', 'El proceso no está enviado a Calidad'),
+      ('revisar un NO_REALIZADO', format('SELECT public.review_process_run(%L::uuid, true)', current_setting('t.r_ar')),
+                              'P0001', 'El proceso no está enviado a Calidad'),
+      ('proceso inexistente', 'SELECT public.review_process_run(''84840000-0000-4000-8000-0000000000ff''::uuid, true)',
+                              '42501', 'Sin permiso para revisar este proceso')
+    ) AS x(nombre, sentencia, estado, mensaje)
+  LOOP
+    estado := NULL; msg := NULL;
+    BEGIN EXECUTE caso.sentencia; EXCEPTION WHEN OTHERS THEN estado := SQLSTATE; msg := SQLERRM; END;
+    ASSERT estado = caso.estado AND msg = caso.mensaje,
+           format('T1 (%s) se esperaba %s «%s» y fue %s «%s»', caso.nombre, caso.estado, caso.mensaje, estado, coalesce(msg, 'sin error'));
+  END LOOP;
+END $$;
+RESET ROLE;
+
+DO $$ BEGIN
+  ASSERT EXISTS (SELECT 1 FROM public.process_runs WHERE id = current_setting('t.r_epdr')::uuid AND status = 'APROBADO'
+                    AND quality_reviewed_by = current_setting('t.quality')::uuid AND quality_reviewed_at IS NOT NULL
+                    AND quality_comment IS NULL),
+         'T1 EPDR no quedó APROBADO con revisor (quality@) y fecha';
+  ASSERT EXISTS (SELECT 1 FROM public.process_runs WHERE id = current_setting('t.r_lfv')::uuid AND status = 'RECHAZADO'
+                    AND quality_comment = 'Falta foto final del laminado'
+                    AND quality_reviewed_by = current_setting('t.quality')::uuid AND quality_reviewed_at IS NOT NULL),
+         'T1 LFV no quedó RECHAZADO con el motivo (sin espacios a los lados), revisor y fecha';
+  ASSERT (SELECT count(*) FROM public.notifications) = current_setting('t.avisos_antes')::bigint + 1,
+         format('T1 se crearon %s avisos y debía ser 1', (SELECT count(*) FROM public.notifications) - current_setting('t.avisos_antes')::bigint);
+  ASSERT EXISTS (SELECT 1 FROM public.notifications
+                  WHERE user_id = current_setting('t.tec_user')::uuid AND kind = 'sistema' AND title = 'Proceso rechazado por Calidad'
+                    AND body = current_setting('t.lfv_nombre') || ' · PE-0001-26 · Falta foto final del laminado' AND link IS NULL),
+         'T1 el técnico no recibió el aviso «Proceso rechazado por Calidad» con proceso, proyecto y motivo';
+END $$;
+
+-- T2 corregir un valor con rastro ---------------------------------------------------------------------------------------------------
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.quality'), 'email', 'quality@vindgroup.test',
+                                                          'role', 'authenticated')::text, true);
+SET LOCAL ROLE authenticated;
+DO $$
+DECLARE caso record; estado text; msg text;
+BEGIN
+  PERFORM public.correct_process_run_value(current_setting('t.r_sin')::uuid, 'espesor_mm', '3'::jsonb);
+  FOR caso IN SELECT * FROM (VALUES
+      ('corregir un APROBADO', format('SELECT public.correct_process_run_value(%L::uuid, %L, %L::jsonb)',
+                                      current_setting('t.r_epdr'), 'resultado', '"mal"'),
+                               'P0001', 'El proceso no está enviado a Calidad'),
+      ('corregir un RECHAZADO', format('SELECT public.correct_process_run_value(%L::uuid, %L, %L::jsonb)',
+                                       current_setting('t.r_lfv'), 'espesor_mm', '5'),
+                               'P0001', 'El proceso no está enviado a Calidad'),
+      ('clave inexistente',    format('SELECT public.correct_process_run_value(%L::uuid, %L, %L::jsonb)',
+                                      current_setting('t.r_sin'), 'no_existe', '1'),
+                               'P0001', 'El valor no existe en el proceso')
+    ) AS x(nombre, sentencia, estado, mensaje)
+  LOOP
+    estado := NULL; msg := NULL;
+    BEGIN EXECUTE caso.sentencia; EXCEPTION WHEN OTHERS THEN estado := SQLSTATE; msg := SQLERRM; END;
+    ASSERT estado = caso.estado AND msg = caso.mensaje,
+           format('T2 (%s) se esperaba %s «%s» y fue %s «%s»', caso.nombre, caso.estado, caso.mensaje, estado, coalesce(msg, 'sin error'));
+  END LOOP;
+  -- el revisor lee la bitácora del proceso que ve
+  ASSERT (SELECT count(*) FROM public.process_run_corrections WHERE run_id = current_setting('t.r_sin')::uuid) = 1,
+         'T2 Calidad no lee la corrección que hizo';
+END $$;
+RESET ROLE;
+
+DO $$ BEGIN
+  ASSERT (SELECT params FROM public.process_runs WHERE id = current_setting('t.r_sin')::uuid) = '{"espesor_mm": 3, "capas": 3}'::jsonb,
+         'T2 params no quedó con espesor_mm = 3 (y capas sin cambio)';
+  ASSERT (SELECT status FROM public.process_runs WHERE id = current_setting('t.r_sin')::uuid) = 'ENVIADO_A_CALIDAD',
+         'T2 corregir un valor cambió el estado del proceso';
+  ASSERT (SELECT count(*) FROM public.process_run_corrections WHERE run_id = current_setting('t.r_sin')::uuid) = 1
+     AND EXISTS (SELECT 1 FROM public.process_run_corrections WHERE run_id = current_setting('t.r_sin')::uuid
+                    AND param_key = 'espesor_mm' AND old_value = '2'::jsonb AND new_value = '3'::jsonb
+                    AND corrected_by = current_setting('t.quality')::uuid AND corrected_at IS NOT NULL),
+         'T2 la bitácora no tiene 1 corrección de espesor_mm 2 → 3 hecha por quality@';
+  ASSERT NOT EXISTS (SELECT 1 FROM public.process_run_corrections WHERE run_id IN (current_setting('t.r_epdr')::uuid,
+                       current_setting('t.r_lfv')::uuid)),
+         'T2 una corrección rechazada dejó fila en la bitácora';
+  ASSERT (SELECT params FROM public.process_runs WHERE id = current_setting('t.r_epdr')::uuid) = '{"resultado": "ok"}'::jsonb,
+         'T2 se corrigió un proceso APROBADO';
+  ASSERT EXISTS (SELECT 1 FROM public.audit_logs WHERE table_name = 'public.process_run_corrections' AND action = 'INSERT'
+                    AND new_data ->> 'run_id' = current_setting('t.r_sin')),
+         'T2 la corrección no quedó en audit_logs';
+END $$;
+
+-- T3 liberar el daño ----------------------------------------------------------------------------------------------------------------
+UPDATE public.repair_damages SET status = 'finalizado' WHERE id = current_setting('t.d1')::uuid;
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.quality'), 'email', 'quality@vindgroup.test',
+                                                          'role', 'authenticated')::text, true);
+SET LOCAL ROLE authenticated;
+DO $$
+DECLARE caso record; estado text; msg text;
+BEGIN
+  FOR caso IN SELECT * FROM (VALUES
+      ('LFV RECHAZADO',            current_setting('t.d1'), 'P0001', 'El daño tiene procesos sin aprobar'),
+      ('solo procesos NO_REALIZADO', current_setting('t.d4'), 'P0001', 'El daño tiene procesos sin aprobar'),
+      ('daño inexistente',         '84840000-0000-4000-8000-0000000000ff', '42501', 'Sin permiso para liberar este daño')
+    ) AS x(nombre, dano, estado, mensaje)
+  LOOP
+    estado := NULL; msg := NULL;
+    BEGIN PERFORM public.release_repair_damage(caso.dano::uuid); EXCEPTION WHEN OTHERS THEN estado := SQLSTATE; msg := SQLERRM; END;
+    ASSERT estado = caso.estado AND msg = caso.mensaje,
+           format('T3 (%s) se esperaba %s «%s» y fue %s «%s»', caso.nombre, caso.estado, caso.mensaje, estado, coalesce(msg, 'sin error'));
+  END LOOP;
+END $$;
+RESET ROLE;
+
+-- la app reenvía LFV (intento 2) con el daño ya finalizado; Calidad lo aprueba aunque el daño esté finalizado
+UPDATE public.process_runs SET status = 'ENVIADO_A_CALIDAD', attempt = 2, submitted_at = now()
+ WHERE id = current_setting('t.r_lfv')::uuid;
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.quality'), 'email', 'quality@vindgroup.test',
+                                                          'role', 'authenticated')::text, true);
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN
+  PERFORM public.review_process_run(current_setting('t.r_lfv')::uuid, true);
+END $$;
+RESET ROLE;
+
+DO $$ BEGIN
+  ASSERT NOT EXISTS (SELECT 1 FROM public.repair_damage_signoffs WHERE damage_id IN (current_setting('t.d1')::uuid, current_setting('t.d4')::uuid)),
+         'T3 un intento de liberación fallido dejó firma';
+  ASSERT EXISTS (SELECT 1 FROM public.process_runs WHERE id = current_setting('t.r_lfv')::uuid AND status = 'APROBADO'
+                    AND quality_comment IS NULL AND quality_reviewed_by = current_setting('t.quality')::uuid),
+         'T3 LFV reenviado no quedó APROBADO (con el daño finalizado) o conserva el motivo del rechazo anterior';
+END $$;
+
+UPDATE public.repair_damages SET status = 'en_proceso' WHERE id = current_setting('t.d1')::uuid;
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.quality'), 'email', 'quality@vindgroup.test',
+                                                          'role', 'authenticated')::text, true);
+SET LOCAL ROLE authenticated;
+DO $$
+DECLARE estado text; msg text;
+BEGIN
+  BEGIN PERFORM public.release_repair_damage(current_setting('t.d1')::uuid); EXCEPTION WHEN OTHERS THEN estado := SQLSTATE; msg := SQLERRM; END;
+  ASSERT estado = 'P0001' AND msg = 'El daño no está finalizado',
+         format('T3 (en_proceso) se esperaba «El daño no está finalizado» y fue %s «%s»', estado, coalesce(msg, 'sin error'));
+END $$;
+RESET ROLE;
+
+UPDATE public.repair_damages SET status = 'finalizado' WHERE id = current_setting('t.d1')::uuid;
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.quality'), 'email', 'quality@vindgroup.test',
+                                                          'role', 'authenticated')::text, true);
+SET LOCAL ROLE authenticated;
+DO $$
+DECLARE estado text; msg text;
+BEGIN
+  -- EPDR y LFV APROBADO, AR NO_REALIZADO (no cuenta)
+  PERFORM public.release_repair_damage(current_setting('t.d1')::uuid);
+  BEGIN PERFORM public.release_repair_damage(current_setting('t.d1')::uuid); EXCEPTION WHEN OTHERS THEN estado := SQLSTATE; msg := SQLERRM; END;
+  ASSERT estado = 'P0001' AND msg = 'El daño ya está liberado',
+         format('T3 (liberar otra vez) se esperaba «El daño ya está liberado» y fue %s «%s»', estado, coalesce(msg, 'sin error'));
+END $$;
+RESET ROLE;
+
+DO $$ BEGIN
+  ASSERT EXISTS (SELECT 1 FROM public.repair_damage_signoffs WHERE damage_id = current_setting('t.d1')::uuid AND signer_role = 'calidad'
+                    AND signed_by = current_setting('t.quality')::uuid AND legacy_signer_id = current_setting('t.quality')
+                    AND signed_at IS NOT NULL),
+         'T3 no quedó la firma calidad con signed_by = quality@ y legacy_signer_id';
+  ASSERT (SELECT count(*) FROM public.repair_damage_signoffs WHERE damage_id = current_setting('t.d1')::uuid) = 1,
+         'T3 el daño liberado tiene más de una firma';
+  ASSERT private.repair_released(current_setting('t.d1')::uuid), 'T3 private.repair_released(D1) no es true tras liberar';
+END $$;
+
+-- T4 técnico sin cuenta: el rechazo se guarda y no hay aviso -------------------------------------------------------------------------
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.quality'), 'email', 'quality@vindgroup.test',
+                                                          'role', 'authenticated')::text, true);
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN
+  PERFORM public.review_process_run(current_setting('t.r_sin')::uuid, false, 'Sin foto del espesor final medido');
+END $$;
+RESET ROLE;
+DO $$ BEGIN
+  ASSERT EXISTS (SELECT 1 FROM public.process_runs WHERE id = current_setting('t.r_sin')::uuid AND status = 'RECHAZADO'
+                    AND quality_comment = 'Sin foto del espesor final medido'),
+         'T4 el rechazo del proceso del técnico sin cuenta no se guardó';
+  ASSERT (SELECT count(*) FROM public.notifications) = current_setting('t.avisos_antes')::bigint + 1,
+         'T4 el rechazo del técnico sin cuenta creó un aviso';
+END $$;
+
+-- T5 sin permiso: planner_palas sobre un daño que no ve, supervisor (sin approve) y cliente -------------------------------------------
+DO $$
+DECLARE
+  cuenta record;
+  caso record;
+  estado text;
+  msg text;
+  antes_corr bigint := (SELECT count(*) FROM public.process_run_corrections);
+  antes_firmas bigint := (SELECT count(*) FROM public.repair_damage_signoffs);
+  visible boolean;
+  leidas bigint;
+BEGIN
+  FOR cuenta IN SELECT * FROM (VALUES
+      ('planner_palas', current_setting('t.planner'), 'planner_palas@vindgroup.test', current_setting('t.r_ajeno'), current_setting('t.d3')),
+      ('supervisor', current_setting('t.supervisor'), 'supervisor@vindgroup.test', current_setting('t.r_epdr'), current_setting('t.d2')),
+      ('cliente', current_setting('t.cliente'), 'client@vindgroup.test', current_setting('t.r_epdr'), current_setting('t.d2'))
+    ) AS x(nombre, sub, email, proceso, dano)
+  LOOP
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', cuenta.sub, 'email', cuenta.email, 'role', 'authenticated')::text, true);
+    IF cuenta.nombre = 'planner_palas' THEN
+      SET LOCAL ROLE authenticated;
+      visible := cuenta.dano::uuid IN (SELECT private.visible_damage_ids());
+      RESET ROLE;
+      ASSERT NOT visible, 'datos: planner_palas@ ve el daño D3 de PE-0004-26 (MANTENIMIENTO)';
+    END IF;
+    FOR caso IN SELECT * FROM (VALUES
+        ('revisar',  format('SELECT public.review_process_run(%L::uuid, true)', cuenta.proceso), 'Sin permiso para revisar este proceso'),
+        ('rechazar', format('SELECT public.review_process_run(%L::uuid, false, %L)', cuenta.proceso, 'Motivo suficientemente largo'),
+                     'Sin permiso para revisar este proceso'),
+        ('corregir', format('SELECT public.correct_process_run_value(%L::uuid, %L, %L::jsonb)', cuenta.proceso, 'espesor_mm', '9'),
+                     'Sin permiso para revisar este proceso'),
+        ('liberar',  format('SELECT public.release_repair_damage(%L::uuid)', cuenta.dano), 'Sin permiso para liberar este daño')
+      ) AS x(nombre, sentencia, mensaje)
+    LOOP
+      estado := NULL; msg := NULL;
+      BEGIN
+        SET LOCAL ROLE authenticated;
+        EXECUTE caso.sentencia;
+      EXCEPTION WHEN OTHERS THEN estado := SQLSTATE; msg := SQLERRM;
+      END;
+      RESET ROLE;
+      ASSERT estado = '42501' AND msg = caso.mensaje,
+             format('T5 %s pudo %s (se esperaba 42501 «%s» y fue %s «%s»)', cuenta.nombre, caso.nombre, caso.mensaje, estado,
+                    coalesce(msg, 'sin error'));
+    END LOOP;
+  END LOOP;
+
+  ASSERT (SELECT count(*) FROM public.process_run_corrections) = antes_corr, 'T5 un intento sin permiso dejó corrección';
+  ASSERT (SELECT count(*) FROM public.repair_damage_signoffs) = antes_firmas, 'T5 un intento sin permiso dejó firma';
+  ASSERT (SELECT status FROM public.process_runs WHERE id = current_setting('t.r_ajeno')::uuid) = 'ENVIADO_A_CALIDAD'
+     AND (SELECT params FROM public.process_runs WHERE id = current_setting('t.r_ajeno')::uuid) = '{"espesor_mm": 2}'::jsonb,
+         'T5 planner_palas cambió el proceso de un daño que no ve';
+
+  -- el cliente no lee la bitácora de correcciones (ni del daño ya liberado)
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', current_setting('t.cliente'), 'email', 'client@vindgroup.test',
+                                                             'role', 'authenticated')::text, true);
+  SET LOCAL ROLE authenticated;
+  leidas := (SELECT count(*) FROM public.process_run_corrections);
+  RESET ROLE;
+  ASSERT leidas = 0, format('T5 el cliente lee %s filas de process_run_corrections', leidas);
+  PERFORM set_config('request.jwt.claims', '', true);
+END $$;
+
+-- T6 permisos: solo authenticated ejecuta; la bitácora solo se lee -----------------------------------------------------------------
+DO $$
+DECLARE f text; estado text;
+BEGIN
+  FOREACH f IN ARRAY ARRAY['public.review_process_run(uuid, boolean, text)', 'public.correct_process_run_value(uuid, text, jsonb)',
+                           'public.release_repair_damage(uuid)']
+  LOOP
+    ASSERT has_function_privilege('authenticated', f, 'EXECUTE'), format('T6 authenticated no ejecuta %s', f);
+    ASSERT NOT has_function_privilege('anon', f, 'EXECUTE'), format('T6 anon ejecuta %s', f);
+    ASSERT (SELECT prosecdef FROM pg_proc WHERE oid = f::regprocedure), format('T6 %s no es SECURITY DEFINER', f);
+    ASSERT (SELECT proconfig FROM pg_proc WHERE oid = f::regprocedure) = ARRAY['search_path=""'],
+           format('T6 %s no fija search_path vacío', f);
+  END LOOP;
+  ASSERT (SELECT relrowsecurity FROM pg_class WHERE oid = 'public.process_run_corrections'::regclass),
+         'T6 process_run_corrections sin RLS';
+  ASSERT has_table_privilege('authenticated', 'public.process_run_corrections', 'SELECT')
+     AND NOT has_table_privilege('authenticated', 'public.process_run_corrections', 'INSERT')
+     AND NOT has_table_privilege('authenticated', 'public.process_run_corrections', 'UPDATE')
+     AND NOT has_table_privilege('authenticated', 'public.process_run_corrections', 'DELETE'),
+         'T6 authenticated debe solo leer process_run_corrections';
+  ASSERT NOT has_table_privilege('anon', 'public.process_run_corrections', 'SELECT'), 'T6 anon lee process_run_corrections';
+  ASSERT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'public.process_run_corrections'::regclass
+                    AND tgname = 'audit_capture_row_changes'),
+         'T6 process_run_corrections sin auditoría';
+  ASSERT (SELECT attnotnull FROM pg_attribute WHERE attrelid = 'public.repair_damage_signoffs'::regclass AND attname = 'signed_at'),
+         'T6 repair_damage_signoffs.signed_at no es NOT NULL';
+  ASSERT NOT EXISTS (SELECT 1 FROM public.repair_damage_signoffs WHERE signed_at IS NULL),
+         'T6 hay firmas sin signed_at';
+
+  -- quality@ no escribe la bitácora a mano
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', current_setting('t.quality'), 'email', 'quality@vindgroup.test',
+                                                             'role', 'authenticated')::text, true);
+  estado := NULL;
+  BEGIN
+    SET LOCAL ROLE authenticated;
+    INSERT INTO public.process_run_corrections (run_id, param_key, old_value, new_value, corrected_by)
+    VALUES (current_setting('t.r_ajeno')::uuid, 'espesor_mm', '2', '7', current_setting('t.quality')::uuid);
+  EXCEPTION WHEN OTHERS THEN estado := SQLSTATE;
+  END;
+  RESET ROLE;
+  ASSERT estado = '42501', format('T6 quality@ insertó a mano en process_run_corrections (SQLSTATE %s)', coalesce(estado, 'sin error'));
+  PERFORM set_config('request.jwt.claims', '', true);
+END $$;
+
+ROLLBACK;
