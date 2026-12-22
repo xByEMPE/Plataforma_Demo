@@ -48,6 +48,7 @@ const MIGRATED_FILES = [
   'pages/operations/review/ClientPublishedRepairsPage.jsx',
   'pages/panel/sections/DocEvidenceSection.jsx',
   'pages/panel/sections/HsePendingSection.jsx',
+  'pages/panel/sections/WarehouseWeekSection.jsx',
   'components/projects/formKit.jsx',
   'components/reportViewer/viewerKit.jsx',
   'components/reportViewer/ImageCarousel.jsx',

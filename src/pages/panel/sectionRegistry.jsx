@@ -4,6 +4,7 @@ import CommercialQueueSection from './sections/CommercialQueueSection';
 import TiTicketsSection from './sections/TiTicketsSection';
 import DocEvidenceSection from './sections/DocEvidenceSection';
 import HsePendingSection from './sections/HsePendingSection';
+import WarehouseWeekSection from './sections/WarehouseWeekSection';
 import { ClientPublishedSection, PlaceholderSection, QualityTreeSection } from './sections/PlaceholderSections';
 
 // id de sección → componente. Todos reciben { roleKey, line }.
@@ -25,4 +26,5 @@ export const SECTIONS = Object.freeze({
   repairer_wtg: placeholder('repairer_wtg'),
   client_published: ClientPublishedSection,
   ti_tickets: TiTicketsSection,
+  warehouse_week: WarehouseWeekSection,
 });

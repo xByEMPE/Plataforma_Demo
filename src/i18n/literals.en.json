@@ -1554,5 +1554,15 @@
   "Proyecto aprobado": "Project approved",
   "Proyecto devuelto a planeación": "Project returned to planning",
   "No se pudo guardar la decisión.": "The decision could not be saved.",
-  "Devuelto por comercial: {{motivo}}": "Returned by sales: {{motivo}}"
+  "Devuelto por comercial: {{motivo}}": "Returned by sales: {{motivo}}",
+  "Semana {{n}}": "Week {{n}}",
+  "Control semanal de material": "Weekly material control",
+  "Semana anterior": "Previous week",
+  "Semana siguiente": "Next week",
+  "Avisos de sobreconsumo": "Overuse alerts",
+  "Consumo mayor al saldo del equipo": "Consumption above the team's balance",
+  "Sin movimientos esta semana": "No movements this week",
+  "Material": "Material",
+  "Enviado": "Sent",
+  "Consumido": "Consumed"
 }

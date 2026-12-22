@@ -4,11 +4,11 @@ import { PANEL_BY_ROLE, SECTION_IDS, isMonday } from './panelSections';
 
 const ids = (role) => [...PANEL_BY_ROLE[role].attention, ...PANEL_BY_ROLE[role].follow].sort();
 // Roles de base_03 sin panel propio todavía: Mi panel les muestra el mapa (MyPanelPage), como a cualquier rol sin panel
-const SIN_PANEL = ['direccion', 'almacen'];
+const SIN_PANEL = ['direccion'];
 const CON_PANEL = ROLE_KEYS.filter((r) => !SIN_PANEL.includes(r));
 
 describe('PANEL_BY_ROLE: solo el contenido definido por el usuario', () => {
-  it('hay un panel para cada rol, salvo los 2 de base_03 que aún usan el mapa', () => {
+  it('hay un panel para cada rol, salvo dirección, que aún usa el mapa', () => {
     expect(Object.keys(PANEL_BY_ROLE).sort()).toEqual([...CON_PANEL].sort());
   });
 
@@ -45,6 +45,11 @@ describe('PANEL_BY_ROLE: solo el contenido definido por el usuario', () => {
     expect(ids('client')).toEqual(['client_published']);
     expect(ids('ti_lead')).toEqual(['ti_tickets']);
     expect(ids('ti_dev')).toEqual(['ti_tickets']);
+  });
+
+  it('almacén: control semanal de material, sin atención ni mapa', () => {
+    expect(PANEL_BY_ROLE.almacen).toEqual({ attention: [], follow: ['warehouse_week'] });
+    expect(SECTION_IDS).toContain('warehouse_week');
   });
 
   it('solo el cliente lleva además el mapa de sus proyectos', () => {

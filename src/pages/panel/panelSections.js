@@ -18,6 +18,7 @@ export const SECTION_IDS = Object.freeze([
   'repairer_wtg',
   'client_published',
   'ti_tickets',
+  'warehouse_week',
 ]);
 
 const planner = (line) => ({ line, attention: ['planner_daily', 'planner_weekly_monday'], follow: ['projects_progress'] });
@@ -37,6 +38,7 @@ export const PANEL_BY_ROLE = Object.freeze({
   auxiliar: { attention: [], follow: ['repairer_wtg'] },
   // El cliente conserva el mapa de sus proyectos (el panel de siempre ya filtra por los proyectos asignados).
   client: { attention: [], follow: ['client_published'], map: true },
+  almacen: { attention: [], follow: ['warehouse_week'] },
   ti_lead: { attention: ['ti_tickets'], follow: [] },
   ti_dev: { attention: ['ti_tickets'], follow: [] },
 });
