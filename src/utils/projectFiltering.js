@@ -1,19 +1,34 @@
 // src/utils/projectFiltering.js
 import { supabase } from '../lib/supabase';
 import { fetchPeopleByIds } from './people';
+import { CLIENT_INSPECTION_COLUMNS, projectsSource } from '../pages/shared/data/projects';
 
 /**
  * Proyectos que la base deja ver al usuario (la RLS decide: el front ya no filtra por rol), del más reciente al más
  * antiguo, con su equipo en el formato `staff` de siempre ({ id, full_name, email, role }).
+ * El cliente (`client`) lee la vista `client_inspections`, sin datos del personal: su `staff` queda vacío.
  * Sin usuario o ante un error devuelve [].
  * @param {Object} user - Usuario actual (de supabase.auth)
+ * @param {{ client?: boolean }} [options]
  * @returns {Promise<Array>}
  */
-export const fetchFilteredProjects = async (user) => {
+export const fetchFilteredProjects = async (user, { client = false } = {}) => {
     try {
         if (!user) {
             console.warn('Cannot fetch projects: missing user');
             return [];
+        }
+
+        if (client) {
+            const { data, error } = await supabase
+                .from(projectsSource(true))
+                .select(CLIENT_INSPECTION_COLUMNS)
+                .order('created_at', { ascending: false });
+            if (error) {
+                console.error('Error fetching client inspections:', error);
+                return [];
+            }
+            return (data || []).map(p => ({ ...p, staff: [] }));
         }
 
         // Proyectos visibles con quién tiene acceso a cada uno

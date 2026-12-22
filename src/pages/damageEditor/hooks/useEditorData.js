@@ -5,7 +5,8 @@ import { getImageUrl, primeImageUrls } from "@/lib/storageUrls";
 // Carga de datos del editor: proyecto, turbina (y sus alias de sección) y capturas de la pala.
 // La llamada a este hook debe ocupar la posición del primer efecto de carga dentro de DamageEditorPage
 // (tras useExifData) para conservar el orden de ejecución de los efectos.
-export const useEditorData = ({ currentImage, navigationData, allImages, setAllImages }) => {
+// `isClient`: el cliente lee el proyecto de la vista `client_inspections`, no de la tabla `projects`.
+export const useEditorData = ({ currentImage, navigationData, allImages, setAllImages, isClient = false }) => {
   // Project data state for wind_farm
   const [project, setProject] = useState(null);
 
@@ -22,7 +23,7 @@ export const useEditorData = ({ currentImage, navigationData, allImages, setAllI
         // Try by project_id first
         if (currentImage?.project_id) {
           console.log("[DamageEditor] Fetching by project_id:", currentImage.project_id);
-          const result = await getProjectById(currentImage.project_id);
+          const result = await getProjectById(currentImage.project_id, { client: isClient });
           
           if (result.error) {
             console.error("[DamageEditor] Error fetching by project_id:", result.error);
@@ -36,7 +37,7 @@ export const useEditorData = ({ currentImage, navigationData, allImages, setAllI
         // Fallback: try by project name
         if (!data && navigationData?.projectName) {
           console.log("[DamageEditor] Fetching by project name:", navigationData.projectName);
-          const result = await getProjectByName(navigationData.projectName);
+          const result = await getProjectByName(navigationData.projectName, { client: isClient });
           
           if (result.error) {
             console.error("[DamageEditor] Error fetching by project name:", result.error);
@@ -57,7 +58,7 @@ export const useEditorData = ({ currentImage, navigationData, allImages, setAllI
     };
     
     fetchProject();
-  }, [currentImage?.project_id, navigationData?.projectName]);
+  }, [currentImage?.project_id, navigationData?.projectName, isClient]);
 
   // Fetch turbine data to get blade_length
   const [turbine, setTurbine] = useState(null);

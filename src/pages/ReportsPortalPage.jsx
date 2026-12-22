@@ -80,7 +80,7 @@ const ReportsPortalPage = () => {
   }, []);
   useEffect(() => {
     if (currentUser) fetchProjects();
-  }, [currentUser]);
+  }, [currentUser, isClient]);
   useEffect(() => {
     if (selectedProject) fetchTurbinesData();
   }, [selectedProject, isClient]);
@@ -99,7 +99,8 @@ const ReportsPortalPage = () => {
   const fetchProjects = async () => {
     try {
       setLoading(true);
-      const filteredProjects = await fetchFilteredProjects(currentUser);
+      // El cliente lee sus inspecciones de la vista permitida (sin datos del personal)
+      const filteredProjects = await fetchFilteredProjects(currentUser, { client: isClient });
       setProjects(filteredProjects || []);
     } catch (error) {
       toast({

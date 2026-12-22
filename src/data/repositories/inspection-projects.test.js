@@ -58,6 +58,25 @@ describe('listInspectionProjects', () => {
     state.responses.projects = { data: null, error: { message: 'permission denied' } };
     await expect(listInspectionProjects()).rejects.toThrow('permission denied');
   });
+
+  it('cliente: lee la vista `client_inspections` (no la tabla `projects`) con las mismas columnas y orden', async () => {
+    state.responses.client_inspections = {
+      data: [{ id: 'd1', name: 'Inspección dron Sierra', client: 'Eólica del Golfo', wind_farm: 'P.E. Sierra', status: 'Aprobado', turbine_count: 30, project_type: 'DRONE', created_at: '2025-03-04T10:00:00Z' }],
+      error: null,
+    };
+    const rows = await listInspectionProjects({ client: true });
+    expect(callsOf('projects')).toHaveLength(0);
+    const call = callsOf('client_inspections')[0];
+    expect(opsOf(call, 'select')[0][1]).toBe('id, name, client, wind_farm, status, turbine_count, project_type, created_at');
+    expect(opsOf(call, 'order')[0]).toEqual(['order', 'created_at', { ascending: false }]);
+    expect(rows.map((r) => r.id)).toEqual(['d1']);
+  });
+
+  it('personal (por omisión): sigue leyendo la tabla `projects`', async () => {
+    await listInspectionProjects({ client: false });
+    expect(callsOf('projects')).toHaveLength(1);
+    expect(callsOf('client_inspections')).toHaveLength(0);
+  });
 });
 
 describe('getInspectionProgress', () => {

@@ -16,13 +16,14 @@ const GROUP_PILL = Object.freeze({ activos: 'progress', planeados: 'planning', c
 
 /**
  * Inspecciones de la plataforma anterior (una sola consulta por pantalla). Un fallo se registra y deja la lista vacía:
- * la lista de proyectos del backoffice sigue funcionando.
+ * la lista de proyectos del backoffice sigue funcionando. `client`: lee la vista permitida para el cliente.
+ * @param {{ client?: boolean }} [options]
  */
-export const useInspectionProjects = () => {
+export const useInspectionProjects = ({ client = false } = {}) => {
   const [items, setItems] = useState([]);
   useEffect(() => {
     let cancelled = false;
-    listInspectionProjects()
+    listInspectionProjects({ client })
       .then((rows) => !cancelled && setItems(rows ?? []))
       .catch((error) => {
         console.error('Inspecciones de la plataforma anterior:', error);
@@ -31,7 +32,7 @@ export const useInspectionProjects = () => {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [client]);
   return items;
 };
 

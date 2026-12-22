@@ -6,6 +6,7 @@ import { getImageUrl, primeImageUrls } from "@/lib/storageUrls";
 import React, { useState, useRef, useEffect, useMemo } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
+import { usePermissions } from "@/contexts/PermissionsContext";
 import {
   ArrowLeft,
   ZoomIn,
@@ -155,6 +156,8 @@ const DamageEditorPage = () => {
 
   // ¿Puede editar? (personal sí; cliente, solo lectura)
   const canEdit = canEditFromState === true;
+  // El cliente lee el proyecto de la vista permitida (sin columnas del personal)
+  const { isClient } = usePermissions();
 
   // Cargar datos EXIF de la imagen actual (Moved UP)
   const currentImageId = stateData?.currentImage?.id || stateData?.imageId || null;
@@ -171,7 +174,7 @@ const DamageEditorPage = () => {
   };
 
   const { project, turbine, getSectionLabel } = useEditorData({
-    currentImage, navigationData, allImages, setAllImages,
+    currentImage, navigationData, allImages, setAllImages, isClient,
   });
 
   // =========================================================================

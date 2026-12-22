@@ -58,7 +58,7 @@ const buildProjectPositions = (projects, turbines, farms = []) => {
 const DashboardPage = ({ embedded = false }) => {
   useTranslation(); // re-renderiza al cambiar de idioma (tx lee el idioma activo)
   // «Panel principal» (en vez de «Panel de Cliente») para quien crea y edita inspecciones; la base decide qué proyectos ve
-  const { can } = usePermissions();
+  const { can, isClient } = usePermissions();
   const isUserAdmin = can("inspections:write");
 
   const [loading, setLoading] = useState(true);
@@ -76,7 +76,8 @@ const DashboardPage = ({ embedded = false }) => {
         const { data: { user } } = await supabase.auth.getUser();
 
         if (user) {
-          const filteredProjects = await fetchFilteredProjects(user);
+          // El cliente lee sus inspecciones de la vista permitida (sin datos del personal)
+          const filteredProjects = await fetchFilteredProjects(user, { client: isClient });
           setAllProjects(filteredProjects);
 
           // Extraer años únicos para el filtro
@@ -119,7 +120,7 @@ const DashboardPage = ({ embedded = false }) => {
     };
 
     initDashboard();
-  }, []);
+  }, [isClient]);
 
   // Cálculos reactivos basados en el filtro de año
   const dashboardData = useMemo(() => {

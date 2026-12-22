@@ -50,7 +50,7 @@ const LpsViewerPage = () => {
     let cancelled = false;
     setState((s) => ({ ...s, status: 'loading' }));
     (async () => {
-      const project = unwrap(await getProjectHeaderById(projectId));
+      const project = unwrap(await getProjectHeaderById(projectId, { client: isClient }));
       const turbine = unwrap(await getLpsTurbine(projectId, safeDecode(turbineName), { approvedOnly: isClient }));
       // Defensa en profundidad: además del filtro en la consulta, el cliente nunca ve una turbina no Aprobado.
       if (isClient && turbine?.status !== APPROVED) return { status: 'restricted', project, turbine: null, photoUrl: null };

@@ -53,6 +53,7 @@ const renderPage = (path = '/lps-viewer/p1/WTG%2001') =>
 const setup = ({ isClient = false, turbine = TURBINE } = {}) => {
   mocks.ctx = { loading: false, isClient, can: () => true };
   mocks.responses.projects = { data: PROJECT, error: null };
+  mocks.responses.client_inspections = { data: PROJECT, error: null };
   mocks.responses.turbines = (call) => {
     const statusEq = opsOf(call, 'eq').find((o) => o[1] === 'status');
     const row = statusEq && turbine && turbine.status !== statusEq[2] ? null : turbine;
@@ -92,6 +93,18 @@ describe('Visor LPS', () => {
     expect(opsOf(callOf('turbines'), 'eq').some((o) => o[1] === 'status')).toBe(false);
   });
 
+  it('para el cliente, la cabecera del proyecto sale de la vista `client_inspections` (nunca de `projects`)', async () => {
+    mocks.ctx = { loading: false, isClient: true, can: () => true };
+    mocks.responses.client_inspections = { data: PROJECT, error: null };
+    mocks.responses.turbines = { data: { ...TURBINE, status: 'Aprobado' }, error: null };
+    renderPage();
+    expect(await screen.findByText('LPS Sierra Norte')).toBeInTheDocument();
+    expect(callOf('projects')).toBeUndefined();
+    const header = callOf('client_inspections');
+    expect(columnsOf(header)).toEqual(['id', 'name', 'wind_farm']);
+    expect(opsOf(header, 'eq')).toContainEqual(['eq', 'id', 'p1']);
+  });
+
   it('para el cliente, la consulta de la turbina filtra status = Aprobado en la base', async () => {
     setup({ isClient: true, turbine: { ...TURBINE, status: 'Aprobado' } });
     await screen.findByRole('table', { name: 'Mediciones LPS' });
@@ -114,7 +127,7 @@ describe('Visor LPS', () => {
 
   it('defensa en profundidad: si la base devolviera una turbina no Aprobado al cliente, igual se restringe', async () => {
     mocks.ctx = { loading: false, isClient: true, can: () => true };
-    mocks.responses.projects = { data: PROJECT, error: null };
+    mocks.responses.client_inspections = { data: PROJECT, error: null };
     mocks.responses.turbines = { data: TURBINE, error: null };
     renderPage();
     expect(await screen.findByText(/aún se encuentran en revisión/)).toBeInTheDocument();

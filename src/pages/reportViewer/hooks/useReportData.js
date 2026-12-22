@@ -46,7 +46,8 @@ export const useReportData = ({ projectId, turbineName, isClient, selectedBlade,
       setLoading(true);
 
       // 1. Fetch Project
-      const { data: proj, error: projErr } = await getProjectById(projectId);
+      // El cliente lee el proyecto de la vista permitida (sin columnas del personal)
+      const { data: proj, error: projErr } = await getProjectById(projectId, { client: isClient });
       if (projErr) throw projErr;
       setProject(proj);
 

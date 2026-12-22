@@ -113,7 +113,7 @@ const ClientInspectionRow = ({ project }) => {
 const ClientProjectsList = () => {
   useTranslation();
   const [state, setState] = useState({ status: 'loading', rows: [], error: '' });
-  const inspections = useInspectionProjects();
+  const inspections = useInspectionProjects({ client: true });
 
   const load = useCallback(() => {
     let cancelled = false;

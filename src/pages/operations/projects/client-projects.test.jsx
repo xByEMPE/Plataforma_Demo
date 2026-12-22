@@ -69,6 +69,8 @@ describe('Proyectos del cliente: lista «Mis proyectos»', () => {
     await screen.findByText('PE-0821-26');
     expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Código', 'Proyecto', 'Parque', 'Avance']);
     expect(screen.getByRole('heading', { level: 1, name: 'Mis proyectos' })).toBeInTheDocument();
+    // Las inspecciones del cliente salen de la vista permitida, no de la tabla `projects`
+    expect(mocks.insp.listInspectionProjects).toHaveBeenCalledWith({ client: true });
   });
 
   it('sin grupos, estados, línea, horas ni filtros de cliente o año', async () => {

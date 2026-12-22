@@ -8,6 +8,7 @@ import ReportsPortalPage from './ReportsPortalPage';
 const mocks = vi.hoisted(() => ({
   warmUp: vi.fn(),
   perm: { loading: false, effectiveRoleKey: 'supervisor', isClient: false },
+  fetchFilteredProjects: vi.fn(),
 }));
 
 vi.mock('@/lib/supabase', () => ({
@@ -27,10 +28,7 @@ vi.mock('@/lib/supabase', () => ({
   },
 }));
 vi.mock('@/contexts/PermissionsContext', () => ({ usePermissions: () => mocks.perm }));
-vi.mock('@/utils/projectFiltering', () => ({
-  fetchFilteredProjects: () =>
-    Promise.resolve([{ id: 'p1', name: 'Parque Prueba', client: 'Cliente', wind_farm: 'PE', project_type: 'DRONE' }]),
-}));
+vi.mock('@/utils/projectFiltering', () => ({ fetchFilteredProjects: (...a) => mocks.fetchFilteredProjects(...a) }));
 vi.mock('@/services/libreTranslationService', () => ({ warmUpTranslationService: mocks.warmUp }));
 vi.mock('@/components/ui/use-toast', () => ({ toast: vi.fn() }));
 vi.mock('react-helmet', () => ({ Helmet: () => null }));
@@ -60,6 +58,9 @@ describe('Portal de Reportes: idioma de descarga', () => {
   beforeEach(() => {
     mocks.warmUp.mockClear();
     mocks.perm = { loading: false, effectiveRoleKey: 'supervisor', isClient: false };
+    mocks.fetchFilteredProjects
+      .mockReset()
+      .mockResolvedValue([{ id: 'p1', name: 'Parque Prueba', client: 'Cliente', wind_farm: 'PE', project_type: 'DRONE' }]);
     window.matchMedia = () => ({
       matches: false,
       addEventListener() {},
@@ -95,6 +96,8 @@ describe('Portal de Reportes: idioma de descarga', () => {
     );
     await screen.findByText('Parque Prueba');
     expect(screen.queryByText('Planeación')).toBeNull();
+    // El cliente lee sus inspecciones por la vista permitida
+    expect(mocks.fetchFilteredProjects).toHaveBeenCalledWith(expect.objectContaining({ id: 'u1' }), { client: true });
   });
 
   it('el personal (planner_palas) sí ve el estado del proyecto', async () => {
@@ -108,6 +111,7 @@ describe('Portal de Reportes: idioma de descarga', () => {
     );
     await screen.findByText('Parque Prueba');
     expect(screen.getByText('Planeación')).toBeInTheDocument();
+    expect(mocks.fetchFilteredProjects).toHaveBeenCalledWith(expect.objectContaining({ id: 'u1' }), { client: false });
   });
 
   it('al cambiar el idioma, la siguiente descarga usa el nuevo idioma', async () => {

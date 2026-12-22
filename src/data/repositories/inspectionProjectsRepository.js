@@ -1,5 +1,6 @@
 import { supabase } from '@/lib/supabase';
 import { inspectionProgress, legacyGroup } from '@/lib/inspectionProgress';
+import { projectsSource } from '@/pages/shared/data/projects';
 
 // Inspecciones con dron y LPS de la plataforma anterior (tabla vieja `projects` y sus `turbines`). La RLS de esas
 // tablas decide qué ve cada cuenta. Viven aparte de `projects_backoffice`: no tienen detalle en Proyectos.
@@ -34,10 +35,14 @@ const toInspectionRow = (p) => ({
 
 /**
  * Proyectos de inspección de la plataforma anterior, del más reciente al más antiguo.
+ * `client`: el cliente los lee de la vista `client_inspections` (sin columnas del personal), no de `projects`.
+ * @param {{ client?: boolean }} [options]
  * @returns {Promise<Array<{ id: string, kind: 'inspeccion', type: 'LPS'|'Dron', name: string, clientName: string, parkName: string, wtg: number|null, status: string|null, group: 'activos'|'planeados'|'concluidos', createdYear: number|null }>>}
  */
-export const listInspectionProjects = async () => {
-  const data = unwrap(await supabase.from('projects').select(PROJECT_SELECT).order('created_at', { ascending: false }));
+export const listInspectionProjects = async ({ client = false } = {}) => {
+  const data = unwrap(
+    await supabase.from(projectsSource(client)).select(PROJECT_SELECT).order('created_at', { ascending: false }),
+  );
   return (data ?? []).map(toInspectionRow);
 };
 
