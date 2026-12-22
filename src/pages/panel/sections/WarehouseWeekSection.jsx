@@ -9,6 +9,7 @@ import BentoCard from '@/components/ui/BentoCard';
 import EmptyState from '@/components/ui/EmptyState';
 import PageState from '@/components/feedback/PageState';
 import Skeleton from '@/components/feedback/Skeleton';
+import { WAREHOUSE_CHANGED } from './warehouseEvents';
 
 const NAV_BTN =
   'rounded border border-line-subtle px-2 py-1 text-sm text-ink hover:bg-surface-card focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand';
@@ -53,6 +54,17 @@ const WarehouseWeekSection = () => {
       .catch((e) => current() && setState((s) => ({ ...s, status: 'error', error: e?.message || '' })));
   }, [weekStart]);
   useEffect(() => load(), [load]);
+  // Una asignación guardada en otra sección del panel cambia lo asignado en la semana: se recarga.
+  useEffect(() => {
+    window.addEventListener(WAREHOUSE_CHANGED, load);
+    return () => window.removeEventListener(WAREHOUSE_CHANGED, load);
+  }, [load]);
+
+  const changeWeek = (delta) => {
+    setWeekStart((w) => shiftWeek(w, delta));
+    // El error de una descarga anterior era de otra semana.
+    setDownload((d) => (d.failed ? { ...d, failed: false, error: '' } : d));
+  };
 
   const downloadExcel = async () => {
     if (downloading.current) return;
@@ -78,13 +90,13 @@ const WarehouseWeekSection = () => {
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-subtle px-4 py-3">
         <h3 className="text-sm font-semibold text-ink">{tx('Control semanal de material')}</h3>
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" className={NAV_BTN} aria-label={tx('Semana anterior')} onClick={() => setWeekStart((w) => shiftWeek(w, -1))}>
+          <button type="button" className={NAV_BTN} aria-label={tx('Semana anterior')} onClick={() => changeWeek(-1)}>
             ‹
           </button>
           <span className="text-sm text-ink" aria-live="polite">
             {isoWeekLabel(weekStart)}
           </span>
-          <button type="button" className={NAV_BTN} aria-label={tx('Semana siguiente')} onClick={() => setWeekStart((w) => shiftWeek(w, 1))}>
+          <button type="button" className={NAV_BTN} aria-label={tx('Semana siguiente')} onClick={() => changeWeek(1)}>
             ›
           </button>
           <button

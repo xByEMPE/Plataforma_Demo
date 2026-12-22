@@ -9,6 +9,7 @@ import PageState from '@/components/feedback/PageState';
 import Skeleton from '@/components/feedback/Skeleton';
 import { BTN_PRIMARY } from '@/lib/classes';
 import AssignMaterialDialog from './AssignMaterialDialog';
+import { notifyWarehouseChanged } from './warehouseEvents';
 
 const num = (n) => Number(n ?? 0).toLocaleString(dateLocale(), { maximumFractionDigits: 2 });
 const TH = 'py-1 pr-3 font-medium';
@@ -138,6 +139,7 @@ const WarehouseTeamsSection = () => {
           onSaved={() => {
             setAssigning(null);
             load();
+            notifyWarehouseChanged();
           }}
         />
       ) : null}

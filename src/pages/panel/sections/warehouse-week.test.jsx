@@ -105,6 +105,17 @@ describe('WarehouseWeekSection', () => {
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
   });
 
+  it('cambiar de semana borra el error de una descarga anterior', async () => {
+    mocks.exportExcel.mockRejectedValueOnce(new Error('boom'));
+    render(<WarehouseWeekSection />);
+    await screen.findByRole('region', { name: /PE-162-26/ });
+    fireEvent.click(screen.getByRole('button', { name: 'Descargar Excel' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo descargar el Excel');
+    fireEvent.click(screen.getByRole('button', { name: 'Semana siguiente' }));
+    await waitFor(() => expect(mocks.repo.listWeek).toHaveBeenLastCalledWith('2026-12-28'));
+    expect(screen.queryByText(/No se pudo descargar el Excel/)).toBeNull();
+  });
+
   it('lista arriba los avisos de sobreconsumo de la semana', async () => {
     render(<WarehouseWeekSection />);
     const alerts = await screen.findByRole('region', { name: 'Avisos de sobreconsumo' });
