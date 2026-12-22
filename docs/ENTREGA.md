@@ -46,11 +46,13 @@ docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -
 docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -v seccion=3 -f - < docker/local-db/seed_ficticio_portal.sql
 docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -v seccion=4 -f - < docker/local-db/seed_ficticio_portal.sql
 docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < docker/local-db/seed_ficticio_etapa1b.sql
+docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < docker/local-db/seed_ficticio_etapa2.sql
 ```
 
 1. `seed_ficticio_base_limpia.sql`: 4 colaboradores ficticios (supervisor, coordinador de palas, 2 técnicos) y 6 proyectos de ACCIONA en DOLORES (`PE-0001-26`…`PE-0006-26`).
 2. `seed_ficticio_portal.sql` secciones 1, 3 y 4 (la 2 no aplica): cuentas, contactos de cliente, equipos demo con los técnicos ficticios, inspecciones de la plataforma anterior y una cuenta `<rol>@vindgroup.test` por rol.
 3. `seed_ficticio_etapa1b.sql`: datos para los paneles de la etapa 1b. HSE: partes con trabajo en los 3 días laborables anteriores a hoy en `PE-0004-26` (pendientes del mes). Gestor documental: técnicos de `PE-0001-26` y `PE-0002-26` sin estatus, enviados al cliente y rechazados, con fecha límite del cliente. Almacén: una asignación de esta semana al equipo demo de `PE-0001-26`. Cliente: en `PE-0001-26` un daño liberado y otro en proceso. Las fechas son relativas al día en que se corre.
+4. `seed_ficticio_etapa2.sql`: datos de Almacén de la etapa 2. Una asignación inicial de 3 materiales (hace 10 días) al equipo demo de `PE-0001-26` y 5 consumos de campo en sus daños, repartidos en la semana actual y la anterior, uno que excede lo asignado. Requiere la propuesta alm_06 aplicada.
 
 ## 4. Pruebas
 
@@ -66,7 +68,7 @@ Pruebas de la base (cada archivo hace BEGIN…ROLLBACK, salvo la 16, que escribe
 docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < docker/local-db/tests/77_ops_04_acceso_y_marca_segun_modelo.sql
 ```
 
-De la 18 a la 81 (corridas el 22-dic, ya aplicadas) pasan **45**; las otras 19 fallan por datos que ya no están, no por regresiones (agrupadas por la causa de su primer error):
+De la 18 a la 81 (corridas el 22-dic, ya aplicadas) pasan **45**, y la 82 (alm_06) también pasa; las otras 19 fallan por datos que ya no están, no por regresiones (agrupadas por la causa de su primer error):
 
 - **Datos borrados o sustituidos el 21-dic** (respaldos de `legacy_archive` vacíos, 3 inspecciones, 2 daños, `wtgmFile` vacía, seed ficticio): 18, 21, 22, 23, 39, 45, 52, 53, 57, 58, 60, 61, 62, 73, 74, 75, 77 (22, 39 y 61 también usan cuentas borradas).
 - **Cuentan cuentas de prueba**: 19, 20.
@@ -76,7 +78,7 @@ Las cuentas reales se borraron de Docker el 22-dic (respaldo `norm_antes_borrar_
 
 La 76 omite T3–T4b con un aviso (no hay segunda empresa cliente en el seed).
 
-Propuesta nueva = `supabase/proposals/<area>_NN_<tema>.sql` + `docker/local-db/tests/NN_<tema>.sql` (siguiente número: **82**). Se prueba en seco antes de aplicar:
+Propuesta nueva = `supabase/proposals/<area>_NN_<tema>.sql` + `docker/local-db/tests/NN_<tema>.sql` (siguiente número: **83**). Se prueba en seco antes de aplicar:
 
 ```
 (sed 's/^COMMIT;$/-- (en seco)/' supabase/proposals/X.sql; sed '' docker/local-db/tests/NN_X.sql) | docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f -
@@ -90,7 +92,7 @@ Origen: la solicitud de correcciones del usuario (Etapa 1 → 5).
 |---|---|---|---|
 | 1 | Menús y permisos por rol, avance dentro de Proyectos, coordenadas en el asistente, lista de parques, Calidad unificada, edición de proyecto | **Hecha**, revisada y probada rol por rol en Docker | `specs/2026-12-19-portal-correcciones-etapa1-design.md`, `plans/2026-12-20-portal-correcciones-etapa1.md` |
 | 1b | Paneles de Mi panel por rol, cliente sin estados internos, datos de inspección, aprobación comercial real, edición de técnicos y equipos | **Hecha** (rama `feat/portal-etapa1b`, 22-dic) | `specs/2026-12-21-portal-correcciones-etapa1b-design.md`, `plans/2026-12-22-portal-correcciones-etapa1b.md` |
-| 2 | Almacén (Excel y lo demás) | Pendiente | — |
+| 2 | Almacén (Excel y lo demás) | **Hecha** (rama `feat/portal-etapa1b`, 22-dic) | `specs/2026-12-22-almacen-consumo-design.md`, `plans/2026-12-22-almacen-etapa2.md` |
 | 3 | Reportes y Revisión con datos reales, informe de reparación automático (uno por daño, sin procesos NA, herramientas editables, firmas técnico/coordinador/cliente). Propuesta: sumar aquí la cuadrícula de Cumplimiento mensual HSE | Pendiente | — |
 | 4 | Gantt automático | Pendiente | — |
 | 5 | Mi panel del cliente | Pendiente (la 1b adelanta parte) | — |
@@ -103,6 +105,13 @@ La etapa 1b entrega:
 - Paneles en Mi panel para gestor documental, HSE y hse_aux (pendientes del mes, propuesta hse_08, prueba 80), almacén (control semanal) y un panel neutro para los roles sin panel propio.
 - Editar un proyecto cambia técnicos y su equipo, también en ejecución.
 - El asistente de proyecto guarda la línea de servicio (`service_line`).
+
+La etapa 2 entrega (Mi panel de Almacén; propuesta **alm_06**, prueba 82):
+- Material por equipo con asignado, consumido y restante (un consumo de material no asignado sale como Excedido).
+- Asignación inicial de material por equipo desde el portal, en una sola operación atómica.
+- Control semanal con lo asignado y lo consumido en la semana (semana ISO, lunes a domingo, hora de Ciudad de México).
+- Excel de consumo con el formato de la hoja CONSUMO_REPARACION (vista `repair_material_consumption_v`).
+- Las entradas y las existencias de almacén siguen en ODOO.
 
 Base: la propuesta **ops_04** (21-dic) dejó Docker igual al diagrama relacional V7 (`access_method_code`, `brand_id`); las 190 tablas del diagrama existen.
 
