@@ -14,6 +14,7 @@
 --
 -- 1) repair_damage_signoffs: signed_by uuid (→ auth.users, ON DELETE SET NULL) y signed_at timestamptz NOT NULL DEFAULT now(). Las
 --    firmas que ya existían quedan con el now() de esta migración (no se sabe cuándo se firmaron).
+--    1b) (corrección de la revisión) la firma 'calidad' ya no se escribe a mano: solo con release_repair_damage.
 -- 2) Tabla public.process_run_corrections: bitácora de valores corregidos por Calidad (valor anterior y nuevo, quién y cuándo).
 --    RLS: SELECT con la misma regla que process_runs_select (miembro del equipo del daño o daño visible; nunca el cliente, per_11).
 --    authenticated no inserta, cambia ni borra: solo la escribe public.correct_process_run_value. Auditada (audit_row_change).
@@ -38,6 +39,21 @@ BEGIN;
 ALTER TABLE public.repair_damage_signoffs
   ADD COLUMN IF NOT EXISTS signed_by uuid REFERENCES auth.users (id) ON DELETE SET NULL,
   ADD COLUMN IF NOT EXISTS signed_at timestamptz NOT NULL DEFAULT now();
+
+-- 1b) La firma 'calidad' (= liberado, la que ve el cliente) solo la escribe public.release_repair_damage. Antes la política
+--     repair_damage_signoffs_admin_write (FOR ALL, per_06/per_07) dejaba a cualquier revisor insertar, cambiar o borrar firmas a
+--     mano y así liberar un daño con procesos pendientes o rechazados (anti-meta del spec). Se rehace con el mismo nombre (per_06 y
+--     per_07 la alteran por nombre) y sin 'calidad' en USING ni en WITH CHECK: un revisor sigue escribiendo a mano las otras firmas
+--     del legado ('tecnico', 'cliente'; las del informe del proyecto 2), solo en daños que ve. TRUNCATE salta la RLS: se le quita
+--     a authenticated (junto con REFERENCES y TRIGGER, que no usa).
+--     OJO: volver a correr per_06 o per_07 después de cal_05 regresaría el USING sin la restricción; correr cal_05 otra vez.
+DROP POLICY IF EXISTS repair_damage_signoffs_admin_write ON public.repair_damage_signoffs;
+CREATE POLICY repair_damage_signoffs_admin_write ON public.repair_damage_signoffs FOR ALL TO authenticated
+  USING ((SELECT private.has_permission('repair_reviews', 'approve')) AND signer_role <> 'calidad'
+         AND damage_id IN (SELECT private.visible_damage_ids()))
+  WITH CHECK ((SELECT private.has_permission('repair_reviews', 'approve')) AND signer_role <> 'calidad'
+              AND damage_id IN (SELECT private.visible_damage_ids()));
+REVOKE TRUNCATE, REFERENCES, TRIGGER ON public.repair_damage_signoffs FROM authenticated;
 
 -- 2) Bitácora de correcciones ----------------------------------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.process_run_corrections (
@@ -205,6 +221,15 @@ DO $$ BEGIN
      AND NOT has_function_privilege('anon', 'public.correct_process_run_value(uuid, text, jsonb)', 'EXECUTE')
      AND NOT has_function_privilege('anon', 'public.release_repair_damage(uuid)', 'EXECUTE'),
          'cal_05: anon ejecuta alguna función de revisión';
+  ASSERT (SELECT qual LIKE '%signer_role <> ''calidad''::text%' AND with_check LIKE '%signer_role <> ''calidad''::text%'
+            FROM pg_policies WHERE schemaname = 'public' AND tablename = 'repair_damage_signoffs'
+             AND policyname = 'repair_damage_signoffs_admin_write'),
+         'cal_05: repair_damage_signoffs_admin_write deja escribir la firma calidad a mano';
+  ASSERT NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = 'repair_damage_signoffs'
+                        AND cmd <> 'SELECT' AND policyname <> 'repair_damage_signoffs_admin_write'),
+         'cal_05: otra política de escritura en repair_damage_signoffs';
+  ASSERT NOT has_table_privilege('authenticated', 'public.repair_damage_signoffs', 'TRUNCATE'),
+         'cal_05: authenticated puede vaciar repair_damage_signoffs (TRUNCATE salta la RLS)';
 END $$;
 
 COMMIT;
@@ -212,4 +237,8 @@ COMMIT;
 -- Reversa (solo Docker): DROP FUNCTION public.release_repair_damage(uuid); DROP FUNCTION public.correct_process_run_value(uuid, text, jsonb);
 -- DROP FUNCTION public.review_process_run(uuid, boolean, text); DROP TABLE public.process_run_corrections;
 -- ALTER TABLE public.repair_damage_signoffs DROP COLUMN signed_at, DROP COLUMN signed_by;
+-- ALTER POLICY repair_damage_signoffs_admin_write ON public.repair_damage_signoffs
+--   USING ((SELECT private.has_permission('repair_reviews', 'approve')) AND damage_id IN (SELECT private.visible_damage_ids()))
+--   WITH CHECK ((SELECT private.has_permission('repair_reviews', 'approve')));   -- la de per_07
+-- GRANT TRUNCATE, REFERENCES, TRIGGER ON public.repair_damage_signoffs TO authenticated;   -- (no recomendado)
 -- Antes de revertir en la base, revertir también el front de revisión (T2/T3 de la etapa 3), que llama a estas funciones.

@@ -417,4 +417,69 @@ BEGIN
   PERFORM set_config('request.jwt.claims', '', true);
 END $$;
 
+-- T7 la firma calidad solo la escribe release_repair_damage (anti-meta: liberar con procesos pendientes o rechazados) ---------------
+-- quality@ tiene repair_reviews:approve y ve D1 (liberado en T3), D2 (en_proceso, LFV RECHAZADO: no liberable) y el daño del seed
+-- 1b000000-…-0000000004d1 (firma calidad del seed).
+SELECT set_config('t.dano_seed_lib', '1b000000-0000-4000-8000-0000000004d1', true);
+DO $$ BEGIN
+  ASSERT EXISTS (SELECT 1 FROM public.repair_damage_signoffs WHERE damage_id = current_setting('t.dano_seed_lib')::uuid
+                    AND signer_role = 'calidad'),
+         'datos: falta la firma calidad del seed en 1b000000-…-0000000004d1';
+END $$;
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.quality'), 'email', 'quality@vindgroup.test',
+                                                          'role', 'authenticated')::text, true);
+SET LOCAL ROLE authenticated;
+DO $$
+DECLARE estado text; msg text; n bigint;
+BEGIN
+  -- INSERT directo de la firma calidad en un daño no liberable: lo frena la RLS
+  BEGIN
+    INSERT INTO public.repair_damage_signoffs (damage_id, signer_role, legacy_signer_id, signed_by)
+    VALUES (current_setting('t.d2')::uuid, 'calidad', current_setting('t.quality'), current_setting('t.quality')::uuid);
+  EXCEPTION WHEN OTHERS THEN estado := SQLSTATE; msg := SQLERRM;
+  END;
+  ASSERT estado = '42501' AND msg LIKE '%row-level security%',
+         format('T7 quality@ insertó a mano la firma calidad de D2 (fue %s «%s»)', estado, coalesce(msg, 'sin error'));
+
+  -- DELETE / UPDATE directos de una firma calidad existente: la RLS no deja tocar ninguna fila
+  DELETE FROM public.repair_damage_signoffs
+   WHERE damage_id IN (current_setting('t.d1')::uuid, current_setting('t.dano_seed_lib')::uuid) AND signer_role = 'calidad';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  ASSERT n = 0, format('T7 quality@ borró a mano %s firmas calidad', n);
+  UPDATE public.repair_damage_signoffs SET legacy_signer_id = 'manual'
+   WHERE damage_id = current_setting('t.d1')::uuid AND signer_role = 'calidad';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  ASSERT n = 0, format('T7 quality@ cambió a mano %s firmas calidad', n);
+
+  -- TRUNCATE salta la RLS: authenticated no lo tiene
+  estado := NULL;
+  BEGIN TRUNCATE public.repair_damage_signoffs; EXCEPTION WHEN OTHERS THEN estado := SQLSTATE; END;
+  ASSERT estado = '42501', format('T7 quality@ vació repair_damage_signoffs (SQLSTATE %s)', coalesce(estado, 'sin error'));
+
+  -- las otras firmas del legado ('tecnico', 'cliente') siguen escribiéndose a mano, pero no se convierten en calidad
+  INSERT INTO public.repair_damage_signoffs (damage_id, signer_role, legacy_signer_id)
+  VALUES (current_setting('t.d2')::uuid, 'tecnico', 'tecnico-84');
+  estado := NULL;
+  BEGIN
+    UPDATE public.repair_damage_signoffs SET signer_role = 'calidad'
+     WHERE damage_id = current_setting('t.d2')::uuid AND signer_role = 'tecnico';
+  EXCEPTION WHEN OTHERS THEN estado := SQLSTATE;
+  END;
+  ASSERT estado = '42501', format('T7 quality@ convirtió una firma tecnico en calidad (SQLSTATE %s)', coalesce(estado, 'sin error'));
+END $$;
+RESET ROLE;
+
+DO $$ BEGIN
+  ASSERT NOT EXISTS (SELECT 1 FROM public.repair_damage_signoffs WHERE damage_id = current_setting('t.d2')::uuid AND signer_role = 'calidad'),
+         'T7 quedó una firma calidad en D2';
+  ASSERT NOT private.repair_released(current_setting('t.d2')::uuid), 'T7 D2 quedó liberado sin la función';
+  ASSERT EXISTS (SELECT 1 FROM public.repair_damage_signoffs WHERE damage_id = current_setting('t.d2')::uuid AND signer_role = 'tecnico'),
+         'T7 el revisor ya no escribe a mano la firma tecnico';
+  ASSERT EXISTS (SELECT 1 FROM public.repair_damage_signoffs WHERE damage_id = current_setting('t.d1')::uuid AND signer_role = 'calidad'
+                    AND legacy_signer_id = current_setting('t.quality'))
+     AND EXISTS (SELECT 1 FROM public.repair_damage_signoffs WHERE damage_id = current_setting('t.dano_seed_lib')::uuid
+                    AND signer_role = 'calidad' AND legacy_signer_id = 'seed'),
+         'T7 una firma calidad existente se borró o cambió a mano';
+END $$;
+
 ROLLBACK;
