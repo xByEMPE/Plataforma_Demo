@@ -185,60 +185,41 @@ const repository = {
   },
 
   /**
-   * Materiales activos con unidad de control (solo esos se entregan, RN-ALM-02), por código.
+   * Materiales activos con unidad de control (solo esos se entregan, RN-ALM-02), por código. Sin los controlados por pieza
+   * (con renglones en `equipment`, EPP con número de serie): la base exige sus piezas y aquí solo se entregan cantidades.
    * @returns {Promise<Array<{ id: string, code: string, name: string, unit: string }>>}
    */
   async listCatalog() {
+    // Anti-join de PostgREST por equipment_material_id_fkey: solo materiales sin ninguna pieza en equipment.
     const { data, error } = await supabase
       .from('materials')
-      .select('id, code, name, unit')
+      .select('id, code, name, unit, equipment(id)')
       .eq('is_active', true)
       .not('unit', 'is', null)
+      .is('equipment', null)
       .order('code');
     if (error) fail(error);
-    return (data ?? []).map((m) => ({ id: m.id, code: m.code, name: m.name, unit: m.unit }));
+    // Guarda por si la respuesta trae materiales con piezas (embebido no vacío).
+    return (data ?? [])
+      .filter((m) => !m.equipment?.length)
+      .map((m) => ({ id: m.id, code: m.code, name: m.name, unit: m.unit }));
   },
 
   /**
-   * Entrega material a un equipo: la primera entrega es `asignacion`, las siguientes `adicional`. Guarda el encabezado y
-   * luego los renglones (line_no 1..n); si los renglones fallan, intenta borrar el encabezado recién creado y lanza el
-   * error de la base.
+   * Entrega material a un equipo con la RPC public.assign_team_material (alm_06): encabezado y renglones en una sola
+   * transacción. La base decide el tipo (`asignacion` la primera vez, `adicional` después), pone recorded_by = auth.uid() y
+   * numera los renglones 1..n en el orden de `items`. Un error de la base no deja nada guardado y se lanza con su mensaje.
    * @param {{ teamId: string, receivedBy: string, movedOn: string, items: Array<{ materialId: string, quantity: number }> }} input
    * @returns {Promise<void>}
    */
   async assignMaterial({ teamId, receivedBy, movedOn, items }) {
-    const { data: prior, error: priorError } = await supabase
-      .from('team_material_movements')
-      .select('id')
-      .eq('to_team_id', teamId)
-      .eq('kind', 'asignacion')
-      .limit(1);
-    if (priorError) fail(priorError);
-
-    const { data: auth, error: authError } = await supabase.auth.getUser();
-    if (authError) fail(authError);
-
-    const { data: header, error: headerError } = await supabase
-      .from('team_material_movements')
-      .insert({
-        kind: prior?.length ? 'adicional' : 'asignacion',
-        to_team_id: teamId,
-        received_by_collaborator_id: receivedBy,
-        moved_on: movedOn,
-        recorded_by: auth?.user?.id ?? null,
-      })
-      .select('id')
-      .single();
-    if (headerError) fail(headerError);
-
-    const { error: itemsError } = await supabase.from('team_material_movement_items').insert(
-      items.map((it, i) => ({ movement_id: header.id, line_no: i + 1, material_id: it.materialId, quantity: it.quantity })),
-    );
-    if (itemsError) {
-      // Sin encabezado huérfano. Si el borrado tampoco procede, el error que importa es el de los renglones.
-      await supabase.from('team_material_movements').delete().eq('id', header.id);
-      fail(itemsError);
-    }
+    const { error } = await supabase.rpc('assign_team_material', {
+      p_team: teamId,
+      p_received_by: receivedBy,
+      p_moved_on: movedOn,
+      p_items: items.map((it) => ({ material_id: it.materialId, quantity: it.quantity })),
+    });
+    if (error) fail(error);
   },
 };
 

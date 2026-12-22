@@ -24,12 +24,13 @@ vi.mock('@/lib/supabase', () => {
     });
     return chain;
   };
-  return {
-    supabase: {
-      from: builder,
-      auth: { getUser: async () => ({ data: { user: { id: 'u-almacen' } }, error: null }) },
-    },
+  // RPC: se registra como la "tabla" `rpc:<nombre>` con sus argumentos.
+  const rpc = (name, args) => {
+    state.calls.push({ table: `rpc:${name}`, ops: [['rpc', name, args]] });
+    const r = state.responses[`rpc:${name}`];
+    return Promise.resolve(r ?? { data: null, error: null });
   };
+  return { supabase: { from: builder, rpc } };
 });
 
 const repo = getWarehouseRepository();
@@ -211,13 +212,28 @@ describe('listTeamMembers', () => {
 
 describe('listCatalog', () => {
   it('pide materiales activos con unidad, por código', async () => {
-    state.responses.materials = { data: [{ id: 'm1', code: 'RES', name: 'Resina', unit: 'kg' }], error: null };
+    state.responses.materials = { data: [{ id: 'm1', code: 'RES', name: 'Resina', unit: 'kg', equipment: [] }], error: null };
     const out = await repo.listCatalog();
     const [call] = callsOf('materials');
     expect(opsOf(call, 'eq')).toContainEqual(['eq', 'is_active', true]);
     expect(opsOf(call, 'not')).toContainEqual(['not', 'unit', 'is', null]);
     expect(opsOf(call, 'order')[0]).toEqual(['order', 'code']);
     expect(out).toEqual([{ id: 'm1', code: 'RES', name: 'Resina', unit: 'kg' }]);
+  });
+
+  it('excluye los materiales controlados por pieza (con renglones en equipment)', async () => {
+    state.responses.materials = {
+      data: [
+        { id: 'm1', code: 'EPP-001', name: 'Arnés', unit: 'pza', equipment: [{ id: 'e1' }] },
+        { id: 'm2', code: 'RES', name: 'Resina', unit: 'kg', equipment: [] },
+      ],
+      error: null,
+    };
+    const out = await repo.listCatalog();
+    const [call] = callsOf('materials');
+    expect(opsOf(call, 'select')[0][1]).toMatch(/equipment\(id\)/);
+    expect(opsOf(call, 'is')).toContainEqual(['is', 'equipment', null]);
+    expect(out).toEqual([{ id: 'm2', code: 'RES', name: 'Resina', unit: 'kg' }]);
   });
 });
 
@@ -228,61 +244,30 @@ describe('assignMaterial', () => {
     movedOn: '2026-12-22',
     items: [{ materialId: 'm1', quantity: 5 }, { materialId: 'm2', quantity: 2.5 }],
   };
-  const isInsert = (call) => opsOf(call, 'insert').length > 0;
-  const isDelete = (call) => opsOf(call, 'delete').length > 0;
-  /** Movimientos: la consulta de asignación previa responde `prior`; el insert devuelve el id del encabezado. */
-  const movements = (prior) => (call) => {
-    if (isInsert(call)) return { data: { id: 'mv1' }, error: null };
-    if (isDelete(call)) return { data: null, error: null };
-    return { data: prior, error: null };
-  };
-
-  beforeEach(() => {
-    state.responses.team_material_movement_items = { data: null, error: null };
-  });
-
-  it('sin asignación previa inserta kind asignacion con renglones 1..n', async () => {
-    state.responses.team_material_movements = movements([]);
-    await repo.assignMaterial(INPUT);
-    const [prior, header] = callsOf('team_material_movements');
-    expect(opsOf(prior, 'eq')).toEqual(expect.arrayContaining([['eq', 'to_team_id', 't1'], ['eq', 'kind', 'asignacion']]));
-    expect(opsOf(header, 'insert')[0][1]).toEqual({
-      kind: 'asignacion',
-      to_team_id: 't1',
-      received_by_collaborator_id: 'c1',
-      moved_on: '2026-12-22',
-      recorded_by: 'u-almacen',
+  it('llama a la RPC atómica con el equipo, quien recibe, la fecha y los renglones en orden', async () => {
+    state.responses['rpc:assign_team_material'] = { data: 'mv1', error: null };
+    await expect(repo.assignMaterial(INPUT)).resolves.toBeUndefined();
+    const calls = callsOf('rpc:assign_team_material');
+    expect(calls).toHaveLength(1);
+    expect(calls[0].ops[0][2]).toEqual({
+      p_team: 't1',
+      p_received_by: 'c1',
+      p_moved_on: '2026-12-22',
+      p_items: [{ material_id: 'm1', quantity: 5 }, { material_id: 'm2', quantity: 2.5 }],
     });
-    expect(opsOf(header, 'select')).toContainEqual(['select', 'id']);
-    expect(opsOf(header, 'single')).toHaveLength(1);
-    const [items] = callsOf('team_material_movement_items');
-    expect(opsOf(items, 'insert')[0][1]).toEqual([
-      { movement_id: 'mv1', line_no: 1, material_id: 'm1', quantity: 5 },
-      { movement_id: 'mv1', line_no: 2, material_id: 'm2', quantity: 2.5 },
-    ]);
   });
 
-  it('con una asignación previa inserta kind adicional', async () => {
-    state.responses.team_material_movements = movements([{ id: 'old' }]);
+  it('no escribe tablas desde el cliente (el tipo y los renglones los decide la base, en una transacción)', async () => {
     await repo.assignMaterial(INPUT);
-    const header = callsOf('team_material_movements').find(isInsert);
-    expect(opsOf(header, 'insert')[0][1].kind).toBe('adicional');
-  });
-
-  it('un error de la base al guardar el encabezado rechaza con su mensaje', async () => {
-    state.responses.team_material_movements = (call) => (isInsert(call)
-      ? { data: null, error: { message: 'Quien recibe o devuelve debe ser técnico de ese equipo' } }
-      : { data: [], error: null });
-    await expect(repo.assignMaterial(INPUT)).rejects.toThrow('Quien recibe o devuelve debe ser técnico de ese equipo');
+    expect(callsOf('team_material_movements')).toHaveLength(0);
     expect(callsOf('team_material_movement_items')).toHaveLength(0);
   });
 
-  it('si fallan los renglones borra el encabezado recién creado y rechaza con el mensaje de la base', async () => {
-    state.responses.team_material_movements = movements([]);
-    state.responses.team_material_movement_items = { data: null, error: { message: 'Un material sin unidad de control no se entrega (RN-ALM-02)' } };
+  it('un error de la base rechaza con su mensaje', async () => {
+    state.responses['rpc:assign_team_material'] = {
+      data: null,
+      error: { message: 'Un material sin unidad de control no se entrega (RN-ALM-02)' },
+    };
     await expect(repo.assignMaterial(INPUT)).rejects.toThrow('Un material sin unidad de control no se entrega (RN-ALM-02)');
-    const del = callsOf('team_material_movements').find(isDelete);
-    expect(del).toBeDefined();
-    expect(opsOf(del, 'eq')).toContainEqual(['eq', 'id', 'mv1']);
   });
 });
