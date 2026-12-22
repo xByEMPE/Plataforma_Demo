@@ -431,6 +431,13 @@ describe('ProjectWizardPage', () => {
       ['returnReason', 'workflowState'].forEach((k) => expect(fields).not.toHaveProperty(k));
     });
 
+    it('un motivo que no es devolución comercial (p. ej. pausa, flujo APROBADO) no muestra el aviso', async () => {
+      mocks.repo.getProjectDraft.mockResolvedValue({ ...EDIT_DRAFT, returnReason: 'clima', workflowState: 'APROBADO' });
+      renderEdit();
+      await screen.findByLabelText('Servicio');
+      expect(screen.queryByText(/Devuelto por comercial/)).toBeNull();
+    });
+
     it('sin motivo de devolución no muestra el aviso', async () => {
       renderEdit();
       await screen.findByLabelText('Servicio');

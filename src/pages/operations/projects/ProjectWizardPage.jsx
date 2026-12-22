@@ -180,9 +180,9 @@ const WizardScreen = ({ storageKey, initialDraft, project }) => {
           summary={summary}
           autosave={<AutosaveIndicator savedAt={savedAt} status={saveStatus} />}
         >
-          {editing && project.returnReason ? (
+          {editing && project.commercialReturn ? (
             <div role="status" className={NOTICE}>
-              {tx('Devuelto por comercial: {{motivo}}', { motivo: project.returnReason })}
+              {tx('Devuelto por comercial: {{motivo}}', { motivo: project.commercialReturn })}
             </div>
           ) : null}
           {editing && recovery === 'stale' ? (
@@ -238,10 +238,18 @@ const EditProjectWizard = () => {
   const { status, project, error } = state;
   if (status === 'ready') {
     // El motivo de devolución y el flujo no son parte del borrador (no se guardan ni cuentan en su huella).
-    const { status: projectStatus, code, returnReason, workflowState, ...draft } = project; // eslint-disable-line no-unused-vars
+    const { status: projectStatus, code, returnReason, workflowState, ...draft } = project;
+    // `return_reason` también guarda motivos de pausa, cancelación o rechazo: solo es devolución comercial en
+    // EN_PLANEACION (la misma condición con la que updateProject lo limpia).
+    const commercialReturn = workflowState === 'EN_PLANEACION' && returnReason ? returnReason : null;
     if (!isProjectLocked(projectStatus)) {
       return (
-        <WizardScreen key={id} storageKey={`project-wizard-edit:${id}`} initialDraft={draft} project={{ id, code, returnReason }} />
+        <WizardScreen
+          key={id}
+          storageKey={`project-wizard-edit:${id}`}
+          initialDraft={draft}
+          project={{ id, code, commercialReturn }}
+        />
       );
     }
   }
