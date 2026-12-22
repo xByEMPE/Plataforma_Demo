@@ -206,6 +206,31 @@ describe('listTeamBalances', () => {
   });
 });
 
+describe('listProjects', () => {
+  it('proyectos programados, en ejecución o pausados por código (filtro del Excel)', async () => {
+    state.responses.projects_backoffice = {
+      data: [
+        { id: 'p1', code: 'PE-162-26', name: 'Uno', status: 'en_ejecucion' },
+        { id: 'p9', code: 'PE-001-26', name: 'Viejo', status: 'finalizado' },
+        { id: 'p2', code: 'PE-100-26', name: 'Dos', status: 'programado' },
+      ],
+      error: null,
+    };
+    const out = await repo.listProjects();
+    const [call] = callsOf('projects_backoffice');
+    expect(opsOf(call, 'in')).toContainEqual(['in', 'status', ['programado', 'en_ejecucion', 'pausado']]);
+    expect(out).toEqual([
+      { id: 'p2', code: 'PE-100-26', name: 'Dos' },
+      { id: 'p1', code: 'PE-162-26', name: 'Uno' },
+    ]);
+  });
+
+  it('un error de la base lanza con su mensaje', async () => {
+    state.responses.projects_backoffice = { data: null, error: { message: 'boom' } };
+    await expect(repo.listProjects()).rejects.toThrow('boom');
+  });
+});
+
 describe('listTeamMembers', () => {
   it('devuelve los técnicos activos del equipo por nombre', async () => {
     state.responses.project_technicians = {

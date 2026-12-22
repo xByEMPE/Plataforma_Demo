@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
   repo: { listProjects: vi.fn(), getProjectProgress: vi.fn(), getProject: vi.fn(), decideCommercialApproval: vi.fn() },
   access: { listPending: vi.fn(), setStatus: vi.fn() },
   hse: { listPendingMonth: vi.fn() },
-  warehouse: { listTeamBalances: vi.fn(), listWeek: vi.fn(), listOveruse: vi.fn() },
+  warehouse: { listTeamBalances: vi.fn(), listWeek: vi.fn(), listOveruse: vi.fn(), listProjects: vi.fn() },
 }));
 vi.mock('@/data/repositories/warehouseRepository', () => ({ getWarehouseRepository: () => mocks.warehouse }));
 vi.mock('@/data/repositories/hseRepository', () => ({ getHseRepository: () => mocks.hse }));
@@ -54,6 +54,7 @@ beforeEach(() => {
   mocks.warehouse.listTeamBalances.mockReset().mockResolvedValue([]);
   mocks.warehouse.listWeek.mockReset().mockResolvedValue([]);
   mocks.warehouse.listOveruse.mockReset().mockResolvedValue([]);
+  mocks.warehouse.listProjects.mockReset().mockResolvedValue([]);
 });
 
 describe('MyPanelPage', () => {

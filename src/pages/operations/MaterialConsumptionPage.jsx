@@ -124,7 +124,7 @@ const MaterialConsumptionPage = () => {
   const totalRows = totals.map((t) => [t.materialCode, t.materialName, t.unit, t.total, t.repairs]);
   const detailRows = rows.map((r) => [
     formatIsoDate(r.recorded_on), r.iso_week, r.iso_year, r.repairer, r.wind_farm, r.turbine, r.damage_type, r.report_no,
-    r.material_code, r.quantity, r.unit, r.material_name, r.comment, r.lot_serial,
+    r.material_code, r.quantity, r.unit, r.material_name, r.comment, r.lot_serial, r.project_code, r.team_name,
   ]);
 
   return (

@@ -4,7 +4,7 @@ import { render, screen, fireEvent, within, waitFor } from '@testing-library/rea
 import '@/i18n/i18n';
 import WarehouseWeekSection from './WarehouseWeekSection';
 
-const mocks = vi.hoisted(() => ({ repo: { listWeek: vi.fn(), listOveruse: vi.fn() }, exportExcel: vi.fn() }));
+const mocks = vi.hoisted(() => ({ repo: { listWeek: vi.fn(), listOveruse: vi.fn(), listProjects: vi.fn() }, exportExcel: vi.fn() }));
 vi.mock('@/data/repositories/warehouseRepository', () => ({ getWarehouseRepository: () => mocks.repo }));
 vi.mock('@/lib/materialConsumption', () => ({ exportConsumptionExcel: mocks.exportExcel }));
 
@@ -18,6 +18,10 @@ const DATA = [
   },
   { projectId: 'p2', projectCode: 'PE-170-26', projectName: 'Reparación de borde', rows: [{ teamName: 'Equipo B', materialName: 'Gelcoat', unit: null, received: 1, sent: 1, consumed: 1 }] },
 ];
+const PROJECTS = [
+  { id: 'p1', code: 'PE-162-26', name: 'Supervisión P.E. PER I' },
+  { id: 'p2', code: 'PE-170-26', name: 'Reparación de borde' },
+];
 const ALERTS = [{ id: 'n1', body: 'RES: saldo -2 en Equipo demo', createdAt: '2026-12-22T10:00:00Z' }];
 
 beforeEach(() => {
@@ -26,6 +30,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date(2026, 11, 23, 10));
   mocks.repo.listWeek.mockReset().mockResolvedValue(DATA);
   mocks.repo.listOveruse.mockReset().mockResolvedValue(ALERTS);
+  mocks.repo.listProjects.mockReset().mockResolvedValue(PROJECTS);
   mocks.exportExcel.mockReset().mockResolvedValue(undefined);
 });
 afterEach(() => vi.useRealTimers());
@@ -36,7 +41,7 @@ describe('WarehouseWeekSection', () => {
     expect(await screen.findByRole('region', { name: /PE-162-26/ })).toBeInTheDocument();
     expect(mocks.repo.listWeek).toHaveBeenCalledWith('2026-12-21');
     expect(mocks.repo.listOveruse).toHaveBeenCalledWith('2026-12-21');
-    expect(screen.getByText('Semana 52 · 21–27 dic 2026')).toBeInTheDocument();
+    expect(screen.getByText('Semana 52 · 21–27 dic 2026', { selector: 'span' })).toBeInTheDocument();
   });
 
   it('tabla equipo, material, asignado en la semana y consumido por proyecto (sin recibido ni enviado)', async () => {
@@ -65,6 +70,57 @@ describe('WarehouseWeekSection', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Descargar Excel' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: 'Descargar Excel' }));
     await waitFor(() => expect(mocks.exportExcel).toHaveBeenLastCalledWith({ from: '2026-12-28', to: '2027-01-03', projectId: undefined }));
+  });
+
+  it('filtro de proyecto: «Todos los proyectos» y los activos; el elegido llega a la descarga', async () => {
+    render(<WarehouseWeekSection />);
+    await screen.findByRole('region', { name: /PE-162-26/ });
+    const select = screen.getByRole('combobox', { name: 'Proyecto' });
+    await waitFor(() => expect(within(select).getAllByRole('option')).toHaveLength(3));
+    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      'Todos los proyectos', 'PE-162-26 · Supervisión P.E. PER I', 'PE-170-26 · Reparación de borde',
+    ]);
+    expect(select).toHaveValue('');
+    fireEvent.change(select, { target: { value: 'p2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Descargar Excel' }));
+    await waitFor(() => expect(mocks.exportExcel).toHaveBeenCalledWith({ from: '2026-12-21', to: '2026-12-27', projectId: 'p2' }));
+  });
+
+  it('si no se pueden leer los proyectos queda «Todos los proyectos» y la descarga sigue', async () => {
+    mocks.repo.listProjects.mockRejectedValueOnce(new Error('boom'));
+    render(<WarehouseWeekSection />);
+    await screen.findByRole('region', { name: /PE-162-26/ });
+    const select = screen.getByRole('combobox', { name: 'Proyecto' });
+    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['Todos los proyectos']);
+    fireEvent.click(screen.getByRole('button', { name: 'Descargar Excel' }));
+    await waitFor(() => expect(mocks.exportExcel).toHaveBeenCalledWith({ from: '2026-12-21', to: '2026-12-27', projectId: undefined }));
+  });
+
+  it('«Hasta»: por defecto la misma semana, no ofrece semanas antes de «Desde» y la descarga cubre el rango', async () => {
+    render(<WarehouseWeekSection />);
+    await screen.findByRole('region', { name: /PE-162-26/ });
+    const until = screen.getByRole('combobox', { name: 'Hasta' });
+    expect(until).toHaveValue('2026-12-21');
+    const values = within(until).getAllByRole('option').map((o) => o.value);
+    expect(values[0]).toBe('2026-12-21');
+    expect(values.every((v) => v >= '2026-12-21')).toBe(true);
+    expect(within(until).getAllByRole('option')[1]).toHaveTextContent('Semana 53 · 28 dic – 3 ene 2027');
+    fireEvent.change(until, { target: { value: '2027-01-04' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Descargar Excel' }));
+    await waitFor(() => expect(mocks.exportExcel).toHaveBeenCalledWith({ from: '2026-12-21', to: '2027-01-10', projectId: undefined }));
+  });
+
+  it('si «Desde» pasa a «Hasta», «Hasta» se ajusta a «Desde»', async () => {
+    render(<WarehouseWeekSection />);
+    await screen.findByRole('region', { name: /PE-162-26/ });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Hasta' }), { target: { value: '2026-12-28' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Semana siguiente' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Semana siguiente' }));
+    await waitFor(() => expect(mocks.repo.listWeek).toHaveBeenLastCalledWith('2027-01-04'));
+    expect(screen.getByRole('combobox', { name: 'Hasta' })).toHaveValue('2027-01-04');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Descargar Excel' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Descargar Excel' }));
+    await waitFor(() => expect(mocks.exportExcel).toHaveBeenCalledWith({ from: '2027-01-04', to: '2027-01-10', projectId: undefined }));
   });
 
   it('mientras descarga el botón se deshabilita: doble clic = una sola descarga', async () => {
@@ -131,7 +187,7 @@ describe('WarehouseWeekSection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Semana siguiente' }));
     fireEvent.click(screen.getByRole('button', { name: 'Semana siguiente' }));
     await waitFor(() => expect(mocks.repo.listWeek).toHaveBeenLastCalledWith('2026-12-28'));
-    expect(await screen.findByText('Semana 53 · 28 dic – 3 ene 2027')).toBeInTheDocument();
+    expect(await screen.findByText('Semana 53 · 28 dic – 3 ene 2027', { selector: 'span' })).toBeInTheDocument();
   });
 
   it('sin filas: «Sin movimientos esta semana» con el selector visible y funcionando', async () => {
@@ -139,7 +195,7 @@ describe('WarehouseWeekSection', () => {
     mocks.repo.listOveruse.mockResolvedValue([]);
     render(<WarehouseWeekSection />);
     expect(await screen.findByText('Sin movimientos esta semana')).toBeInTheDocument();
-    expect(screen.getByText('Semana 52 · 21–27 dic 2026')).toBeInTheDocument();
+    expect(screen.getByText('Semana 52 · 21–27 dic 2026', { selector: 'span' })).toBeInTheDocument();
     mocks.repo.listWeek.mockResolvedValue(DATA);
     fireEvent.click(screen.getByRole('button', { name: 'Semana anterior' }));
     expect(await screen.findByRole('region', { name: /PE-162-26/ })).toBeInTheDocument();

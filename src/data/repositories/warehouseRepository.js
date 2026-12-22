@@ -174,6 +174,23 @@ const repository = {
   },
 
   /**
+   * Proyectos programados, en ejecución o pausados (filtro de proyecto del Excel de consumo), por código.
+   * @returns {Promise<Array<{ id: string, code: string, name: string }>>}
+   */
+  async listProjects() {
+    const { data, error } = await supabase
+      .from('projects_backoffice')
+      .select('id, code, name, status')
+      .in('status', BALANCE_STATUSES)
+      .order('code');
+    if (error) fail(error);
+    return (data ?? [])
+      .filter((p) => BALANCE_STATUSES.includes(p.status))
+      .sort((a, b) => String(a.code).localeCompare(String(b.code)))
+      .map((p) => ({ id: p.id, code: p.code, name: p.name }));
+  },
+
+  /**
    * Técnicos activos del equipo (quienes pueden recibir una asignación), por nombre.
    * @param {string} teamId
    * @returns {Promise<Array<{ collaboratorId: string, fullName: string }>>}

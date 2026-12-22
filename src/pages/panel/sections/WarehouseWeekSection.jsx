@@ -4,7 +4,7 @@ import { tx, dateLocale } from '@/i18n/tx';
 import { getWarehouseRepository } from '@/data/repositories/warehouseRepository';
 import { Download } from 'lucide-react';
 import { isoWeekStart, shiftWeek, isoWeekLabel } from '@/lib/isoWeek';
-import { BTN_BRAND_OUTLINE } from '@/lib/classes';
+import { BTN_BRAND_OUTLINE, INPUT } from '@/lib/classes';
 import BentoCard from '@/components/ui/BentoCard';
 import EmptyState from '@/components/ui/EmptyState';
 import PageState from '@/components/feedback/PageState';
@@ -23,16 +23,30 @@ const weekEnd = (weekStart) => {
   return `${sunday.getFullYear()}-${pad(sunday.getMonth() + 1)}-${pad(sunday.getDate())}`;
 };
 
+// «Hasta» ofrece la semana de «Desde» y las siguientes (medio año).
+const UNTIL_WEEKS = 26;
+/** `until` dentro de [start, start + UNTIL_WEEKS semanas]; sin valor, la misma semana. */
+const clampUntil = (until, start) => {
+  const last = shiftWeek(start, UNTIL_WEEKS);
+  if (!until || until < start) return start;
+  return until > last ? last : until;
+};
+
 /**
  * Almacén: control semanal de material por proyecto activo (asignado en la semana y consumido por equipo), con los
  * avisos de consumo mayor al saldo de la semana arriba, un selector de semana (la actual por defecto) y la descarga del
- * consumo de campo de esa semana en Excel (formato CONSUMO_REPARACION).
+ * consumo de campo en Excel (formato CONSUMO_REPARACION) desde la semana seleccionada hasta «Hasta», de todos los proyectos
+ * o de uno.
  */
 const WarehouseWeekSection = () => {
   useTranslation();
   const [weekStart, setWeekStart] = useState(() => isoWeekStart(new Date()));
+  const [untilWeek, setUntilWeek] = useState(null);
+  const [projectId, setProjectId] = useState('');
+  const [projectOptions, setProjectOptions] = useState([]);
   const [state, setState] = useState({ status: 'loading', projects: [], overuse: [], error: '' });
   const [download, setDownload] = useState({ busy: false, failed: false, error: '' });
+  const until = clampUntil(untilWeek, weekStart);
   // Candado síncrono: un doble clic no alcanza a ver el `busy` del primer clic.
   const downloading = useRef(false);
   const alive = useRef(true);
@@ -60,8 +74,19 @@ const WarehouseWeekSection = () => {
     return () => window.removeEventListener(WAREHOUSE_CHANGED, load);
   }, [load]);
 
+  // Proyectos para el filtro del Excel; si no se pueden leer, queda «Todos los proyectos».
+  useEffect(() => {
+    getWarehouseRepository()
+      .listProjects()
+      .then((list) => alive.current && setProjectOptions(list))
+      .catch(() => {});
+  }, []);
+
   const changeWeek = (delta) => {
-    setWeekStart((w) => shiftWeek(w, delta));
+    const next = shiftWeek(weekStart, delta);
+    setWeekStart(next);
+    // «Hasta» nunca queda antes de «Desde» (ni más allá de lo que ofrece la lista).
+    setUntilWeek((u) => (u === null ? u : clampUntil(u, next)));
     // El error de una descarga anterior era de otra semana.
     setDownload((d) => (d.failed ? { ...d, failed: false, error: '' } : d));
   };
@@ -73,7 +98,7 @@ const WarehouseWeekSection = () => {
     try {
       // Carga diferida: la librería de Excel solo se baja al descargar.
       const { exportConsumptionExcel } = await import('@/lib/materialConsumption');
-      await exportConsumptionExcel({ from: weekStart, to: weekEnd(weekStart), projectId: undefined });
+      await exportConsumptionExcel({ from: weekStart, to: weekEnd(until), projectId: projectId || undefined });
       if (alive.current) setDownload({ busy: false, failed: false, error: '' });
     } catch (e) {
       if (alive.current) setDownload({ busy: false, failed: true, error: e?.message || '' });
@@ -99,17 +124,41 @@ const WarehouseWeekSection = () => {
           <button type="button" className={NAV_BTN} aria-label={tx('Semana siguiente')} onClick={() => changeWeek(1)}>
             ›
           </button>
-          <button
-            type="button"
-            className={`${BTN_BRAND_OUTLINE} h-8 px-3 text-xs`}
-            disabled={download.busy}
-            aria-busy={download.busy || undefined}
-            onClick={downloadExcel}
-          >
-            <Download size={14} aria-hidden="true" />
-            {tx('Descargar Excel')}
-          </button>
         </div>
+      </div>
+      {/* Descarga del consumo de campo: desde la semana de arriba hasta «Hasta», de todos los proyectos o de uno. */}
+      <div className="flex flex-wrap items-end gap-2 border-b border-line-subtle px-4 py-3">
+        <div className="flex min-w-[12rem] flex-1 flex-col gap-1 sm:flex-none">
+          <label htmlFor="warehouse-week-project" className="text-xs font-medium text-ink-muted">
+            {tx('Proyecto')}
+          </label>
+          <select id="warehouse-week-project" className={`${INPUT} h-8 text-xs`} value={projectId} onChange={(e) => setProjectId(e.target.value)}>
+            <option value="">{tx('Todos los proyectos')}</option>
+            {projectOptions.map((p) => (
+              <option key={p.id} value={p.id}>{`${p.code} · ${p.name}`}</option>
+            ))}
+          </select>
+        </div>
+        <div className="flex min-w-[12rem] flex-1 flex-col gap-1 sm:flex-none">
+          <label htmlFor="warehouse-week-until" className="text-xs font-medium text-ink-muted">
+            {tx('Hasta')}
+          </label>
+          <select id="warehouse-week-until" className={`${INPUT} h-8 text-xs`} value={until} onChange={(e) => setUntilWeek(e.target.value)}>
+            {Array.from({ length: UNTIL_WEEKS + 1 }, (_, i) => shiftWeek(weekStart, i)).map((w) => (
+              <option key={w} value={w}>{isoWeekLabel(w)}</option>
+            ))}
+          </select>
+        </div>
+        <button
+          type="button"
+          className={`${BTN_BRAND_OUTLINE} h-8 px-3 text-xs`}
+          disabled={download.busy}
+          aria-busy={download.busy || undefined}
+          onClick={downloadExcel}
+        >
+          <Download size={14} aria-hidden="true" />
+          {tx('Descargar Excel')}
+        </button>
       </div>
       <div className="flex flex-col gap-4 p-4">
         {download.failed ? (

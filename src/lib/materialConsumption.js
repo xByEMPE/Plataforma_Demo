@@ -6,7 +6,8 @@ const PAGE_SIZE = 1000
 const SCALE = 10000
 const DATE_FORMAT = 'dd/mm/yyyy'
 
-// Formato de la hoja CONSUMO_REPARACION de Almacén (orden exacto).
+// Formato de la hoja CONSUMO_REPARACION de Almacén (orden exacto). Las 14 primeras son las de la hoja; Proyecto y Equipo van
+// al final para distinguir proyectos y equipos en un libro de varios proyectos sin mover las columnas de Almacén.
 export const DETAIL_COLUMNS = [
   'Fecha',
   'Semana',
@@ -22,6 +23,8 @@ export const DETAIL_COLUMNS = [
   'Descripcion',
   'Comentarios',
   'Lote/Serie',
+  'Proyecto',
+  'Equipo',
 ]
 
 export const TOTAL_COLUMNS = ['ID', 'Descripcion', 'Unidad', 'Total consumido', 'Reparaciones']
@@ -154,6 +157,9 @@ export function detailRow(r) {
     text(r.material_name),
     text(r.comment),
     text(r.lot_serial),
+    text(r.project_code),
+    // La vista ya da «Sin equipo» cuando el técnico no tiene equipo en el proyecto.
+    text(r.team_name),
   ]
 }
 

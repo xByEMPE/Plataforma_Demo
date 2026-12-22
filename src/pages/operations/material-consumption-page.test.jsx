@@ -58,6 +58,8 @@ describe('Consumo de materiales', () => {
     fireEvent.mouseDown(screen.getByRole('tab', { name: 'Detalle' }), { button: 0 });
     expect(await screen.findByRole('columnheader', { name: 'Lote/Serie' })).toBeInTheDocument();
     expect(screen.getByRole('columnheader', { name: 'Consumo Reparacion' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Proyecto' })).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Equipo' })).toBeInTheDocument();
   });
 
   it('el detalle muestra fechas dd/mm/yyyy y el export recibe las filas sin formatear', async () => {

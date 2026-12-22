@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
     assignMaterial: vi.fn(),
     listWeek: vi.fn(),
     listOveruse: vi.fn(),
+    listProjects: vi.fn(),
   },
 }));
 vi.mock('@/data/repositories/warehouseRepository', () => ({ getWarehouseRepository: () => mocks.repo }));
@@ -39,6 +40,7 @@ beforeEach(() => {
   mocks.repo.assignMaterial.mockReset().mockResolvedValue(undefined);
   mocks.repo.listWeek.mockReset().mockResolvedValue([]);
   mocks.repo.listOveruse.mockReset().mockResolvedValue([]);
+  mocks.repo.listProjects.mockReset().mockResolvedValue([]);
 });
 afterEach(() => vi.useRealTimers());
 

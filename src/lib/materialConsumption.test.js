@@ -31,6 +31,8 @@ const row = (over = {}) => ({
   iso_year: 2026,
   iso_week: 10,
   project_id: 'p1',
+  project_code: 'PE-0001-26',
+  team_name: 'Equipo demo',
   repairer: 'Ana',
   wind_farm: 'LA MESA',
   turbine: 'T01',
@@ -171,11 +173,24 @@ describe('fetchConsumptions', () => {
 })
 
 describe('DETAIL_COLUMNS y detailRow', () => {
-  it('encabezados exactos del formato CONSUMO_REPARACION', () => {
+  it('encabezados exactos del formato CONSUMO_REPARACION y, al final, Proyecto y Equipo', () => {
     expect(DETAIL_COLUMNS).toEqual([
+      'Fecha', 'Semana', 'Año', 'Reparador', 'Parque Eólico', 'Turbina', 'Tipo de Daño', 'N° Informe', 'ID',
+      'Consumo Reparacion', 'Unidad', 'Descripcion', 'Comentarios', 'Lote/Serie', 'Proyecto', 'Equipo',
+    ])
+  })
+
+  it('las 14 columnas de la hoja de Almacén no cambian de lugar', () => {
+    expect(DETAIL_COLUMNS.slice(0, 14)).toEqual([
       'Fecha', 'Semana', 'Año', 'Reparador', 'Parque Eólico', 'Turbina', 'Tipo de Daño', 'N° Informe', 'ID',
       'Consumo Reparacion', 'Unidad', 'Descripcion', 'Comentarios', 'Lote/Serie',
     ])
+  })
+
+  it('Proyecto es el código del proyecto y Equipo el de la vista («Sin equipo» si no hay)', () => {
+    const cells = detailRow(row({ project_code: 'PE-0002-26', team_name: 'Sin equipo' }))
+    expect(cells[DETAIL_COLUMNS.indexOf('Proyecto')]).toEqual({ value: 'PE-0002-26', type: String })
+    expect(cells[DETAIL_COLUMNS.indexOf('Equipo')]).toEqual({ value: 'Sin equipo', type: String })
   })
 
   it('detailRow sigue el orden de las columnas', () => {
@@ -186,7 +201,7 @@ describe('DETAIL_COLUMNS y detailRow', () => {
     expect([fecha.value.getFullYear(), fecha.value.getMonth(), fecha.value.getDate()]).toEqual([2026, 11, 31])
     expect(fecha.format).toBe('dd/mm/yyyy')
     expect(rest.map((c) => c.value)).toEqual([
-      53, 2026, 'Ana', 'LA MESA', 'T01', 'Grieta', 'R-1', 'MAT-027', 1.5, 'kg', 'Resina', 'ok', 'L1',
+      53, 2026, 'Ana', 'LA MESA', 'T01', 'Grieta', 'R-1', 'MAT-027', 1.5, 'kg', 'Resina', 'ok', 'L1', 'PE-0001-26', 'Equipo demo',
     ])
     expect(rest[0].type).toBe(Number)
     expect(rest[1].type).toBe(Number)
@@ -207,6 +222,18 @@ describe('exportConsumptionExcel', () => {
     const [data] = writeExcelFile.mock.calls[0]
     expect(data).toHaveLength(2)
     expect(writeExcelFile.toFile).toHaveBeenCalledWith('consumo-materiales-2026-12-21-a-2026-12-27.xlsx')
+  })
+
+  it('un rango de varias semanas y sin proyecto: todo el rango, todos los proyectos', async () => {
+    const fake = fakeSupabase([[row(), row({ project_code: 'PE-0002-26' })]])
+    clientRef.current = fake.client
+    await exportConsumptionExcel({ from: '2026-12-14', to: '2027-01-03', projectId: undefined })
+    expect(fake.calls.gte).toEqual([['recorded_on', '2026-12-14']])
+    expect(fake.calls.lte).toEqual([['recorded_on', '2027-01-03']])
+    expect(fake.calls.eq).toEqual([])
+    const [data] = writeExcelFile.mock.calls[0]
+    expect(data.slice(1).map((cells) => cells[DETAIL_COLUMNS.indexOf('Proyecto')].value)).toEqual(['PE-0001-26', 'PE-0002-26'])
+    expect(writeExcelFile.toFile).toHaveBeenCalledWith('consumo-materiales-2026-12-14-a-2027-01-03.xlsx')
   })
 
   it('sin filas escribe solo la fila de encabezados', async () => {
