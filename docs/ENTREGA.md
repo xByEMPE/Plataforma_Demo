@@ -68,7 +68,7 @@ docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -
 
 De la 18 a la 80 pasan todas salvo **19 y 20** (cuentan cuentas de prueba), **38** (falla los lunes) y **77** (T2 espera 844 filas en el respaldo `legacy_archive`, datos borrados el 21-dic). Son fallas conocidas, no regresiones. La 76 omite T3–T4b con un aviso (no hay segunda empresa cliente en el seed).
 
-Propuesta nueva = `supabase/proposals/<area>_NN_<tema>.sql` + `docker/local-db/tests/NN_<tema>.sql` (siguiente número: **81**). Se prueba en seco antes de aplicar:
+Propuesta nueva = `supabase/proposals/<area>_NN_<tema>.sql` + `docker/local-db/tests/NN_<tema>.sql` (siguiente número: **82**). Se prueba en seco antes de aplicar:
 
 ```
 (sed 's/^COMMIT;$/-- (en seco)/' supabase/proposals/X.sql; sed '' docker/local-db/tests/NN_X.sql) | docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f -
@@ -89,6 +89,7 @@ Origen: la solicitud de correcciones del usuario (Etapa 1 → 5).
 
 La etapa 1b entrega:
 - Cliente: lee solo las columnas permitidas de sus proyectos mediante vistas (propuesta per_11, prueba 78); sin estados ni datos internos.
+- Cliente, inspecciones de la plataforma anterior: lee la vista `client_inspections` sin nombres ni correos del personal y solo aerogeneradores aprobados con sus palas, capturas y hallazgos (propuesta per_12, prueba 81).
 - Palas: mapa con datos de inspección y visor LPS nuevo.
 - Comercial aprueba y rechaza proyectos de verdad (propuesta ops_05, prueba 79), con aviso al planner.
 - Paneles en Mi panel para gestor documental, HSE y hse_aux (pendientes del mes, propuesta hse_08, prueba 80), almacén (control semanal) y un panel neutro para los roles sin panel propio.
