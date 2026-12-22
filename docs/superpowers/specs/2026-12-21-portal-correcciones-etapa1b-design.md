@@ -27,6 +27,15 @@ Del usuario (21-dic): lo pedido por rol en su mensaje. Por omisión, aceptadas c
 4. Comercial, Rechazar = devolver a planeación con motivo (el proyecto no se cancela); el planner del proyecto recibe aviso en la campana. Aprobar = `workflow_state = 'APROBADO'` y `commercial_approved_at = now()`.
 5. Un rol sin panel propio ve un panel neutro, nunca el del cliente.
 
+Del usuario (22-dic), sobre las preguntas abiertas de la guía de entrega:
+
+6. Al editar un proyecto (también en ejecución) se pueden cambiar los técnicos (sección H).
+7. Se arranca desde cero: los datos de la plataforma anterior no se muestran y un proyecto no lleva el nombre del técnico ni del
+   equipo. La base de Docker ya se vació (21-dic); no hay nombres heredados que limpiar.
+8. El cliente no ve comentarios, motivos de rechazo ni ninguna actividad interna (supervisor, planners, calidad, HSE…). Se limita
+   en la base, no solo en pantalla (sección A, último punto).
+9. Se corrige en esta etapa que el asistente no llene la línea de servicio (sección I).
+
 ## Alcance
 
 ### A. Cliente en Proyectos
@@ -34,6 +43,11 @@ Del usuario (21-dic): lo pedido por rol en su mensaje. Por omisión, aceptadas c
 - Detalle del proyecto para el cliente: sin stepper ni etiqueta de estado. Secciones: Avance; Reparaciones (daños del proyecto que la base le deja ver: total y liberados); Informes aprobados por Calidad (lista de daños liberados con fecha y aerogenerador).
 - Portal de Reportes: sin `StatusTag` para el cliente.
 - «Reparaciones publicadas» deja de usar la maqueta para el cliente: lista los daños liberados de sus proyectos, agrupados por proyecto.
+- **Solo columnas permitidas (decisión 8).** El cliente deja de leer `projects_backoffice` y los daños completos: se le quitan sus
+  políticas SELECT directas y lee vistas con columnas permitidas. Proyecto: código, nombre, empresa, parque, servicio, fechas
+  plan/real y avance. Daño liberado: aerogenerador, pala, ubicación, tipo, fecha de liberación y fotos. Nunca: `comments`,
+  `return_reason`, `rejection_*`, `workflow_state`, responsables, notas de firmas o de revisión, ni bitácoras. La prueba SQL
+  comprueba, como el cliente, que esas columnas no le llegan por ningún camino (tabla, vista, embebido o RPC).
 
 ### B. Datos de inspección para Planner Palas, Coordinador Palas y Supervisor
 - Componente único de datos de inspección: mapa de aerogeneradores con su estado, y por aerogenerador el enlace al visor de daños y fotos (`/report-viewer`) en dron, o a la vista LPS nueva en LPS.
@@ -59,6 +73,16 @@ Del usuario (21-dic): lo pedido por rol en su mensaje. Por omisión, aceptadas c
 
 ### G. Panel neutro
 - `MyPanelPage` sin entrada para el rol muestra un panel neutro («Sin pendientes para tu rol») en lugar de `MapDashboard`.
+
+### H. Técnicos al editar un proyecto (decisión 6)
+- La edición permite agregar y quitar técnicos y moverlos de equipo, también con el proyecto en ejecución. Quitar guarda la fecha
+  de fin (como en la etapa 1); volver a agregar la limpia. Un proyecto concluido sigue en solo lectura.
+- El flujo de reemplazo de personal sigue existiendo para quien lo use; editar no lo exige.
+
+### I. Línea de servicio en el asistente (decisión 9)
+- El asistente guarda `service_line` (PALAS o MANTENIMIENTO) según la categoría del servicio elegido, para que el proyecto nuevo
+  aparezca a planners y supervisores de esa línea. La edición la recalcula si cambia el servicio.
+- El asistente no agrega el nombre del técnico ni del equipo al nombre del proyecto (decisión 7).
 
 ### Datos de prueba
 - Ampliar el seed ficticio para que cada panel tenga qué mostrar: registros HSE con huecos, estatus de acceso variados con fechas límite, movimientos de material en la semana, daños liberados para el cliente, y una inspección LPS con `lps_data`.
