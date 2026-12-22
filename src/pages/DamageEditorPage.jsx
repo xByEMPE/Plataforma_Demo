@@ -1,6 +1,6 @@
 import { tx, dateLocale } from "@/i18n/tx";
 import { supabase } from "@/lib/supabase";
-import { getProjectById, getProjectByName, listTurbinesByProject } from "./shared/data";
+import { listTurbinesByProject } from "./shared/data";
 import { listCapturesByBlade } from "./shared/data";
 import { getImageUrl, primeImageUrls } from "@/lib/storageUrls";
 import React, { useState, useRef, useEffect, useMemo } from "react";

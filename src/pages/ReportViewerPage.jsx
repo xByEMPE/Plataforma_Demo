@@ -50,7 +50,7 @@ import {
   insertFinding,
   insertFindingReturning,
 } from "./shared/data";
-import { updateTurbine, getProjectById, getTurbineByProjectAndName } from "./shared/data";
+import { updateTurbine, getTurbineByProjectAndName } from "./shared/data";
 import {
   getCaptureByStoragePath,
   listSectionCapturesWithBlade,

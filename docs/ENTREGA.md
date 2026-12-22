@@ -55,7 +55,7 @@ docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -
 ## 4. Pruebas
 
 ```
-npx vitest run          # 118 archivos, 1756 pruebas en verde al 22-dic
+npx vitest run          # 119 archivos, 1770 pruebas en verde al 22-dic
 npm run lint            # 0 errores
 npx vite build          # en Windows, `npm run build` no llega a vite (falla el `|| true` en cmd): correr vite build aparte
 ```
@@ -66,7 +66,14 @@ Pruebas de la base (cada archivo hace BEGIN…ROLLBACK, salvo la 16, que escribe
 docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < docker/local-db/tests/77_ops_04_acceso_y_marca_segun_modelo.sql
 ```
 
-De la 18 a la 80 pasan todas salvo **19 y 20** (cuentan cuentas de prueba), **38** (falla los lunes) y **77** (T2 espera 844 filas en el respaldo `legacy_archive`, datos borrados el 21-dic). Son fallas conocidas, no regresiones. La 76 omite T3–T4b con un aviso (no hay segunda empresa cliente en el seed).
+De la 18 a la 81 (corridas el 22-dic, ya aplicadas) pasan **42, 54, 71, 76, 78, 79, 80 y 81**; las otras 56 fallan por datos o cuentas que ya no están, no por regresiones (agrupadas por la causa de su primer error):
+
+- **Cuentas reales borradas el 22-dic** (kevin.eduardo, jose.santiago, fernando.vallejo, anny.martinez, prueba.nuevo, danyblasgomez, demo@vindgroup.com): 24–38, 40, 41, 43, 44, 46–51, 55–57, 59, 63–70, 72. Fallan porque esas cuentas se borraron de Docker el 22-dic (respaldo `norm_antes_borrar_usuarios_20261222.dump`); se pueden reapuntar a las cuentas ficticias (`<rol>@vindgroup.test`, `cliente0N@cliente.test`) si se quiere, como ya se hizo con la 54.
+- **Datos borrados o sustituidos el 21-dic** (respaldos de `legacy_archive` vacíos, 3 inspecciones, 2 daños, seed ficticio): 18, 21, 22, 23, 39, 45, 52, 53, 58, 60, 61, 62, 73, 74, 75, 77 (22, 39 y 61 también usan cuentas borradas).
+- **Cuentan cuentas de prueba**: 19, 20.
+- **Dependen de la fecha**: 38 falla además los lunes (hoy cae antes, por cuentas borradas).
+
+La 76 omite T3–T4b con un aviso (no hay segunda empresa cliente en el seed).
 
 Propuesta nueva = `supabase/proposals/<area>_NN_<tema>.sql` + `docker/local-db/tests/NN_<tema>.sql` (siguiente número: **82**). Se prueba en seco antes de aplicar:
 
