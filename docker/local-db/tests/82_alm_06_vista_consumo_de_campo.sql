@@ -4,7 +4,8 @@
 --     | docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f -
 -- Ya aplicada (por stdin):
 --   docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < docker/local-db/tests/82_alm_06_vista_consumo_de_campo.sql
--- Cuentas del seed ficticio: almacen@vindgroup.test (rol almacen, warehouse:read) y client@vindgroup.test (rol client).
+-- Cuentas del seed ficticio: almacen@vindgroup.test (rol almacen, warehouse:read/write), planner_palas@vindgroup.test (solo
+-- warehouse:read) y client@vindgroup.test (rol client). T7–T10 prueban public.assign_team_material (entrega atómica).
 -- Proyecto PE-0001-26 (f0f00000-…-000000000001), equipo d0d00000-…-000000000001 y su técnico 00000000-…-0000000000a1.
 -- Lo esperado (nombres de equipo, parque, turbina, tipo de daño, grupo) se calcula aparte, como postgres (sin RLS).
 -- Datos propios (ids 82820000-…): un daño en_proceso con N° de informe en PE-0001-26 (turbina y pala del daño del seed
@@ -191,6 +192,125 @@ RESET ROLE;
 DO $$ BEGIN
   ASSERT coalesce((SELECT value FROM public.business_parameters WHERE code = 'inventory_overdraw_blocked'), 0) = 0,
          'T6 business_parameters.inventory_overdraw_blocked no es 0';
+END $$;
+
+-- T7–T10 public.assign_team_material: entrega atómica -----------------------------------------------------------------------------
+-- Equipo d0d00000-…-000000000002 (sin movimientos en el seed) y su técnico activo 00000000-…-0000000000a2; dos materiales activos con
+-- unidad que no se controlan por pieza (sin equipment); un material propio sin unidad (82820000-…-0000000000e1).
+SELECT set_config('t.planner', (SELECT id::text FROM auth.users WHERE email = 'planner_palas@vindgroup.test'), true),
+       set_config('t.equipo2', 'd0d00000-0000-4000-8000-000000000002', true),
+       set_config('t.tec2', '00000000-0000-4000-8000-0000000000a2', true),
+       set_config('t.m_sin', '82820000-0000-4000-8000-0000000000e1', true);
+SELECT set_config('t.m1', (SELECT id::text FROM public.materials m WHERE m.is_active AND m.unit IS NOT NULL
+                             AND NOT EXISTS (SELECT 1 FROM public.equipment e WHERE e.material_id = m.id) ORDER BY code, id LIMIT 1), true),
+       set_config('t.m2', (SELECT id::text FROM public.materials m WHERE m.is_active AND m.unit IS NOT NULL
+                             AND NOT EXISTS (SELECT 1 FROM public.equipment e WHERE e.material_id = m.id) ORDER BY code, id OFFSET 1 LIMIT 1), true);
+INSERT INTO public.materials (id, category, name, code, unit)
+SELECT current_setting('t.m_sin')::uuid, m.category, 'Material sin unidad (prueba 82)', 'PRB-SIN-82820', NULL
+  FROM public.materials m WHERE m.id = current_setting('t.m1')::uuid;
+
+DO $$ BEGIN
+  ASSERT current_setting('t.planner') <> '', 'datos: falta la cuenta planner_palas@vindgroup.test (seed ficticio)';
+  ASSERT NOT EXISTS (SELECT 1 FROM public.user_roles ur JOIN public.role_permissions rp ON rp.role_key = ur.role_key
+                      WHERE ur.user_id = current_setting('t.planner')::uuid AND rp.module_code = 'warehouse' AND rp.action = 'write'),
+         'datos: planner_palas@vindgroup.test tiene warehouse:write';
+  ASSERT EXISTS (SELECT 1 FROM public.project_technicians WHERE team_id = current_setting('t.equipo2')::uuid
+                    AND collaborator_id = current_setting('t.tec2')::uuid AND is_active),
+         'datos: el técnico 00000000-…-0000000000a2 no está activo en el equipo d0d00000-…-000000000002';
+  ASSERT NOT EXISTS (SELECT 1 FROM public.team_material_movements WHERE to_team_id = current_setting('t.equipo2')::uuid),
+         'datos: el equipo d0d00000-…-000000000002 ya tiene movimientos';
+  ASSERT coalesce(current_setting('t.m1'), '') <> '' AND coalesce(current_setting('t.m2'), '') <> '',
+         'datos: faltan dos materiales activos con unidad y sin control por pieza';
+  ASSERT has_function_privilege('authenticated', 'public.assign_team_material(uuid, uuid, date, jsonb)', 'EXECUTE')
+     AND NOT has_function_privilege('anon', 'public.assign_team_material(uuid, uuid, date, jsonb)', 'EXECUTE')
+     AND NOT (SELECT prosecdef FROM pg_proc WHERE oid = 'public.assign_team_material(uuid, uuid, date, jsonb)'::regprocedure),
+         'T7 assign_team_material no es SECURITY INVOKER o la ejecuta alguien más que authenticated';
+END $$;
+
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.alm'), 'email', 'almacen@vindgroup.test',
+                                                          'role', 'authenticated')::text, true);
+SET LOCAL ROLE authenticated;
+
+-- T7 Almacén: la primera entrega es 'asignacion' con sus renglones 1..n; la segunda, 'adicional' ----------------------------------
+DO $$
+DECLARE v1 uuid; v2 uuid;
+BEGIN
+  v1 := public.assign_team_material(current_setting('t.equipo2')::uuid, current_setting('t.tec2')::uuid, current_date,
+          jsonb_build_array(jsonb_build_object('material_id', current_setting('t.m1'), 'quantity', 5),
+                            jsonb_build_object('material_id', current_setting('t.m2'), 'quantity', 2.5)));
+  ASSERT EXISTS (SELECT 1 FROM public.team_material_movements
+                  WHERE id = v1 AND kind = 'asignacion' AND to_team_id = current_setting('t.equipo2')::uuid AND from_team_id IS NULL
+                    AND received_by_collaborator_id = current_setting('t.tec2')::uuid AND moved_on = current_date
+                    AND recorded_by = current_setting('t.alm')::uuid),
+         'T7 la primera entrega no quedó como asignacion del equipo, con quien recibe y recorded_by = Almacén';
+  ASSERT (SELECT array_agg(array[line_no::text, material_id::text, quantity::text] ORDER BY line_no)
+            FROM public.team_material_movement_items WHERE movement_id = v1)
+       = ARRAY[ARRAY['1', current_setting('t.m1'), '5'], ARRAY['2', current_setting('t.m2'), '2.5']],
+         'T7 los renglones de la asignación no son 1 y 2 con sus materiales y cantidades';
+
+  v2 := public.assign_team_material(current_setting('t.equipo2')::uuid, current_setting('t.tec2')::uuid, current_date,
+          jsonb_build_array(jsonb_build_object('material_id', current_setting('t.m1'), 'quantity', 1)));
+  ASSERT (SELECT kind FROM public.team_material_movements WHERE id = v2) = 'adicional',
+         'T7 la segunda entrega al mismo equipo no quedó como adicional';
+  ASSERT (SELECT count(*) FROM public.team_material_movement_items WHERE movement_id = v2) = 1,
+         'T7 la entrega adicional no tiene su renglón';
+END $$;
+
+-- T8 renglones inválidos: error claro y NINGÚN encabezado nuevo (todo en una transacción) ------------------------------------------
+DO $$
+DECLARE
+  antes bigint := (SELECT count(*) FROM public.team_material_movements);
+  caso record;
+  msg text;
+BEGIN
+  FOR caso IN
+    SELECT * FROM (VALUES
+      ('vacío',        '[]'::jsonb, 'La asignación necesita al menos un material'),
+      ('cantidad 0',   jsonb_build_array(jsonb_build_object('material_id', current_setting('t.m1'), 'quantity', 0)),
+                       'Cada material necesita una cantidad mayor a 0'),
+      ('repetido',     jsonb_build_array(jsonb_build_object('material_id', current_setting('t.m1'), 'quantity', 1),
+                                         jsonb_build_object('material_id', current_setting('t.m1'), 'quantity', 2)),
+                       'Un material no se repite en la misma asignación'),
+      ('sin unidad',   jsonb_build_array(jsonb_build_object('material_id', current_setting('t.m1'), 'quantity', 1),
+                                         jsonb_build_object('material_id', current_setting('t.m_sin'), 'quantity', 1)),
+                       'Un material sin unidad de control no se entrega (RN-ALM-02)')
+    ) AS x(nombre, items, esperado)
+  LOOP
+    msg := NULL;
+    BEGIN
+      PERFORM public.assign_team_material(current_setting('t.equipo2')::uuid, current_setting('t.tec2')::uuid, current_date, caso.items);
+    EXCEPTION WHEN OTHERS THEN msg := SQLERRM;
+    END;
+    ASSERT msg = caso.esperado, format('T8 (%s) se esperaba «%s» y fue «%s»', caso.nombre, caso.esperado, coalesce(msg, 'sin error'));
+    ASSERT (SELECT count(*) FROM public.team_material_movements) = antes,
+           format('T8 (%s) quedó un encabezado sin renglones', caso.nombre);
+  END LOOP;
+END $$;
+RESET ROLE;
+
+-- T9 sin warehouse:write (planner_palas) no entrega; T10 el cliente tampoco --------------------------------------------------------
+DO $$
+DECLARE
+  cuenta record;
+  antes bigint;
+  estado text;
+BEGIN
+  FOR cuenta IN SELECT * FROM (VALUES ('T9', current_setting('t.planner'), 'planner_palas@vindgroup.test'),
+                                      ('T10', current_setting('t.cliente'), 'client@vindgroup.test')) AS x(prueba, sub, email)
+  LOOP
+    antes := (SELECT count(*) FROM public.team_material_movements);
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', cuenta.sub, 'email', cuenta.email, 'role', 'authenticated')::text, true);
+    estado := NULL;
+    BEGIN
+      SET LOCAL ROLE authenticated;
+      PERFORM public.assign_team_material(current_setting('t.equipo2')::uuid, current_setting('t.tec2')::uuid, current_date,
+                jsonb_build_array(jsonb_build_object('material_id', current_setting('t.m1'), 'quantity', 1)));
+    EXCEPTION WHEN OTHERS THEN estado := SQLSTATE;
+    END;
+    RESET ROLE;
+    ASSERT estado = '42501', format('%s %s entrega material a un equipo (SQLSTATE %s)', cuenta.prueba, cuenta.email, coalesce(estado, 'sin error'));
+    ASSERT (SELECT count(*) FROM public.team_material_movements) = antes, format('%s %s dejó un encabezado', cuenta.prueba, cuenta.email);
+  END LOOP;
 END $$;
 
 ROLLBACK;

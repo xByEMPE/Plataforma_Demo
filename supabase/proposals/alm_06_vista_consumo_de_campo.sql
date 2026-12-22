@@ -22,6 +22,14 @@
 --    - blade_category: grupo del material (material_groups.name, la «Categoría» del Excel); materials.blade_category si no tiene
 --      grupo (hoy blade_category está vacío en todos los materiales).
 -- 3) business_parameters.inventory_overdraw_blocked se queda en 0 (las existencias viven en ODOO): se comprueba, no se cambia.
+-- 4) public.assign_team_material(p_team, p_received_by, p_moved_on, p_items jsonb) RETURNS uuid (tarea 2): entrega material a un
+--    equipo en UNA transacción (encabezado + renglones). Desde el front eran dos inserts y, si los renglones fallaban, quedaba un
+--    encabezado sin renglones (authenticated no tiene DELETE en team_material_movements). SECURITY INVOKER: siguen valiendo la RLS
+--    (insertar exige warehouse:write) y los guardas private.guard_material_movement / guard_material_movement_item. Decide el tipo
+--    ('asignacion' si el equipo no tiene ninguna asignación previa, si no 'adicional'), recorded_by = auth.uid(), line_no 1..n en el
+--    orden de p_items ([{material_id, quantity}]). Valida: warehouse:write (42501 con mensaje claro; los guardas BEFORE corren
+--    antes que el WITH CHECK de la RLS), al menos un renglón, cantidades > 0, sin material repetido.
+--    Solo authenticated la ejecuta.
 -- Idempotente: se puede volver a correr completa (CREATE OR REPLACE).
 --
 -- Pruebas: docker/local-db/tests/82_alm_06_vista_consumo_de_campo.sql
@@ -89,6 +97,58 @@ ALTER VIEW public.repair_material_consumption_v OWNER TO postgres;
 REVOKE ALL ON public.repair_material_consumption_v FROM PUBLIC, anon, authenticated;
 GRANT SELECT ON public.repair_material_consumption_v TO authenticated;
 
+-- 4) Entrega atómica de material a un equipo ------------------------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.assign_team_material(p_team uuid, p_received_by uuid, p_moved_on date, p_items jsonb)
+RETURNS uuid
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path TO ''
+AS $$
+DECLARE
+  v_id uuid;
+  v_kind text;
+BEGIN
+  -- La RLS ya lo impide, pero los guardas BEFORE corren antes que su WITH CHECK y darían otro mensaje: se dice claro primero.
+  IF NOT (SELECT private.has_permission('warehouse', 'write')) THEN
+    RAISE EXCEPTION 'Solo Almacén entrega material a los equipos' USING ERRCODE = '42501';
+  END IF;
+  IF p_items IS NULL OR jsonb_typeof(p_items) <> 'array' OR jsonb_array_length(p_items) = 0 THEN
+    RAISE EXCEPTION 'La asignación necesita al menos un material' USING ERRCODE = '22023';
+  END IF;
+  IF EXISTS (SELECT 1 FROM jsonb_array_elements(p_items) e
+              WHERE jsonb_typeof(e) <> 'object' OR nullif(e->>'material_id', '') IS NULL) THEN
+    RAISE EXCEPTION 'Cada renglón de la asignación necesita un material' USING ERRCODE = '22023';
+  END IF;
+  IF EXISTS (SELECT 1 FROM jsonb_array_elements(p_items) e
+              WHERE (e->>'quantity') IS NULL OR (e->>'quantity')::numeric <= 0) THEN
+    RAISE EXCEPTION 'Cada material necesita una cantidad mayor a 0' USING ERRCODE = '22023';
+  END IF;
+  IF (SELECT count(DISTINCT (e->>'material_id')::uuid) FROM jsonb_array_elements(p_items) e) < jsonb_array_length(p_items) THEN
+    RAISE EXCEPTION 'Un material no se repite en la misma asignación' USING ERRCODE = '22023';
+  END IF;
+
+  -- Dos entregas simultáneas al mismo equipo no deben salir ambas como 'asignacion'.
+  PERFORM pg_advisory_xact_lock(hashtextextended('assign_team_material:' || p_team::text, 0));
+  v_kind := CASE WHEN EXISTS (SELECT 1 FROM public.team_material_movements
+                               WHERE to_team_id = p_team AND kind = 'asignacion')
+                 THEN 'adicional' ELSE 'asignacion' END;
+
+  INSERT INTO public.team_material_movements (kind, to_team_id, received_by_collaborator_id, moved_on, recorded_by)
+  VALUES (v_kind, p_team, p_received_by, p_moved_on, (SELECT auth.uid()))
+  RETURNING id INTO v_id;
+
+  INSERT INTO public.team_material_movement_items (movement_id, line_no, material_id, quantity)
+  SELECT v_id, e.n::smallint, (e.item->>'material_id')::uuid, (e.item->>'quantity')::numeric
+    FROM jsonb_array_elements(p_items) WITH ORDINALITY AS e(item, n)
+   ORDER BY e.n;
+
+  RETURN v_id;
+END $$;
+
+ALTER FUNCTION public.assign_team_material(uuid, uuid, date, jsonb) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.assign_team_material(uuid, uuid, date, jsonb) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.assign_team_material(uuid, uuid, date, jsonb) TO authenticated;
+
 -- 3) Seguros ------------------------------------------------------------------------------------------------------------------------
 DO $$ BEGIN
   ASSERT coalesce((SELECT value FROM public.business_parameters WHERE code = 'inventory_overdraw_blocked'), 0) = 0,
@@ -99,9 +159,15 @@ DO $$ BEGIN
   ASSERT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = 'repair_material_consumptions'
                     AND policyname = 'repair_material_consumptions_select' AND qual LIKE '%has_role(''client''::text)%'),
          'alm_06: la política repair_material_consumptions_select ya no excluye al cliente (per_11)';
+  ASSERT NOT (SELECT prosecdef FROM pg_proc WHERE oid = 'public.assign_team_material(uuid, uuid, date, jsonb)'::regprocedure),
+         'alm_06: assign_team_material debe ser SECURITY INVOKER (la RLS y los guardas aplican al que la llama)';
+  ASSERT has_function_privilege('authenticated', 'public.assign_team_material(uuid, uuid, date, jsonb)', 'EXECUTE')
+     AND NOT has_function_privilege('anon', 'public.assign_team_material(uuid, uuid, date, jsonb)', 'EXECUTE'),
+         'alm_06: assign_team_material debe ejecutarla solo authenticated';
 END $$;
 
 COMMIT;
 
--- Reversa (solo Docker): DROP VIEW public.repair_material_consumption_v; DROP FUNCTION private.consumption_damage_label(uuid);
+-- Reversa (solo Docker): DROP FUNCTION public.assign_team_material(uuid, uuid, date, jsonb);
+-- DROP VIEW public.repair_material_consumption_v; DROP FUNCTION private.consumption_damage_label(uuid);
 -- Antes de revertir en la base, revertir también el front de Almacén (T2 de la etapa 2), que lee la vista.
