@@ -8,9 +8,10 @@
 -- supervisor@vindgroup.test; proyectos PE-0001-26..PE-0006-26 (ids f0f00000-0000-4000-8000-00000000000N).
 -- Lo esperado se calcula aparte, como postgres (sin RLS), para no depender de cuántos daños o proyectos tenga el seed.
 -- Datos propios (ids 78780000-…): en PE-0001-26 un daño finalizado con firma de calidad (liberado), otro en_proceso y otro
--- liberado pero archivado; una
--- empresa ajena con un proyecto y un daño liberado; una turbina y un parque en las tablas puente de PE-0001-26; el supervisor
--- entra a un equipo de PE-0001-26 (su rol no lee reparaciones si no es del equipo).
+-- liberado pero archivado; del daño liberado, una fila en cada tabla de reparación (procesos, materiales, consumo, avance diario,
+-- secciones) y tres fotos de la app (una válida, una rechazada) más una del daño en_proceso; una empresa ajena con un proyecto y
+-- un daño liberado; una turbina y un parque en las tablas puente de PE-0001-26; el supervisor entra a un equipo de PE-0001-26
+-- (su rol no lee reparaciones si no es del equipo).
 
 BEGIN;
 
@@ -31,7 +32,10 @@ SELECT set_config('t.turbina', (SELECT wt.id::text FROM public.wind_turbines wt 
        set_config('t.lugar', (SELECT min(id)::text FROM public.repair_locations), true),
        set_config('t.tipo', (SELECT id::text FROM public.repair_damage_types ORDER BY name, id LIMIT 1), true),
        set_config('t.sup_colab', (SELECT c.id::text FROM public.collaborators c
-                                   WHERE c.user_id = current_setting('t.sup')::uuid ORDER BY c.id LIMIT 1), true);
+                                   WHERE c.user_id = current_setting('t.sup')::uuid ORDER BY c.id LIMIT 1), true),
+       set_config('t.proceso', (SELECT min(id)::text FROM public.repair_processes), true),
+       set_config('t.tipo_foto', (SELECT min(id)::text FROM public.repair_photo_types), true),
+       set_config('t.material', (SELECT id::text FROM public.materials ORDER BY id LIMIT 1), true);
 
 DO $$ BEGIN
   ASSERT current_setting('t.cliente') <> '', 'datos: falta la cuenta client@vindgroup.test (seed ficticio)';
@@ -41,6 +45,8 @@ DO $$ BEGIN
          'datos: PE-0001-26 no existe o no tiene empresa, parque o servicio';
   ASSERT current_setting('t.turbina') <> '' AND current_setting('t.lugar') <> '' AND current_setting('t.tipo') <> '',
          'datos: faltan turbinas en el parque de PE-0001-26 o catálogos de ubicación/tipo de daño';
+  ASSERT current_setting('t.proceso') <> '' AND current_setting('t.tipo_foto') <> '' AND current_setting('t.material') <> '',
+         'datos: faltan catálogos de procesos, tipos de foto o materiales';
   ASSERT EXISTS (SELECT 1 FROM public.company_contacts WHERE user_id = current_setting('t.cliente')::uuid AND is_active
                     AND company_id = current_setting('t.acciona')::uuid),
          'datos: client@vindgroup.test no es contacto activo de la empresa de PE-0001-26';
@@ -73,6 +79,49 @@ INSERT INTO public.project_teams (id, project_id, name)
 VALUES ('78780000-0000-4000-8000-0000000000e1', current_setting('t.p1')::uuid, 'Equipo prueba 78');
 INSERT INTO public.project_technicians (project_id, collaborator_id, team_id)
 VALUES (current_setting('t.p1')::uuid, current_setting('t.sup_colab')::uuid, '78780000-0000-4000-8000-0000000000e1');
+-- Hijos del daño liberado: antes de per_11 el cliente los leía por visible_damage_ids() (read_published + liberado)
+INSERT INTO public.repair_process_runs (damage_id, process_id, comments, quality_comments)
+VALUES (current_setting('t.dano_lib')::uuid, current_setting('t.proceso')::smallint, 'interno', 'interno');
+INSERT INTO public.repair_material_usage (damage_id, material_id, quantity)
+VALUES (current_setting('t.dano_lib')::uuid, current_setting('t.material')::uuid, '1');
+INSERT INTO public.daily_reports (id, project_id, team_id, report_date, flow, status, planned_minutes, technician_count,
+                                  is_non_working_day, opened_by, opened_at)
+VALUES ('78780000-0000-4000-8000-0000000000e2', current_setting('t.p1')::uuid, '78780000-0000-4000-8000-0000000000e1', current_date,
+        'REPARACION_PALAS', 'CLOSED', 0, 1, false, current_setting('t.sup_colab')::uuid, now());
+INSERT INTO public.repair_material_consumptions (id, project_id, turbine_id, damage_id, material_id, quantity, unit, comment, recorded_by,
+                                                 recorded_at)
+VALUES (gen_random_uuid(), current_setting('t.p1')::uuid, current_setting('t.turbina')::uuid, current_setting('t.dano_lib')::uuid,
+        current_setting('t.material')::uuid, 1, 'pza', 'interno', current_setting('t.sup_colab')::uuid, now());
+INSERT INTO public.damage_day_progress (id, project_id, turbine_id, damage_id, report_id, report_date, done_count_at_close, state, comment,
+                                        recorded_by, recorded_at)
+VALUES (gen_random_uuid(), current_setting('t.p1')::uuid, current_setting('t.turbina')::uuid, current_setting('t.dano_lib')::uuid,
+        '78780000-0000-4000-8000-0000000000e2', current_date, 1, 'CONCLUIDO', 'interno', current_setting('t.sup_colab')::uuid, now());
+INSERT INTO public.process_runs (id, damage_id, process_id, status, params, quality_comment)
+VALUES (gen_random_uuid(), current_setting('t.dano_lib')::uuid, current_setting('t.proceso')::smallint, 'APROBADO', '{}', 'interno');
+INSERT INTO public.repair_damage_sections (damage_id, section_code, status, comment)
+VALUES (current_setting('t.dano_lib')::uuid, 'S1', 3, 'interno');
+INSERT INTO public.photos (id, context, project_id, damage_id, process_id, photo_type_id, taken_by, captured_at, capture_elapsed_ms,
+                           storage_path, sha256, width_px, height_px, size_bytes, watermark_applied, watermark_text, review_status,
+                           rejection_comment, comment)
+SELECT x.id, 'REPAIR', current_setting('t.p1')::uuid, x.dano, current_setting('t.proceso')::smallint,
+       current_setting('t.tipo_foto')::smallint, current_setting('t.sup_colab')::uuid, now(), 0, x.ruta, repeat(x.h, 64), 1, 1, 1,
+       true, 'marca', x.revision, x.rechazo, 'comentario interno'
+  FROM (VALUES ('78780000-0000-4000-8000-0000000000f1'::uuid, current_setting('t.dano_lib')::uuid,  'prueba-78/lib.jpg',  'a',
+                'APPROVED', NULL),
+               ('78780000-0000-4000-8000-0000000000f2'::uuid, current_setting('t.dano_lib')::uuid,  'prueba-78/rech.jpg', 'b',
+                'REJECTED', 'rechazo interno'),
+               ('78780000-0000-4000-8000-0000000000f3'::uuid, current_setting('t.dano_proc')::uuid, 'prueba-78/proc.jpg', 'c',
+                'PENDING', NULL)) AS x(id, dano, ruta, h, revision, rechazo);
+
+DO $$
+DECLARE tabla text; n bigint;
+BEGIN
+  FOREACH tabla IN ARRAY ARRAY['repair_damage_signoffs', 'repair_process_runs', 'repair_material_usage', 'repair_material_consumptions',
+                               'damage_day_progress', 'process_runs', 'repair_damage_sections', 'photos'] LOOP
+    EXECUTE format('SELECT count(*) FROM public.%I WHERE damage_id = %L', tabla, current_setting('t.dano_lib')) INTO n;
+    ASSERT n > 0, format('datos: no hay fila de %s del daño liberado', tabla);
+  END LOOP;
+END $$;
 
 -- Esperados, como postgres --------------------------------------------------------------------------------------------------------
 SELECT set_config('t.proy_cli', (SELECT array_agg(p.id ORDER BY p.id)::text FROM public.projects_backoffice p
@@ -98,7 +147,8 @@ END $$;
 DO $$
 DECLARE prohibidas text[] := ARRAY['comments', 'return_reason', 'rejection_code', 'rejection_phase', 'rejection_detail',
                                    'workflow_state', 'supervisor_id', 'planner_id', 'coordinator_id', 'section_comments',
-                                   'quality_control'];
+                                   'quality_control', 'comment', 'rejection_comment', 'review_status', 'reviewed_by', 'reviewed_at',
+                                   'taken_by', 'watermark_text', 'gps_lat', 'gps_lon', 'quality_comment', 'quality_comments'];
         v text;
 BEGIN
   ASSERT (SELECT array_agg(column_name::text ORDER BY ordinal_position) FROM information_schema.columns
@@ -110,11 +160,16 @@ BEGIN
            WHERE table_schema = 'public' AND table_name = 'client_released_damages')
        = ARRAY['id', 'project_id', 'turbine_name', 'blade_position', 'location_code', 'damage_type', 'released_at'],
          'T1 las columnas de client_released_damages no son las permitidas';
+  ASSERT (SELECT array_agg(column_name::text ORDER BY ordinal_position) FROM information_schema.columns
+           WHERE table_schema = 'public' AND table_name = 'client_damage_photos')
+       = ARRAY['id', 'damage_id', 'storage_path', 'photo_type', 'captured_at'],
+         'T1 las columnas de client_damage_photos no son las permitidas';
   ASSERT NOT EXISTS (SELECT 1 FROM information_schema.columns
-                      WHERE table_schema = 'public' AND table_name IN ('client_projects', 'client_released_damages')
+                      WHERE table_schema = 'public'
+                        AND table_name IN ('client_projects', 'client_released_damages', 'client_damage_photos')
                         AND column_name = ANY (prohibidas)),
          'T1 una vista del cliente expone una columna interna';
-  FOREACH v IN ARRAY ARRAY['public.client_projects', 'public.client_released_damages'] LOOP
+  FOREACH v IN ARRAY ARRAY['public.client_projects', 'public.client_released_damages', 'public.client_damage_photos'] LOOP
     ASSERT (SELECT c.relowner::regrole::text FROM pg_class c WHERE c.oid = v::regclass) = 'postgres', format('T1 %s no es de postgres', v);
     ASSERT (SELECT 'security_barrier=true' = ANY (c.reloptions) FROM pg_class c WHERE c.oid = v::regclass),
            format('T1 %s no es security_barrier', v);
@@ -154,15 +209,27 @@ BEGIN
          'T2 el cliente ve un daño liberado pero archivado';
   ASSERT NOT EXISTS (SELECT 1 FROM public.client_released_damages WHERE project_id <> ALL (current_setting('t.proy_cli')::uuid[])),
          'T2 client_released_damages da daños de proyectos que no son del cliente';
+  -- fotos: la válida del daño liberado sí; la rechazada y la del daño en_proceso no
+  ASSERT (SELECT coalesce(array_agg(id ORDER BY id), '{}') FROM public.client_damage_photos
+           WHERE damage_id IN (current_setting('t.dano_lib')::uuid, current_setting('t.dano_proc')::uuid))
+       = ARRAY['78780000-0000-4000-8000-0000000000f1'::uuid],
+         'T2 client_damage_photos no da solo la foto válida del daño liberado';
+  ASSERT EXISTS (SELECT 1 FROM public.client_damage_photos
+                  WHERE id = '78780000-0000-4000-8000-0000000000f1' AND damage_id = current_setting('t.dano_lib')::uuid
+                    AND storage_path = 'prueba-78/lib.jpg' AND photo_type IS NOT NULL AND captured_at IS NOT NULL),
+         'T2 la foto del daño liberado sale incompleta';
+  ASSERT NOT EXISTS (SELECT 1 FROM public.client_damage_photos
+                      WHERE damage_id NOT IN (SELECT id FROM public.client_released_damages)),
+         'T2 client_damage_photos da fotos de daños que el cliente no tiene liberados';
 END $$;
 
--- T3 el cliente ya no lee las tablas internas directamente ------------------------------------------------------------------------
+-- T3 el cliente ya no lee las tablas internas directamente (todas tienen al menos una fila del daño liberado, que antes leía) ---
 DO $$
 DECLARE tabla text; n bigint;
 BEGIN
   FOREACH tabla IN ARRAY ARRAY['projects_backoffice', 'repair_damages', 'repair_damage_signoffs', 'repair_process_runs',
                                'repair_material_usage', 'repair_material_consumptions', 'damage_day_progress', 'process_runs',
-                               'repair_damage_sections'] LOOP
+                               'repair_damage_sections', 'photos'] LOOP
     EXECUTE format('SELECT count(*) FROM public.%I', tabla) INTO n;
     ASSERT n = 0, format('T3 el cliente lee %s filas de %s', n, tabla);
   END LOOP;
@@ -205,7 +272,12 @@ DO $$ BEGIN
   ASSERT (SELECT count(*) FROM public.repair_damages) > 0, 'T6 el supervisor dejó de leer repair_damages';
   ASSERT EXISTS (SELECT 1 FROM public.repair_damage_signoffs WHERE damage_id = current_setting('t.dano_lib')::uuid),
          'T6 el supervisor dejó de leer repair_damage_signoffs';
-  ASSERT NOT EXISTS (SELECT 1 FROM public.client_projects) AND NOT EXISTS (SELECT 1 FROM public.client_released_damages),
+  ASSERT EXISTS (SELECT 1 FROM public.damage_day_progress WHERE damage_id = current_setting('t.dano_lib')::uuid),
+         'T6 el supervisor dejó de leer damage_day_progress';
+  ASSERT EXISTS (SELECT 1 FROM public.photos WHERE id = '78780000-0000-4000-8000-0000000000f2'),
+         'T6 el supervisor dejó de leer photos (con su comentario de rechazo)';
+  ASSERT NOT EXISTS (SELECT 1 FROM public.client_projects) AND NOT EXISTS (SELECT 1 FROM public.client_released_damages)
+     AND NOT EXISTS (SELECT 1 FROM public.client_damage_photos),
          'T6 las vistas del cliente dan filas a quien no es cliente';
 END $$;
 RESET ROLE;

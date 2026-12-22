@@ -11,10 +11,13 @@
 --    criterio que el CTE «cliente» de private.visible_project_ids(), per_10). private.client_project_refs(): empresa, parque y
 --    servicio de esos proyectos, para las políticas de catálogos (SECURITY DEFINER: no pasan por la RLS de projects_backoffice).
 -- 2) Vistas del cliente con columnas permitidas (dueño postgres, security_barrier; filtran ellas mismas por cliente):
---    public.client_projects y public.client_released_damages (solo daños liberados, private.repair_released, y no archivados).
+--    public.client_projects, public.client_released_damages (solo daños liberados, private.repair_released, y no archivados) y
+--    public.client_damage_photos (fotos de la app, tabla photos, de esos daños liberados; sin comentarios ni revisión).
 -- 3) El cliente deja de leer directamente projects_backoffice y las tablas de reparación (repair_damages, firmas, procesos,
---    materiales, consumos, avance diario, secciones): a la condición vigente de cada política SELECT (copiada de pg_policies el
---    2026-12-22, sin quitar ramas) se le añade AND NOT private.has_role('client'). Las fotos no cambian.
+--    materiales, consumos, avance diario, secciones) y photos (trae comment, rejection_comment, review_status, reviewed_by): a la
+--    condición vigente de cada política SELECT (copiada de pg_policies el 2026-12-22, sin quitar ramas) se le añade
+--    AND NOT private.has_role('client'). repair_photos, repair_damage_photos y repair_blade_photos no tienen columnas de
+--    comentarios o revisión y no cambian (decisión 8 de la spec, revisada el 22-dic).
 -- 4) companies/services/farms_select_client leen de private.client_project_refs() (si no, quedan vacías al perder el cliente
 --    la lectura directa de projects_backoffice).
 -- 5) public.project_repair_progress(uuid[]) ya filtra por private.visible_project_ids() (SECURITY DEFINER): no cambia; se
@@ -73,10 +76,24 @@ SELECT d.id, d.project_id,
  WHERE (SELECT private.has_role('client')) AND d.project_id IN (SELECT private.client_project_ids())
    AND NOT d.is_archived AND private.repair_released(d.id);
 
+-- Fotos de la app (photos) de los daños liberados: sin comment, rejection_comment, revisión, autor, GPS ni marca de agua; fuera
+-- las inactivas y las rechazadas por Calidad.
+CREATE OR REPLACE VIEW public.client_damage_photos WITH (security_barrier = true) AS
+SELECT ph.id, ph.damage_id, ph.storage_path,
+       pt.name AS photo_type,
+       ph.captured_at
+  FROM public.photos ph
+  JOIN public.repair_damages d ON d.id = ph.damage_id
+  LEFT JOIN public.repair_photo_types pt ON pt.id = ph.photo_type_id
+ WHERE (SELECT private.has_role('client')) AND d.project_id IN (SELECT private.client_project_ids())
+   AND NOT d.is_archived AND private.repair_released(d.id)
+   AND coalesce(ph.is_active, true) AND ph.review_status IS DISTINCT FROM 'REJECTED';
+
 ALTER VIEW public.client_projects OWNER TO postgres;
 ALTER VIEW public.client_released_damages OWNER TO postgres;
-REVOKE ALL ON public.client_projects, public.client_released_damages FROM PUBLIC, anon, authenticated;
-GRANT SELECT ON public.client_projects, public.client_released_damages TO authenticated;
+ALTER VIEW public.client_damage_photos OWNER TO postgres;
+REVOKE ALL ON public.client_projects, public.client_released_damages, public.client_damage_photos FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.client_projects, public.client_released_damages, public.client_damage_photos TO authenticated;
 
 -- 3) El cliente no lee directamente las tablas internas -------------------------------------------------------------------------
 -- Condición vigente (pg_policies, 2026-12-22) + AND NOT has_role('client'). Todas son PERMISSIVE, FOR SELECT, TO authenticated.
@@ -121,6 +138,14 @@ DROP POLICY IF EXISTS "repair_damage_sections_select" ON public.repair_damage_se
 CREATE POLICY "repair_damage_sections_select" ON public.repair_damage_sections FOR SELECT TO authenticated
   USING ((damage_id IN (SELECT private.visible_damage_ids())) AND NOT (SELECT private.has_role('client')));
 
+DROP POLICY IF EXISTS "photos_select" ON public.photos;
+CREATE POLICY "photos_select" ON public.photos FOR SELECT TO authenticated
+  USING ((private.is_project_team_member(project_id)
+          OR ((damage_id IS NOT NULL) AND (damage_id IN (SELECT private.visible_damage_ids())))
+          OR ((report_id IS NOT NULL) AND (report_id IN (SELECT private.visible_daily_report_ids())))
+          OR ((damage_id IS NULL) AND (report_id IS NULL) AND (project_id IN (SELECT private.repair_project_ids()))))
+         AND NOT (SELECT private.has_role('client')));
+
 -- 4) Catálogos del cliente sin pasar por la RLS de projects_backoffice --------------------------------------------------------
 DROP POLICY IF EXISTS "companies_select_client" ON public.companies;
 CREATE POLICY "companies_select_client" ON public.companies FOR SELECT TO authenticated
@@ -144,7 +169,7 @@ END $$;
 
 COMMIT;
 
--- Reversa (solo Docker): DROP VIEW public.client_released_damages, public.client_projects; volver a crear las 9 políticas
--- SELECT del punto 3 sin «AND NOT (SELECT private.has_role('client'))»; volver a crear companies/services/farms_select_client
+-- Reversa (solo Docker): DROP VIEW public.client_damage_photos, public.client_released_damages, public.client_projects; volver a
+-- crear las 10 políticas SELECT del punto 3 (las 9 de reparación y photos_select) sin «AND NOT (SELECT private.has_role('client'))»; volver a crear companies/services/farms_select_client
 -- como en per_10 (subconsulta a projects_backoffice con visible_project_ids()); DROP FUNCTION private.client_project_refs(),
 -- private.client_project_ids().
