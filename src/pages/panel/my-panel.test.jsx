@@ -175,9 +175,15 @@ describe('MyPanelPage', () => {
     }
   });
 
-  it('sin rol efectivo (sin panel definido) muestra el panel actual, sin romper', async () => {
-    setup(null);
-    expect(await screen.findByText('mapa de proyectos actual')).toBeInTheDocument();
+  it('dirección y sin rol efectivo: panel neutro «Sin pendientes para tu rol» con título Mi panel, sin montar el mapa', async () => {
+    for (const role of ['direccion', null]) {
+      const { unmount } = setup(role);
+      expect(await screen.findByRole('heading', { level: 1, name: 'Mi panel' })).toBeInTheDocument();
+      expect(screen.getByText('Sin pendientes para tu rol')).toBeInTheDocument();
+      expect(screen.queryByText('mapa de proyectos actual')).toBeNull();
+      expect(screen.queryByRole('tab')).toBeNull();
+      unmount();
+    }
   });
 
   it('mientras se resuelve el rol muestra un skeleton', () => {

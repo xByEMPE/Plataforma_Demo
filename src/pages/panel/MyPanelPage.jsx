@@ -10,6 +10,7 @@ import Skeleton from '@/components/feedback/Skeleton';
 import { PANEL_BY_ROLE, isMonday } from './panelSections';
 import { SECTIONS } from './sectionRegistry';
 import { useToday } from './useToday';
+import NeutralPanel from './sections/NeutralPanel';
 
 // El panel de siempre (mapa de parques y resumen de proyectos): solo se carga al abrir su pestaña.
 const MapDashboard = lazy(() => import('@/pages/DashboardPage'));
@@ -28,7 +29,7 @@ const TI_ROLES = ['ti_lead', 'ti_dev'];
 
 /**
  * Mi panel (`/`): el contenido definido para el rol, con «Requiere tu atención» primero y después el seguimiento.
- * Solo TI tiene además una pestaña con el panel de siempre (mapa de proyectos). Un rol sin panel definido ve ese panel.
+ * Solo TI tiene además una pestaña con el panel de siempre (mapa de proyectos). Un rol sin panel definido ve un panel neutro.
  */
 const MyPanelPage = () => {
   useTranslation();
@@ -47,9 +48,10 @@ const MyPanelPage = () => {
   const config = PANEL_BY_ROLE[effectiveRoleKey];
   if (!config) {
     return (
-      <Suspense fallback={<MapFallback />}>
-        <MapDashboard />
-      </Suspense>
+      <DashboardTemplate header={{ title: tx('Mi panel'), subtitle: longDate(today) }}>
+        <OfflineBanner />
+        <NeutralPanel />
+      </DashboardTemplate>
     );
   }
 
