@@ -194,6 +194,24 @@ describe('listTeamBalances', () => {
     ]);
   });
 
+  it('pagina el saldo de 1000 en 1000 (max_rows de PostgREST) y une las páginas', async () => {
+    const mk = (from, n) => Array.from({ length: n }, (_, i) => ({
+      team_id: 't1', material_id: `m${from + i}`, code: `C${String(from + i).padStart(4, '0')}`, material_name: 'X', unit: 'kg',
+      received: 1, sent: 0, consumed: 0, balance: 1, exceeded: false,
+    }));
+    state.responses.team_material_balance = (call) => {
+      const [, start] = opsOf(call, 'range')[0] ?? [];
+      return { data: start === 0 ? mk(0, 1000) : start === 1000 ? mk(1000, 1) : [], error: null };
+    };
+    const out = await repo.listTeamBalances();
+    const calls = callsOf('team_material_balance');
+    expect(calls.map((c) => opsOf(c, 'range')[0].slice(1))).toEqual([[0, 999], [1000, 1999]]);
+    calls.forEach((c) => expect(opsOf(c, 'order').length).toBeGreaterThan(0));
+    const team = out[1].teams.find((t) => t.teamId === 't1');
+    expect(team.rows).toHaveLength(1001);
+    expect(team.rows.at(-1).materialId).toBe('m1000');
+  });
+
   it('sin proyectos activos devuelve [] sin consultar equipos', async () => {
     state.responses.projects_backoffice = { data: [], error: null };
     expect(await repo.listTeamBalances()).toEqual([]);

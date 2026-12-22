@@ -10,6 +10,8 @@ const ACTIVE_STATUSES = ['en_ejecucion', 'pausado'];
 // Material por equipo: también los proyectos programados, para asignar antes de arrancar.
 const BALANCE_STATUSES = ['programado', 'en_ejecucion', 'pausado'];
 export const OVERUSE_TITLE = 'Consumo mayor al saldo del equipo';
+// max_rows de PostgREST: una consulta que puede pasar de 1000 filas se pide por páginas.
+const PAGE_SIZE = 1000;
 
 /**
  * @typedef {{ teamName: string, materialName: string, unit: string|null, received: number, sent: number, consumed: number }} WarehouseRow
@@ -130,14 +132,23 @@ const repository = {
     if (teamsError) fail(teamsError);
     const teams = (teamRows ?? []).filter((t) => projectIds.has(t.project_id));
 
-    let balance = [];
+    // PostgREST corta cada respuesta en max_rows (1000): se pide por páginas con un orden estable hasta una página corta.
+    const balance = [];
     if (teams.length) {
-      const { data, error } = await supabase
-        .from('team_material_balance')
-        .select('team_id, material_id, code, material_name, unit, received, sent, consumed, balance, exceeded')
-        .in('team_id', teams.map((t) => t.id));
-      if (error) fail(error);
-      balance = data ?? [];
+      const teamIds = teams.map((t) => t.id);
+      for (let from = 0; ; from += PAGE_SIZE) {
+        const { data, error } = await supabase
+          .from('team_material_balance')
+          .select('team_id, material_id, code, material_name, unit, received, sent, consumed, balance, exceeded')
+          .in('team_id', teamIds)
+          .order('team_id')
+          .order('material_id')
+          .range(from, from + PAGE_SIZE - 1);
+        if (error) fail(error);
+        const page = data ?? [];
+        balance.push(...page);
+        if (page.length < PAGE_SIZE) break;
+      }
     }
 
     const rowsByTeam = new Map();
