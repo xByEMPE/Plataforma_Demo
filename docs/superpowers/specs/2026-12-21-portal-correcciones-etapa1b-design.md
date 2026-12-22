@@ -35,6 +35,9 @@ Del usuario (22-dic), sobre las preguntas abiertas de la guía de entrega:
 8. El cliente no ve comentarios, motivos de rechazo ni ninguna actividad interna (supervisor, planners, calidad, HSE…). Se limita
    en la base, no solo en pantalla (sección A, último punto).
 9. Se corrige en esta etapa que el asistente no llene la línea de servicio (sección I).
+10. (22-dic, tras la revisión final) La decisión 8 también cubre las tablas de inspección de la plataforma anterior (`projects`,
+    `turbines`, `blades`, `captures`, `findings`): el cliente no recibe nombres ni correos del personal ni aerogeneradores sin
+    aprobar, y se limita en la base (propuesta per_12, plan `plans/2026-12-22-per-12-inspecciones-cliente.md`).
 
 ## Alcance
 
