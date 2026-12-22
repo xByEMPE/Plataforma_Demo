@@ -458,15 +458,17 @@ const repository = {
     // Un proyecto devuelto por comercial vuelve a la cola de aprobación cuando el planner guarda la corrección.
     // (Cualquier motivo no vacío, como el filtro de la cola en listProjects.)
     const returned = current.workflow_state === 'EN_PLANEACION' && Boolean(current.return_reason);
-    const { data: saved } = unwrap(
-      await supabase
-        .from('projects_backoffice')
-        .update({ ...editableColumns(draft), ...(returned && { return_reason: null }) })
-        .eq('id', id)
-        // `status not in (…)` deja fuera los NULL en SQL: un proyecto sin estado también se puede editar.
-        .or(`status.is.null,status.not.in.(${GROUP_STATUSES.concluidos.join(',')})`)
-        .select('id'),
-    );
+    let update = supabase
+      .from('projects_backoffice')
+      .update({ ...editableColumns(draft), ...(returned && { return_reason: null }) })
+      .eq('id', id);
+    // Sin `or` (PostgREST local lo rechaza en un PATCH). `status not in (…)` deja fuera los NULL en SQL:
+    // con estado leído null el filtro es `is null`; si no, `not in` concluidos.
+    update =
+      current.status == null
+        ? update.is('status', null)
+        : update.not('status', 'in', `(${GROUP_STATUSES.concluidos.join(',')})`);
+    const { data: saved } = unwrap(await update.select('id'));
     // Sin filas guardadas: la RLS no lo permitió o el proyecto se concluyó mientras se editaba.
     if (!saved?.length) throw new Error('No se pudo guardar el proyecto: sin permiso o ya está concluido.');
     // También en ejecución: editar cambia técnicos y su equipo sin pasar por el reemplazo de personal.

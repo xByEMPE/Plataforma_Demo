@@ -674,6 +674,8 @@ describe('updateProject', () => {
     state.responses.project_technicians = technicians([{ collaborator_id: 'a', is_active: true }]);
     await repo.updateProject(ID, draft);
     expect(updateOf()).toBeDefined();
+    expect(opsOf(updateOf(), 'not')).toContainEqual(['not', 'status', 'in', '(finalizado,cancelado,rechazado)']);
+    expect(opsOf(updateOf(), 'or')).toEqual([]);
     const writes = callsOf('project_technicians').filter((c) => opsOf(c, 'update').length || opsOf(c, 'insert').length);
     expect(writes).toHaveLength(2); // a sale; b y c entran
   });
@@ -704,7 +706,9 @@ describe('updateProject', () => {
     state.responses.projects_backoffice = (call) =>
       opsOf(call, 'update').length ? { data: [], error: null } : { data: { id: ID, status: 'programado' }, error: null };
     await expect(repo.updateProject(ID, draft)).rejects.toThrow(/No se pudo guardar/);
-    expect(opsOf(updateOf(), 'or')).toContainEqual(['or', 'status.is.null,status.not.in.(finalizado,cancelado,rechazado)']);
+    // Sin `or`: PostgREST local rechaza `or=` en un PATCH. Se usa el estado leído.
+    expect(opsOf(updateOf(), 'not')).toContainEqual(['not', 'status', 'in', '(finalizado,cancelado,rechazado)']);
+    expect(opsOf(updateOf(), 'or')).toEqual([]);
     expect(callsOf('project_technicians')).toHaveLength(0);
   });
 
@@ -712,9 +716,10 @@ describe('updateProject', () => {
     state.responses.projects_backoffice = project(null);
     state.responses.project_technicians = technicians([]);
     await repo.updateProject(ID, draft);
-    // `not status in (…)` deja fuera los NULL en SQL: el filtro debe admitirlos explícitamente.
+    // `not status in (…)` deja fuera los NULL en SQL: con estado null el filtro es `status is null`.
     expect(opsOf(updateOf(), 'not')).toEqual([]);
-    expect(opsOf(updateOf(), 'or')[0][1]).toMatch(/^status\.is\.null,/);
+    expect(opsOf(updateOf(), 'is')).toContainEqual(['is', 'status', null]);
+    expect(opsOf(updateOf(), 'or')).toEqual([]);
   });
 
   it('proyecto inexistente o id inválido se rechaza sin actualizar', async () => {
