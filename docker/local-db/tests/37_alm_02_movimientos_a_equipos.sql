@@ -9,24 +9,20 @@
 
 BEGIN;
 
+-- 22-dic (cuentas reales borradas): PRUEBA = cuenta de supervisor creada dentro de la prueba
+-- (handle_new_user crea su ficha con el rol, como la tenía prueba.nuevo@example.com)
+INSERT INTO auth.users (instance_id, id, aud, role, email, email_confirmed_at, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
+VALUES ('00000000-0000-0000-0000-000000000000', '7e570000-0000-4000-8000-0000000000e1', 'authenticated', 'authenticated',
+        'prueba.nuevo@prueba.test', now(), '{"provider":"email","role_key":"supervisor"}', '{"full_name":"Prueba Nuevo"}', now(), now());
+
 -- alm_05 (17-dic) borró las herramientas viejas sin código: la prueba da de alta dos herramientas del catálogo
 INSERT INTO public.materials (code, name, category, unit, group_code)
 VALUES ('HER-PRB-0371', 'Herramienta de prueba 1', 'tool', 'pza', 'herramientas'),
        ('HER-PRB-0372', 'Herramienta de prueba 2', 'tool', 'pza', 'herramientas');
 
--- rh_13 (17-dic) borró las fichas de colaborador de KEVIN y ANNY (sus cuentas siguen): la prueba las restaura del respaldo
-INSERT INTO public.collaborators (id, first_name, last_name, second_last_name, job_position_id, hire_date, work_email, is_active,
-                                  department_code, user_id)
-SELECT b.id, b.first_name, b.last_name, b.second_last_name, b.job_position_id, b.hire_date, b.work_email, b.is_active,
-       b.department_code, b.user_id
-  FROM legacy_archive.collaborators_pre_rh13 b
- WHERE b.user_id IN ('02943747-e646-4f85-9513-79b789b53c7b', '77443e72-4006-4a46-97b6-67c015761db9')
-   AND NOT EXISTS (SELECT 1 FROM public.collaborators c WHERE c.user_id = b.user_id);
-UPDATE public.projects_backoffice p
-   SET supervisor_id = CASE WHEN r.supervisor_id IN (SELECT c.id FROM public.collaborators c) THEN r.supervisor_id ELSE p.supervisor_id END,
-       planner_id = CASE WHEN r.planner_id IN (SELECT c.id FROM public.collaborators c) THEN r.planner_id ELSE p.planner_id END,
-       coordinator_id = CASE WHEN r.coordinator_id IN (SELECT c.id FROM public.collaborators c) THEN r.coordinator_id ELSE p.coordinator_id END
-  FROM legacy_archive.projects_backoffice_roles_pre_rh13 r WHERE r.project_id = p.id;
+-- 22-dic: KEVIN = supervisor@vindgroup.test · ANNY = planner_mtto@vindgroup.test · JOSE = auxiliar@vindgroup.test
+-- · FER = repairer@vindgroup.test · DANY = quality@vindgroup.test. Ya no se restauran del respaldo las fichas de las cuentas reales
+-- (la prueba no usa la ficha de KEVIN ni la de ANNY).
 
 -- Escenario: un daño abierto con torre en un proyecto con equipo activo (T1, con JOSE); otro proyecto con equipo (T2, con FER);
 -- un segundo equipo T1b en el proyecto de T1. Un consumible (M1), una herramienta (M2) y una herramienta de EPP por pieza (M3).
@@ -38,12 +34,12 @@ SELECT set_config('t.p1', (SELECT project_id::text FROM public.repair_damages WH
        set_config('t.torre', (SELECT turbine_id::text FROM public.repair_damages WHERE id = current_setting('t.dano')::uuid), true);
 SELECT set_config('t.t1', (SELECT id::text FROM public.project_teams WHERE project_id = current_setting('t.p1')::uuid AND is_active ORDER BY id LIMIT 1), true),
        set_config('t.t2', (SELECT id::text FROM public.project_teams WHERE project_id <> current_setting('t.p1')::uuid AND is_active ORDER BY id LIMIT 1), true),
-       set_config('t.jose', (SELECT id::text FROM public.collaborators WHERE user_id = 'c0738b61-0f7f-45a7-b57f-d643bfa2fd64'), true),
-       set_config('t.fer', (SELECT id::text FROM public.collaborators WHERE user_id = '5f4615a4-c138-49ba-9485-710f46b6fdc8'), true),
+       set_config('t.jose', (SELECT id::text FROM public.collaborators WHERE user_id = '839c5623-7541-8448-5b7e-e50b11bba8d3'), true),
+       set_config('t.fer', (SELECT id::text FROM public.collaborators WHERE user_id = '4ba6c96a-ad72-0eb6-f06d-d19dc62c93f6'), true),
        set_config('t.m1', (SELECT id::text FROM public.materials WHERE category = 'consumable' AND is_active ORDER BY id LIMIT 1), true),
        set_config('t.m2', (SELECT id::text FROM public.materials WHERE category = 'tool' AND is_active ORDER BY id LIMIT 1), true),
        set_config('t.m3', (SELECT id::text FROM public.materials WHERE category = 'tool' AND is_active ORDER BY id OFFSET 1 LIMIT 1), true),
-       set_config('t.prueba', (SELECT user_id::text FROM public.staff_members WHERE email = 'prueba.nuevo@example.com'), true);
+       set_config('t.prueba', (SELECT user_id::text FROM public.staff_members WHERE email = 'prueba.nuevo@prueba.test'), true);
 SELECT set_config('t.p2', (SELECT project_id::text FROM public.project_teams WHERE id = current_setting('t.t2')::uuid), true);
 INSERT INTO public.project_teams (id, project_id, name, is_active) VALUES ('eeeeeeee-0000-5000-8000-000000000001', current_setting('t.p1')::uuid, 'T1b prueba', true);
 INSERT INTO public.project_technicians (project_id, collaborator_id, team_id, is_active)
@@ -57,7 +53,7 @@ INSERT INTO public.equipment (id, equipment_type_code, internal_code, material_i
   ('eeeeeeee-0000-5000-8000-0000000000e1', 'eslinga', 'EPP-T-001', current_setting('t.m3')::uuid, 'SN-1', current_date + 300),
   ('eeeeeeee-0000-5000-8000-0000000000e2', 'eslinga', 'EPP-T-002', current_setting('t.m3')::uuid, 'SN-2', current_date + 300);
 -- Inventario inicial: 20 kg de M1, 5 de M2 y 2 de M3
-INSERT INTO public.warehouse_receipts (id, received_on, recorded_by) VALUES ('eeeeeeee-0000-5000-8000-0000000000aa', current_date, '02943747-e646-4f85-9513-79b789b53c7b');
+INSERT INTO public.warehouse_receipts (id, received_on, recorded_by) VALUES ('eeeeeeee-0000-5000-8000-0000000000aa', current_date, 'f02b52cb-e48e-de69-90a1-8cb30b05495e');
 INSERT INTO public.warehouse_receipt_items (receipt_id, material_id, quantity) VALUES
   ('eeeeeeee-0000-5000-8000-0000000000aa', current_setting('t.m1')::uuid, 20),
   ('eeeeeeee-0000-5000-8000-0000000000aa', current_setting('t.m2')::uuid, 5),
@@ -65,8 +61,8 @@ INSERT INTO public.warehouse_receipt_items (receipt_id, material_id, quantity) V
 
 SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-00000000d001","email":"dev.local@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
-SELECT public.set_user_role_key('02943747-e646-4f85-9513-79b789b53c7b', 'almacen'),
-       public.set_user_role_key('77443e72-4006-4a46-97b6-67c015761db9', 'gestor_doc');
+SELECT public.set_user_role_key('f02b52cb-e48e-de69-90a1-8cb30b05495e', 'almacen'),
+       public.set_user_role_key('4ee037b9-2460-868e-e55b-0e4a5fcfeafc', 'gestor_doc');
 RESET ROLE;
 
 -- T1 estructura y parámetro -------------------------------------------------------------------------------------------------
@@ -87,14 +83,14 @@ BEGIN
 END $$;
 
 -- T2 asignación con piezas de EPP; validaciones ---------------------------------------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"02943747-e646-4f85-9513-79b789b53c7b","email":"kevin.eduardo@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"f02b52cb-e48e-de69-90a1-8cb30b05495e","email":"supervisor@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE mv uuid; t1 uuid := current_setting('t.t1')::uuid; j uuid := current_setting('t.jose')::uuid;
         m1 uuid := current_setting('t.m1')::uuid; m2 uuid := current_setting('t.m2')::uuid; m3 uuid := current_setting('t.m3')::uuid;
 BEGIN
   INSERT INTO public.team_material_movements (kind, to_team_id, received_by_collaborator_id, moved_on, recorded_by)
-  VALUES ('asignacion', t1, j, current_date, '77443e72-4006-4a46-97b6-67c015761db9') RETURNING id INTO mv;
+  VALUES ('asignacion', t1, j, current_date, '4ee037b9-2460-868e-e55b-0e4a5fcfeafc') RETURNING id INTO mv;
   INSERT INTO public.team_material_movement_items (movement_id, line_no, material_id, lot_number, quantity)
   VALUES (mv, 1, m1, 'L-2026-11', 8), (mv, 2, m2, NULL, 2), (mv, 3, m3, NULL, 2);
   INSERT INTO public.team_material_movement_pieces (movement_id, equipment_id)
@@ -145,7 +141,7 @@ RESET ROLE;
 
 -- Sin existencia: con el parámetro en 1 se bloquea; en 0 se permite y la existencia queda negativa para advertir
 UPDATE public.business_parameters SET value = 1 WHERE code = 'inventory_overdraw_blocked';
-SELECT set_config('request.jwt.claims', '{"sub":"02943747-e646-4f85-9513-79b789b53c7b","email":"kevin.eduardo@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"f02b52cb-e48e-de69-90a1-8cb30b05495e","email":"supervisor@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE mv uuid;
@@ -159,7 +155,7 @@ BEGIN
 END $$;
 RESET ROLE;
 UPDATE public.business_parameters SET value = 0 WHERE code = 'inventory_overdraw_blocked';
-SELECT set_config('request.jwt.claims', '{"sub":"02943747-e646-4f85-9513-79b789b53c7b","email":"kevin.eduardo@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"f02b52cb-e48e-de69-90a1-8cb30b05495e","email":"supervisor@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   INSERT INTO public.team_material_movement_items (movement_id, line_no, material_id, quantity)
@@ -177,11 +173,11 @@ VALUES ('eeeeeeee-0000-5000-8000-0000000000c1', current_setting('t.p1')::uuid, c
        ('eeeeeeee-0000-5000-8000-0000000000c2', current_setting('t.p1')::uuid, current_setting('t.torre')::uuid, current_setting('t.dano')::uuid,
         current_setting('t.m1')::uuid, 6, 'kg', current_setting('t.jose')::uuid, now());
 DO $$ BEGIN
-  ASSERT EXISTS (SELECT 1 FROM public.notifications WHERE user_id = '02943747-e646-4f85-9513-79b789b53c7b'
+  ASSERT EXISTS (SELECT 1 FROM public.notifications WHERE user_id = 'f02b52cb-e48e-de69-90a1-8cb30b05495e'
                     AND title = 'Consumo mayor al saldo del equipo'), 'T3 Almacén no recibió el aviso del consumo excedido';
 END $$;
 
-SELECT set_config('request.jwt.claims', '{"sub":"02943747-e646-4f85-9513-79b789b53c7b","email":"kevin.eduardo@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"f02b52cb-e48e-de69-90a1-8cb30b05495e","email":"supervisor@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE t1 uuid := current_setting('t.t1')::uuid; m1 uuid := current_setting('t.m1')::uuid;
@@ -231,7 +227,7 @@ END $$;
 RESET ROLE;
 
 -- T5 quién consulta: supervisor y Gestor documental sí; técnico y Calidad no ----------------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"77443e72-4006-4a46-97b6-67c015761db9","email":"anny.martinez@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4ee037b9-2460-868e-e55b-0e4a5fcfeafc","email":"planner_mtto@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   ASSERT (SELECT count(*) FROM public.equipment_piece_location WHERE serial_number IN ('SN-1', 'SN-2')) = 2,
@@ -242,20 +238,20 @@ DO $$ BEGIN
   EXCEPTION WHEN insufficient_privilege THEN NULL; END;
 END $$;
 RESET ROLE;
-SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.prueba'), 'email', 'prueba.nuevo@example.com', 'role', 'authenticated')::text, true);
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.prueba'), 'email', 'prueba.nuevo@prueba.test', 'role', 'authenticated')::text, true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   ASSERT (SELECT count(*) FROM public.team_material_balance WHERE team_id = current_setting('t.t1')::uuid) >= 3, 'T5 el supervisor no consulta el saldo';
 END $$;
 RESET ROLE;
-SELECT set_config('request.jwt.claims', '{"sub":"c0738b61-0f7f-45a7-b57f-d643bfa2fd64","email":"jose.santiago@vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"839c5623-7541-8448-5b7e-e50b11bba8d3","email":"auxiliar@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   ASSERT (SELECT count(*) FROM public.team_material_balance) + (SELECT count(*) FROM public.team_material_movements)
        + (SELECT count(*) FROM public.equipment_piece_location) = 0, 'T5 un técnico ve Almacén';
 END $$;
 RESET ROLE;
-SELECT set_config('request.jwt.claims', '{"sub":"21ae31ae-2f87-4b3e-9a7c-ebe324ff63c9","email":"danyblasgomez@gmail.com","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"10c485f2-b825-fceb-a12d-01eb532f431d","email":"quality@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   ASSERT (SELECT count(*) FROM public.team_material_balance) + (SELECT count(*) FROM public.team_pending_returns) = 0, 'T5 Calidad ve Almacén';

@@ -8,14 +8,22 @@
 
 BEGIN;
 
-SELECT set_config('t.fer', (SELECT id::text FROM public.collaborators WHERE user_id = '5f4615a4-c138-49ba-9485-710f46b6fdc8'), true),
-       set_config('t.jose', (SELECT id::text FROM public.collaborators WHERE user_id = 'c0738b61-0f7f-45a7-b57f-d643bfa2fd64'), true),
-       set_config('t.prueba', (SELECT user_id::text FROM public.staff_members WHERE email = 'prueba.nuevo@example.com'), true),
+-- 22-dic (cuentas reales borradas): PRUEBA = cuenta de supervisor creada dentro de la prueba
+-- (handle_new_user crea su ficha con el rol, como la tenía prueba.nuevo@example.com)
+-- Equivalencias: KEVIN = supervisor@vindgroup.test · ANNY = planner_mtto@vindgroup.test · FER = repairer@vindgroup.test
+--   · JOSE = auxiliar@vindgroup.test (mismos permisos que repairer salvo repair_reviews:read_published) · DANY = quality@vindgroup.test
+INSERT INTO auth.users (instance_id, id, aud, role, email, email_confirmed_at, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
+VALUES ('00000000-0000-0000-0000-000000000000', '7e570000-0000-4000-8000-0000000000e1', 'authenticated', 'authenticated',
+        'prueba.nuevo@prueba.test', now(), '{"provider":"email","role_key":"supervisor"}', '{"full_name":"Prueba Nuevo"}', now(), now());
+
+SELECT set_config('t.fer', (SELECT id::text FROM public.collaborators WHERE user_id = '4ba6c96a-ad72-0eb6-f06d-d19dc62c93f6'), true),
+       set_config('t.jose', (SELECT id::text FROM public.collaborators WHERE user_id = '839c5623-7541-8448-5b7e-e50b11bba8d3'), true),
+       set_config('t.prueba', (SELECT user_id::text FROM public.staff_members WHERE email = 'prueba.nuevo@prueba.test'), true),
        set_config('t.proy', (SELECT id::text FROM public.projects_backoffice ORDER BY id LIMIT 1), true);
 
 SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-00000000d001","email":"dev.local@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
-SELECT public.set_user_role_key('02943747-e646-4f85-9513-79b789b53c7b', 'hr_admin'),
+SELECT public.set_user_role_key('f02b52cb-e48e-de69-90a1-8cb30b05495e', 'hr_admin'),
        public.set_user_role_key(current_setting('t.prueba')::uuid, 'hse');
 RESET ROLE;
 
@@ -31,7 +39,7 @@ BEGIN
 END $$;
 
 -- T2 RH: laptop a una persona, no a dos a la vez; se devuelve con su estado; uniforme ------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"02943747-e646-4f85-9513-79b789b53c7b","email":"kevin.eduardo@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"f02b52cb-e48e-de69-90a1-8cb30b05495e","email":"supervisor@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE l uuid; a uuid; f uuid := current_setting('t.fer')::uuid; j uuid := current_setting('t.jose')::uuid;
@@ -61,7 +69,7 @@ END $$;
 RESET ROLE;
 
 -- T3 HSE: extintor al proyecto con su responsable; kit con componentes -------------------------------------------------
-SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.prueba'), 'email', 'prueba.nuevo@example.com', 'role', 'authenticated')::text, true);
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.prueba'), 'email', 'prueba.nuevo@prueba.test', 'role', 'authenticated')::text, true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE e uuid; k uuid; t uuid;
@@ -89,7 +97,7 @@ END $$;
 RESET ROLE;
 
 -- T4 el técnico ve sus asignaciones y entregas, no las ajenas, y no da de alta equipo ----------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"5f4615a4-c138-49ba-9485-710f46b6fdc8","email":"fernando.vallejo@vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4ba6c96a-ad72-0eb6-f06d-d19dc62c93f6","email":"repairer@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   ASSERT (SELECT count(*) FROM public.equipment_assignments) = 2, 'T4 el técnico no ve sus 2 asignaciones (laptop devuelta y extintor)';
@@ -99,7 +107,7 @@ DO $$ BEGIN
   EXCEPTION WHEN insufficient_privilege THEN NULL; END;
 END $$;
 RESET ROLE;
-SELECT set_config('request.jwt.claims', '{"sub":"c0738b61-0f7f-45a7-b57f-d643bfa2fd64","email":"jose.santiago@vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"839c5623-7541-8448-5b7e-e50b11bba8d3","email":"auxiliar@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   ASSERT (SELECT count(*) FROM public.equipment_assignments) = 1, 'T4 JOSE no ve solo su laptop';

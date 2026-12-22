@@ -4,14 +4,15 @@
 --     | docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f -
 -- Ya aplicada (por stdin; en Git Bash /tmp/… se convierte en ruta de Windows):
 --   docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < docker/local-db/tests/69_kpi_04_checklists_y_evidencias.sql
--- Mes de prueba: mayo de 2031. Un equipo de P3 con JOSE y FER; datos cargados sin disparadores (session_replication_role).
+-- Mes de prueba: mayo de 2031. Un equipo de P3 con JOSE y FER (ver «Cuentas»); datos cargados sin disparadores (session_replication_role).
+-- Cuentas (repunte 22-dic, seed ficticio): JOSE c0738b61 → auxiliar@vindgroup.test (colab …a2) · FER 5f4615a4 → repairer@vindgroup.test (colab …a1)
 
 BEGIN;
 
 SELECT set_config('t.p3', (SELECT t.project_id::text FROM public.project_teams t WHERE t.is_active ORDER BY t.project_id LIMIT 1), true);
 SELECT set_config('t.eq', (SELECT id::text FROM public.project_teams WHERE project_id = current_setting('t.p3')::uuid AND is_active ORDER BY id LIMIT 1), true),
-       set_config('t.jose', (SELECT id::text FROM public.collaborators WHERE user_id = 'c0738b61-0f7f-45a7-b57f-d643bfa2fd64'), true),
-       set_config('t.fer', (SELECT id::text FROM public.collaborators WHERE user_id = '5f4615a4-c138-49ba-9485-710f46b6fdc8'), true),
+       set_config('t.jose', (SELECT id::text FROM public.collaborators WHERE user_id = '839c5623-7541-8448-5b7e-e50b11bba8d3'), true),
+       set_config('t.fer', (SELECT id::text FROM public.collaborators WHERE user_id = '4ba6c96a-ad72-0eb6-f06d-d19dc62c93f6'), true),
        set_config('t.wtg1', (SELECT id::text FROM public.wind_turbines ORDER BY id LIMIT 1), true),
        set_config('t.wtg2', (SELECT id::text FROM public.wind_turbines ORDER BY id OFFSET 1 LIMIT 1), true);
 
@@ -23,7 +24,7 @@ LANGUAGE sql AS $$
                                       not_applicable, coverage, valid_until, submitted_by, signer_name, captured_at,
                                       capture_elapsed_ms, capture_boot_count, is_late, status)
   SELECT gen_random_uuid(), f.id, current_setting('t.p3')::uuid, current_setting('t.eq')::uuid, p_collaborator, p_day, p_period, p_turbine,
-         p_asset, p_na, p_coverage, p_valid_until, 'c0738b61-0f7f-45a7-b57f-d643bfa2fd64', 'JOSE',
+         p_asset, p_na, p_coverage, p_valid_until, '839c5623-7541-8448-5b7e-e50b11bba8d3', 'JOSE',
          coalesce(p_day, p_period)::timestamp AT TIME ZONE 'America/Mexico_City', 1, 1, p_late, 'ENTREGADA'
     FROM public.hse_form_templates f WHERE f.code = p_code AND f.active
   RETURNING id;
@@ -42,7 +43,7 @@ UPDATE public.projects_backoffice SET status = 'en_ejecucion', start_date = '203
        end_date = '2031-12-31', actual_end_date = NULL, access_method_code = 'cuerdas', time_zone = 'America/Mexico_City'
  WHERE id = current_setting('t.p3')::uuid;
 UPDATE public.project_teams SET mobilized_on = NULL, demobilized_on = NULL WHERE id = current_setting('t.eq')::uuid;
--- solo JOSE y FER en el proyecto durante mayo
+-- solo JOSE (auxiliar@, colab …a2) y FER (repairer@, colab …a1) en el proyecto durante mayo
 UPDATE public.project_technicians SET is_active = false, end_date = '2030-12-31' WHERE project_id = current_setting('t.p3')::uuid;
 INSERT INTO public.project_technicians (project_id, collaborator_id, team_id, is_active, start_date, end_date)
 VALUES (current_setting('t.p3')::uuid, current_setting('t.jose')::uuid, current_setting('t.eq')::uuid, true, '2031-05-01', NULL),

@@ -16,7 +16,7 @@ SELECT set_config('t.eq', (SELECT id::text FROM public.project_teams WHERE proje
        set_config('t.p2', (SELECT id::text FROM public.projects_backoffice WHERE id <> current_setting('t.p3')::uuid ORDER BY id OFFSET 1 LIMIT 1), true),
        set_config('t.c1', (SELECT id::text FROM public.companies ORDER BY id LIMIT 1), true),
        set_config('t.c2', (SELECT id::text FROM public.companies ORDER BY id OFFSET 1 LIMIT 1), true),
-       set_config('t.jose', (SELECT id::text FROM public.collaborators WHERE user_id = 'c0738b61-0f7f-45a7-b57f-d643bfa2fd64'), true),
+       set_config('t.jose', (SELECT id::text FROM public.collaborators WHERE user_id = '839c5623-7541-8448-5b7e-e50b11bba8d3'), true),
        set_config('t.dev', '00000000-0000-4000-8000-00000000d001', true);
 
 SET LOCAL session_replication_role = replica;
@@ -118,7 +118,7 @@ END $$;
 RESET ROLE;
 
 -- T3 un técnico no lee indicadores ----------------------------------------------------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"c0738b61-0f7f-45a7-b57f-d643bfa2fd64","email":"jose.santiago@vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"839c5623-7541-8448-5b7e-e50b11bba8d3","email":"auxiliar@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   BEGIN

@@ -4,15 +4,15 @@
 --     | docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f -
 -- Ya aplicada (por stdin; en Git Bash /tmp/… se convierte en ruta de Windows):
 --   docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < docker/local-db/tests/43_rol_01_quitar_role_key_y_modulos.sql
--- DEV = dev.local (ti_dev) · MASTER = Master Dev (ti_lead) · KEVIN = supervisor · FER = técnico · CLI = cliente
+-- DEV = dev.local (ti_dev) · MASTER = Master Dev (ti_lead) · KEVIN = supervisor@ · FER = repairer@ · CLI = client@ (seed ficticio)
 
 BEGIN;
 
 SELECT set_config('t.dev', '00000000-0000-4000-8000-00000000d001', true),
        set_config('t.master', '0c1c7b06-22c7-4140-bf16-24e2837ceca5', true),
-       set_config('t.kevin', '02943747-e646-4f85-9513-79b789b53c7b', true),
-       set_config('t.fer', '5f4615a4-c138-49ba-9485-710f46b6fdc8', true),
-       set_config('t.cli', 'ffaf29ed-4ad2-47ae-8caf-9b7009ded6c6', true);
+       set_config('t.kevin', 'f02b52cb-e48e-de69-90a1-8cb30b05495e', true),
+       set_config('t.fer', '4ba6c96a-ad72-0eb6-f06d-d19dc62c93f6', true),
+       set_config('t.cli', '4f37862c-c9f1-ce36-7f08-5111f9af837b', true);
 
 -- T1 las columnas, la sincronización vieja y el trigger de módulos del personal ya no están --------------------------------
 DO $$ BEGIN
@@ -43,11 +43,11 @@ DO $$ BEGIN
   ASSERT private.is_master_dev(), 'T2 el Master no pasa por Master Dev';
 END $$;
 RESET ROLE;
-SELECT set_config('request.jwt.claims', '{"sub":"5f4615a4-c138-49ba-9485-710f46b6fdc8","email":"fernando.vallejo@vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4ba6c96a-ad72-0eb6-f06d-d19dc62c93f6","email":"repairer@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN ASSERT public.get_current_role_key() = 'repairer', 'T2 FER no es técnico'; END $$;
 RESET ROLE;
-SELECT set_config('request.jwt.claims', '{"sub":"ffaf29ed-4ad2-47ae-8caf-9b7009ded6c6","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4f37862c-c9f1-ce36-7f08-5111f9af837b","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN ASSERT public.get_current_role_key() = 'client', 'T2 el cliente no es client'; END $$;
 RESET ROLE;
@@ -90,7 +90,7 @@ DO $$ BEGIN
   ASSERT (SELECT assigned_by FROM public.user_roles WHERE user_id = current_setting('t.nuevo')::uuid) = current_setting('t.dev')::uuid,
          'T5 no quedó quién dio el alta';
 END $$;
-SELECT set_config('request.jwt.claims', '{"sub":"5f4615a4-c138-49ba-9485-710f46b6fdc8","email":"fernando.vallejo@vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4ba6c96a-ad72-0eb6-f06d-d19dc62c93f6","email":"repairer@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   BEGIN PERFORM public.register_staff_with_key('otra.prueba@vindgroup.test', 'Otra Prueba', 'repairer', 'Prueba#2026x');
@@ -118,13 +118,13 @@ END $$;
 
 -- T7 tickets: el aviso llega al Master por user_roles y solo él asigna -------------------------------------------------------
 SELECT set_config('t.avisos', (SELECT count(*)::text FROM public.notifications WHERE user_id = current_setting('t.master')::uuid), true);
-SELECT set_config('request.jwt.claims', '{"sub":"5f4615a4-c138-49ba-9485-710f46b6fdc8","email":"fernando.vallejo@vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4ba6c96a-ad72-0eb6-f06d-d19dc62c93f6","email":"repairer@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE v uuid;
 BEGIN
   INSERT INTO public.tickets (title, reporter_id, reporter_email, status)
-  VALUES ('Prueba rol_01', current_setting('t.fer')::uuid, 'fernando.vallejo@vindgroup.com.mx', 'abierto') RETURNING id INTO v;
+  VALUES ('Prueba rol_01', current_setting('t.fer')::uuid, 'repairer@vindgroup.test', 'abierto') RETURNING id INTO v;
   PERFORM set_config('t.ticket', v::text, true);
 END $$;
 RESET ROLE;

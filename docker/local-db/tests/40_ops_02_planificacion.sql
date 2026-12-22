@@ -4,18 +4,19 @@
 --     | docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f -
 -- Ya aplicada (por stdin; en Git Bash /tmp/… se convierte en ruta de Windows):
 --   docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < docker/local-db/tests/40_ops_02_planificacion.sql
--- ANNY = planner · DANY pasa a planner de palas · KEVIN pasa a coordinador de palas · PRUEBA = supervisor · JOSE = técnico
+-- Cuentas del seed ficticio: planner_mtto@ (antes ANNY) y quality@ (antes DANY) pasan a planner de palas · coord_palas@ (antes KEVIN)
+-- queda de coordinador de palas · supervisor@ (antes PRUEBA) = supervisor · repairer@ (antes JOSE) = técnico · client@ = cliente
 
 BEGIN;
 
 SELECT set_config('t.proy', (SELECT id::text FROM public.projects_backoffice WHERE service_line = 'PALAS' ORDER BY id LIMIT 1), true),  -- su línea (per_07)
-       set_config('t.prueba', (SELECT user_id::text FROM public.staff_members WHERE email = 'prueba.nuevo@example.com'), true);
+       set_config('t.prueba', (SELECT user_id::text FROM public.staff_members WHERE email = 'supervisor@vindgroup.test'), true);
 
 SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-00000000d001","email":"dev.local@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
-SELECT public.set_user_role_key('77443e72-4006-4a46-97b6-67c015761db9', 'planner_palas'),
-       public.set_user_role_key('21ae31ae-2f87-4b3e-9a7c-ebe324ff63c9', 'planner_palas'),
-       public.set_user_role_key('02943747-e646-4f85-9513-79b789b53c7b', 'coord_palas');
+SELECT public.set_user_role_key('4ee037b9-2460-868e-e55b-0e4a5fcfeafc', 'planner_palas'),
+       public.set_user_role_key('10c485f2-b825-fceb-a12d-01eb532f431d', 'planner_palas'),
+       public.set_user_role_key('8e8395ce-a380-08ff-752d-07a0e16ceea3', 'coord_palas');
 RESET ROLE;
 
 -- T1 estructura y privilegios ------------------------------------------------------------------------------------------
@@ -30,12 +31,12 @@ DO $$ BEGIN
 END $$;
 
 -- T2 borrador de una sola persona; confirmar crea versiones ---------------------------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"77443e72-4006-4a46-97b6-67c015761db9","email":"anny.martinez@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4ee037b9-2460-868e-e55b-0e4a5fcfeafc","email":"planner_mtto@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE p uuid := current_setting('t.proy')::uuid; v integer;
 BEGIN
-  INSERT INTO public.planning_drafts (project_id, snapshot, saved_by) VALUES (p, '{"turbinas": 10}', '21ae31ae-2f87-4b3e-9a7c-ebe324ff63c9');
+  INSERT INTO public.planning_drafts (project_id, snapshot, saved_by) VALUES (p, '{"turbinas": 10}', '10c485f2-b825-fceb-a12d-01eb532f431d');
   ASSERT (SELECT saved_by = (SELECT auth.uid()) FROM public.planning_drafts WHERE project_id = p), 'T2 no quedó de quién es el borrador';
   UPDATE public.planning_drafts SET snapshot = '{"turbinas": 12}' WHERE project_id = p;
   BEGIN UPDATE public.planning_drafts SET snapshot = '[1, 2]' WHERE project_id = p;
@@ -49,7 +50,7 @@ BEGIN
 END $$;
 RESET ROLE;
 
-SELECT set_config('request.jwt.claims', '{"sub":"21ae31ae-2f87-4b3e-9a7c-ebe324ff63c9","email":"danyblasgomez@gmail.com","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"10c485f2-b825-fceb-a12d-01eb532f431d","email":"quality@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE p uuid := current_setting('t.proy')::uuid;
@@ -69,7 +70,7 @@ END $$;
 RESET ROLE;
 
 -- T3 restaurar: no con borrador abierto; crea versión nueva --------------------------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"02943747-e646-4f85-9513-79b789b53c7b","email":"kevin.eduardo@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"8e8395ce-a380-08ff-752d-07a0e16ceea3","email":"coord_palas@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   BEGIN PERFORM public.restore_planning_version(current_setting('t.proy')::uuid, 1);
@@ -78,12 +79,12 @@ DO $$ BEGIN
 END $$;
 RESET ROLE;
 
-SELECT set_config('request.jwt.claims', '{"sub":"77443e72-4006-4a46-97b6-67c015761db9","email":"anny.martinez@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4ee037b9-2460-868e-e55b-0e4a5fcfeafc","email":"planner_mtto@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 SELECT public.confirm_planning(current_setting('t.proy')::uuid);
 RESET ROLE;
 
-SELECT set_config('request.jwt.claims', '{"sub":"02943747-e646-4f85-9513-79b789b53c7b","email":"kevin.eduardo@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"8e8395ce-a380-08ff-752d-07a0e16ceea3","email":"coord_palas@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE p uuid := current_setting('t.proy')::uuid; v integer;
@@ -98,7 +99,7 @@ BEGIN
 END $$;
 RESET ROLE;
 
-SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.prueba'), 'email', 'prueba.nuevo@example.com', 'role', 'authenticated')::text, true);
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.prueba'), 'email', 'supervisor@vindgroup.test', 'role', 'authenticated')::text, true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   BEGIN PERFORM public.restore_planning_version(current_setting('t.proy')::uuid, 1);
@@ -108,7 +109,7 @@ DO $$ BEGIN
 END $$;
 RESET ROLE;
 
-SELECT set_config('request.jwt.claims', '{"sub":"c0738b61-0f7f-45a7-b57f-d643bfa2fd64","email":"jose.santiago@vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4ba6c96a-ad72-0eb6-f06d-d19dc62c93f6","email":"repairer@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   BEGIN INSERT INTO public.planning_drafts (project_id, snapshot, saved_by) VALUES (current_setting('t.proy')::uuid, '{}', (SELECT auth.uid()));
@@ -118,12 +119,12 @@ END $$;
 RESET ROLE;
 
 -- T4 borrador abandonado: después de 24 horas otro lo puede descartar ---------------------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"21ae31ae-2f87-4b3e-9a7c-ebe324ff63c9","email":"danyblasgomez@gmail.com","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"10c485f2-b825-fceb-a12d-01eb532f431d","email":"quality@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
-INSERT INTO public.planning_drafts (project_id, snapshot, saved_by) VALUES (current_setting('t.proy')::uuid, '{"turbinas": 20}', '21ae31ae-2f87-4b3e-9a7c-ebe324ff63c9');
+INSERT INTO public.planning_drafts (project_id, snapshot, saved_by) VALUES (current_setting('t.proy')::uuid, '{"turbinas": 20}', '10c485f2-b825-fceb-a12d-01eb532f431d');
 RESET ROLE;
 UPDATE public.planning_drafts SET saved_at = now() - interval '25 hours' WHERE project_id = current_setting('t.proy')::uuid;
-SELECT set_config('request.jwt.claims', '{"sub":"77443e72-4006-4a46-97b6-67c015761db9","email":"anny.martinez@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4ee037b9-2460-868e-e55b-0e4a5fcfeafc","email":"planner_mtto@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   DELETE FROM public.planning_drafts WHERE project_id = current_setting('t.proy')::uuid;
@@ -143,7 +144,7 @@ BEGIN
 END $$;
 
 -- T6 el cliente no ve la planificación --------------------------------------------------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"ffaf29ed-4ad2-47ae-8caf-9b7009ded6c6","email":"demo@vindgroup.com","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4f37862c-c9f1-ce36-7f08-5111f9af837b","email":"client@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   ASSERT (SELECT count(*) FROM public.planning_versions) + (SELECT count(*) FROM public.planning_drafts) = 0, 'T6 el cliente ve la planificación';

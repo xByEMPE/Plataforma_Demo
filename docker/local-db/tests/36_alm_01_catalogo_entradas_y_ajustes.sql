@@ -8,17 +8,26 @@
 
 BEGIN;
 
+-- 22-dic (cuentas reales borradas): PRUEBA = cuenta de supervisor creada dentro de la prueba
+-- (handle_new_user crea su ficha con el rol, como la tenía prueba.nuevo@example.com)
+-- Equivalencias: KEVIN = supervisor@vindgroup.test · ANNY = planner_mtto@vindgroup.test · FER = repairer@vindgroup.test
+--   · JOSE = auxiliar@vindgroup.test (mismos permisos que repairer salvo repair_reviews:read_published) · DANY = quality@vindgroup.test
+--   · demo = client@vindgroup.test (cliente de ACCIONA con contacto y accesos a proyectos)
+INSERT INTO auth.users (instance_id, id, aud, role, email, email_confirmed_at, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
+VALUES ('00000000-0000-0000-0000-000000000000', '7e570000-0000-4000-8000-0000000000e1', 'authenticated', 'authenticated',
+        'prueba.nuevo@prueba.test', now(), '{"provider":"email","role_key":"supervisor"}', '{"full_name":"Prueba Nuevo"}', now(), now());
+
 -- Dos materiales: uno con unidad y grupo, otro sin unidad (como los 73 de hoy)
 SELECT set_config('t.m1', (SELECT id::text FROM public.materials WHERE is_active ORDER BY id LIMIT 1), true);
 SELECT set_config('t.m2', (SELECT id::text FROM public.materials WHERE is_active AND id <> current_setting('t.m1')::uuid ORDER BY id LIMIT 1), true),
-       set_config('t.prueba', (SELECT user_id::text FROM public.staff_members WHERE email = 'prueba.nuevo@example.com'), true);
+       set_config('t.prueba', (SELECT user_id::text FROM public.staff_members WHERE email = 'prueba.nuevo@prueba.test'), true);
 UPDATE public.materials SET unit = 'kg', group_code = 'resinas_infusion', commercial_presentation = 'Cubeta de 20 kg'
  WHERE id = current_setting('t.m1')::uuid;
 UPDATE public.materials SET unit = NULL WHERE id = current_setting('t.m2')::uuid;
 
 SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-00000000d001","email":"dev.local@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
-SELECT public.set_user_role_key('02943747-e646-4f85-9513-79b789b53c7b', 'almacen');
+SELECT public.set_user_role_key('f02b52cb-e48e-de69-90a1-8cb30b05495e', 'almacen');
 RESET ROLE;
 
 -- T1 estructura, catálogos y permiso ------------------------------------------------------------------------------------------
@@ -49,7 +58,7 @@ BEGIN
 END $$;
 
 -- T2 la planner registra la requisición de ODOO con su captura -------------------------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"77443e72-4006-4a46-97b6-67c015761db9","email":"anny.martinez@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4ee037b9-2460-868e-e55b-0e4a5fcfeafc","email":"planner_mtto@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE f uuid; r uuid; me text := (SELECT auth.uid())::text;
@@ -58,7 +67,7 @@ BEGIN
   VALUES ('odoo-requisitions', me || '/REQ-PRUEBA-001.png', 'REQ-PRUEBA-001.png', 'image/png', 5000, repeat('f', 64), (SELECT auth.uid()))
   RETURNING id INTO f;
   INSERT INTO storage.objects (bucket_id, name) VALUES ('odoo-requisitions', me || '/REQ-PRUEBA-001.png');
-  INSERT INTO public.odoo_requisitions (folio, screenshot_file_id, registered_by) VALUES ('REQ-PRUEBA-001', f, '02943747-e646-4f85-9513-79b789b53c7b')
+  INSERT INTO public.odoo_requisitions (folio, screenshot_file_id, registered_by) VALUES ('REQ-PRUEBA-001', f, 'f02b52cb-e48e-de69-90a1-8cb30b05495e')
   RETURNING id INTO r;
   PERFORM set_config('t.req', r::text, false);
   ASSERT (SELECT registered_by = (SELECT auth.uid()) FROM public.odoo_requisitions WHERE id = r), 'T2 no quedó quién registró la requisición';
@@ -69,7 +78,7 @@ END $$;
 RESET ROLE;
 
 -- T3 Almacén registra la entrada; sin unidad no entra; la consulta el supervisor ---------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"02943747-e646-4f85-9513-79b789b53c7b","email":"kevin.eduardo@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"f02b52cb-e48e-de69-90a1-8cb30b05495e","email":"supervisor@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE e uuid; m1 uuid := current_setting('t.m1')::uuid;
@@ -81,7 +90,7 @@ BEGIN
   ASSERT (SELECT count(*) FROM public.odoo_requisitions WHERE folio = 'REQ-PRUEBA-001') = 1, 'T3 Almacén no ve la requisición';
 
   INSERT INTO public.warehouse_receipts (received_on, requisition_id, recorded_by, notes)
-  VALUES (current_date, current_setting('t.req')::uuid, '77443e72-4006-4a46-97b6-67c015761db9', 'Inventario inicial') RETURNING id INTO e;
+  VALUES (current_date, current_setting('t.req')::uuid, '4ee037b9-2460-868e-e55b-0e4a5fcfeafc', 'Inventario inicial') RETURNING id INTO e;
   PERFORM set_config('t.entrada', e::text, false);
   ASSERT (SELECT recorded_by = (SELECT auth.uid()) FROM public.warehouse_receipts WHERE id = e), 'T3 no quedó quién registró la entrada';
   INSERT INTO public.warehouse_receipt_items (receipt_id, material_id, quantity) VALUES (e, m1, 10);
@@ -108,7 +117,7 @@ DO $$ BEGIN
 END $$;
 RESET ROLE;
 
-SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.prueba'), 'email', 'prueba.nuevo@example.com', 'role', 'authenticated')::text, true);
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.prueba'), 'email', 'prueba.nuevo@prueba.test', 'role', 'authenticated')::text, true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   ASSERT (SELECT count(*) FROM public.warehouse_receipts WHERE id = current_setting('t.entrada')::uuid) = 1
@@ -121,7 +130,7 @@ END $$;
 RESET ROLE;
 
 -- T4 conteo físico: ajuste con motivo, sin existencias negativas -------------------------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"02943747-e646-4f85-9513-79b789b53c7b","email":"kevin.eduardo@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"f02b52cb-e48e-de69-90a1-8cb30b05495e","email":"supervisor@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE a uuid; m1 uuid := current_setting('t.m1')::uuid;
@@ -141,20 +150,20 @@ END $$;
 RESET ROLE;
 
 -- T5 Calidad, técnicos y cliente no ven Almacén -------------------------------------------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"21ae31ae-2f87-4b3e-9a7c-ebe324ff63c9","email":"danyblasgomez@gmail.com","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"10c485f2-b825-fceb-a12d-01eb532f431d","email":"quality@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   ASSERT (SELECT count(*) FROM public.warehouse_receipts) + (SELECT count(*) FROM public.material_stock) = 0, 'T5 Calidad ve Almacén';
 END $$;
 RESET ROLE;
-SELECT set_config('request.jwt.claims', '{"sub":"c0738b61-0f7f-45a7-b57f-d643bfa2fd64","email":"jose.santiago@vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"839c5623-7541-8448-5b7e-e50b11bba8d3","email":"auxiliar@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   ASSERT (SELECT count(*) FROM public.warehouse_receipts) + (SELECT count(*) FROM public.material_stock)
        + (SELECT count(*) FROM public.odoo_requisitions) = 0, 'T5 un técnico ve Almacén';
 END $$;
 RESET ROLE;
-SELECT set_config('request.jwt.claims', '{"sub":"ffaf29ed-4ad2-47ae-8caf-9b7009ded6c6","email":"demo@vindgroup.com","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4f37862c-c9f1-ce36-7f08-5111f9af837b","email":"client@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   ASSERT (SELECT count(*) FROM public.warehouse_receipts) + (SELECT count(*) FROM public.material_groups) = 0, 'T5 el cliente ve Almacén';

@@ -5,13 +5,20 @@
 -- Ya aplicada (por stdin; en Git Bash /tmp/… se convierte en ruta de Windows):
 --   docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < docker/local-db/tests/25_base_03_roles_nuevos.sql
 -- DEV = dev.local asigna · ANNY pasa a Dirección · KEVIN pasa a Almacén · PRUEBA pasa a Auxiliar de seguridad · FER = técnico
+-- 22-dic (cuentas reales borradas): ANNY = planner_mtto@vindgroup.test · KEVIN = supervisor@vindgroup.test
+--   · FER = repairer@vindgroup.test · PRUEBA = prueba.nuevo@prueba.test (supervisor, se crea aquí)
 
 BEGIN;
 
-SELECT set_config('t.prueba', (SELECT user_id::text FROM public.staff_members WHERE email = 'prueba.nuevo@example.com'), true),
+-- PRUEBA: cuenta de supervisor creada dentro de la prueba (handle_new_user crea su ficha con el rol)
+INSERT INTO auth.users (instance_id, id, aud, role, email, email_confirmed_at, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
+VALUES ('00000000-0000-0000-0000-000000000000', '7e570000-0000-4000-8000-0000000000e1', 'authenticated', 'authenticated',
+        'prueba.nuevo@prueba.test', now(), '{"provider":"email","role_key":"supervisor"}', '{"full_name":"Prueba Nuevo"}', now(), now());
+
+SELECT set_config('t.prueba', (SELECT user_id::text FROM public.staff_members WHERE email = 'prueba.nuevo@prueba.test'), true),
        set_config('t.colab', (SELECT collaborator_id::text FROM public.collaborator_identity ORDER BY collaborator_id LIMIT 1), true),
-       set_config('t.fer', (SELECT id::text FROM public.collaborators WHERE user_id = '5f4615a4-c138-49ba-9485-710f46b6fdc8'), true),
-       set_config('t.puesto', (SELECT job_position_id::text FROM public.collaborators WHERE user_id = '5f4615a4-c138-49ba-9485-710f46b6fdc8'), true);
+       set_config('t.fer', (SELECT id::text FROM public.collaborators WHERE user_id = '4ba6c96a-ad72-0eb6-f06d-d19dc62c93f6'), true),
+       set_config('t.puesto', (SELECT job_position_id::text FROM public.collaborators WHERE user_id = '4ba6c96a-ad72-0eb6-f06d-d19dc62c93f6'), true);
 
 -- T1 catálogo, puestos y CHECK ----------------------------------------------------------------------------------------
 DO $$ BEGIN
@@ -33,24 +40,24 @@ END $$;
 SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-00000000d001","email":"dev.local@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
-  PERFORM public.set_user_role_key('77443e72-4006-4a46-97b6-67c015761db9', 'direccion');
-  PERFORM public.set_user_role_key('02943747-e646-4f85-9513-79b789b53c7b', 'almacen');
+  PERFORM public.set_user_role_key('4ee037b9-2460-868e-e55b-0e4a5fcfeafc', 'direccion');
+  PERFORM public.set_user_role_key('f02b52cb-e48e-de69-90a1-8cb30b05495e', 'almacen');
   PERFORM public.set_user_role_key(current_setting('t.prueba')::uuid, 'hse_aux');
 END $$;
 RESET ROLE;
 DO $$ BEGIN
-  ASSERT (SELECT array_agg(role_key) FROM public.user_roles WHERE user_id = '77443e72-4006-4a46-97b6-67c015761db9') = ARRAY['direccion'],
+  ASSERT (SELECT array_agg(role_key) FROM public.user_roles WHERE user_id = '4ee037b9-2460-868e-e55b-0e4a5fcfeafc') = ARRAY['direccion'],
          'T2 no quedó Dirección';
-  ASSERT (SELECT array_agg(role_key) FROM public.user_roles WHERE user_id = '02943747-e646-4f85-9513-79b789b53c7b') = ARRAY['almacen'],
+  ASSERT (SELECT array_agg(role_key) FROM public.user_roles WHERE user_id = 'f02b52cb-e48e-de69-90a1-8cb30b05495e') = ARRAY['almacen'],
          'T2 user_roles no siguió a Almacén';
   -- rol_04: ya no hay rol grueso que comprobar
 END $$;
 
 -- T3 un técnico no asigna roles -------------------------------------------------------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"5f4615a4-c138-49ba-9485-710f46b6fdc8","email":"fernando.vallejo@vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4ba6c96a-ad72-0eb6-f06d-d19dc62c93f6","email":"repairer@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
-  BEGIN PERFORM public.set_user_role_key('5f4615a4-c138-49ba-9485-710f46b6fdc8', 'direccion'); ASSERT false, 'T3 un técnico se dio Dirección';
+  BEGIN PERFORM public.set_user_role_key('4ba6c96a-ad72-0eb6-f06d-d19dc62c93f6', 'direccion'); ASSERT false, 'T3 un técnico se dio Dirección';
   EXCEPTION WHEN insufficient_privilege THEN NULL; END;
   -- y pide una requisición a su nombre para que Dirección la autorice
   INSERT INTO public.staffing_requests (requested_by, job_position_id, department_code)
@@ -59,7 +66,7 @@ END $$;
 RESET ROLE;
 
 -- T4 Dirección: lee datos personales y autoriza requisiciones, pero no escribe datos personales -------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"77443e72-4006-4a46-97b6-67c015761db9","email":"anny.martinez@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4ee037b9-2460-868e-e55b-0e4a5fcfeafc","email":"planner_mtto@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ DECLARE r jsonb; n int; BEGIN
   r := public.get_collaborator_personal_record(current_setting('t.colab')::uuid);
@@ -74,7 +81,7 @@ END $$;
 RESET ROLE;
 
 -- T5 Almacén y Auxiliar de seguridad tienen sus permisos y no los de otros ----------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"02943747-e646-4f85-9513-79b789b53c7b","email":"kevin.eduardo@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"f02b52cb-e48e-de69-90a1-8cb30b05495e","email":"supervisor@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   ASSERT private.has_permission('catalogs:materiales', 'write'), 'T5 Almacén no escribe materiales';
@@ -83,7 +90,7 @@ DO $$ BEGIN
   ASSERT (SELECT count(*) FROM public.collaborator_identity) = 0, 'T5 Almacén ve CURP';
 END $$;
 RESET ROLE;
-SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.prueba'), 'email', 'prueba.nuevo@example.com', 'role', 'authenticated')::text, true);
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.prueba'), 'email', 'prueba.nuevo@prueba.test', 'role', 'authenticated')::text, true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   ASSERT private.has_permission('hse', 'write'), 'T5 el auxiliar de seguridad no escribe HSE';

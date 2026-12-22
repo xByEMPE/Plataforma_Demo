@@ -5,11 +5,12 @@
 -- Ya aplicada (por stdin; en Git Bash /tmp/… se convierte en ruta de Windows):
 --   docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < docker/local-db/tests/65_rh_12_constancias_sin_matriz.sql
 -- dev.local = TI (courses:write, como RH) · JOSE y FER = técnicos
+-- Cuentas (repunte 22-dic, seed ficticio): JOSE c0738b61 → auxiliar@vindgroup.test (colab …a2) · FER 5f4615a4 → repairer@vindgroup.test (colab …a1)
 
 BEGIN;
 
-SELECT set_config('t.fer', (SELECT id::text FROM public.collaborators WHERE user_id = '5f4615a4-c138-49ba-9485-710f46b6fdc8'), true),
-       set_config('t.jose', (SELECT id::text FROM public.collaborators WHERE user_id = 'c0738b61-0f7f-45a7-b57f-d643bfa2fd64'), true);
+SELECT set_config('t.fer', (SELECT id::text FROM public.collaborators WHERE user_id = '4ba6c96a-ad72-0eb6-f06d-d19dc62c93f6'), true),
+       set_config('t.jose', (SELECT id::text FROM public.collaborators WHERE user_id = '839c5623-7541-8448-5b7e-e50b11bba8d3'), true);
 
 SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-00000000d001","email":"dev.local@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
@@ -58,7 +59,7 @@ END $$;
 RESET ROLE;
 
 -- T6 el técnico no carga constancias (solo RH, courses:write)
-SELECT set_config('request.jwt.claims', '{"sub":"c0738b61-0f7f-45a7-b57f-d643bfa2fd64","email":"jose.santiago@vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"839c5623-7541-8448-5b7e-e50b11bba8d3","email":"auxiliar@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   BEGIN

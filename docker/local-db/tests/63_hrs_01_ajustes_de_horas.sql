@@ -6,6 +6,8 @@
 --   docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < docker/local-db/tests/63_hrs_01_ajustes_de_horas.sql
 -- JOSE = técnico del equipo (manda el reporte con la app) · ANNY = planner de palas (field_reports:write)
 -- KEVIN = supervisor (sin field_reports:write)
+-- Cuentas del seed ficticio: JOSE = auxiliar@vindgroup.test (colaborador …a2), FER = repairer@vindgroup.test (…a1),
+-- ANNY = planner_mtto@vindgroup.test (aquí pasa a planner_palas), KEVIN = supervisor@vindgroup.test
 
 BEGIN;
 
@@ -16,15 +18,15 @@ SELECT set_config('t.dano', (SELECT d.id::text FROM public.repair_damages d
          ORDER BY d.id LIMIT 1), true);
 SELECT set_config('t.proy', (SELECT project_id::text FROM public.repair_damages WHERE id = current_setting('t.dano')::uuid), true);
 SELECT set_config('t.equipo', (SELECT id::text FROM public.project_teams WHERE project_id = current_setting('t.proy')::uuid AND is_active ORDER BY id LIMIT 1), true),
-       set_config('t.jose', (SELECT id::text FROM public.collaborators WHERE user_id = 'c0738b61-0f7f-45a7-b57f-d643bfa2fd64'), true),
-       set_config('t.fer', (SELECT id::text FROM public.collaborators WHERE user_id = '5f4615a4-c138-49ba-9485-710f46b6fdc8'), true),
+       set_config('t.jose', (SELECT id::text FROM public.collaborators WHERE user_id = '839c5623-7541-8448-5b7e-e50b11bba8d3'), true),
+       set_config('t.fer', (SELECT id::text FROM public.collaborators WHERE user_id = '4ba6c96a-ad72-0eb6-f06d-d19dc62c93f6'), true),
        set_config('t.rep', 'aaaaaaaa-0000-5000-8000-000000000063', true);
 INSERT INTO public.project_technicians (project_id, collaborator_id, team_id, is_active)
 VALUES (current_setting('t.proy')::uuid, current_setting('t.jose')::uuid, current_setting('t.equipo')::uuid, true)
 ON CONFLICT (project_id, collaborator_id) DO UPDATE SET team_id = EXCLUDED.team_id, is_active = true;
 SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-00000000d001","email":"dev.local@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
-SELECT public.set_user_role_key('77443e72-4006-4a46-97b6-67c015761db9', 'planner_palas');
+SELECT public.set_user_role_key('4ee037b9-2460-868e-e55b-0e4a5fcfeafc', 'planner_palas');
 RESET ROLE;
 
 -- T1 estructura y privilegios ------------------------------------------------------------------------------------------
@@ -43,7 +45,7 @@ BEGIN
 END $$;
 
 -- T2 JOSE manda el reporte firmado con la app ---------------------------------------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"c0738b61-0f7f-45a7-b57f-d643bfa2fd64","email":"jose.santiago@vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"839c5623-7541-8448-5b7e-e50b11bba8d3","email":"auxiliar@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE p uuid := current_setting('t.proy')::uuid; r uuid := current_setting('t.rep')::uuid; j uuid := current_setting('t.jose')::uuid;
@@ -63,7 +65,7 @@ END $$;
 RESET ROLE;
 
 -- T3 la planner ya no sobrescribe el dato de la app ----------------------------------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"77443e72-4006-4a46-97b6-67c015761db9","email":"anny.martinez@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4ee037b9-2460-868e-e55b-0e4a5fcfeafc","email":"planner_mtto@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE r uuid := current_setting('t.rep')::uuid; n int;
@@ -95,7 +97,7 @@ DECLARE r uuid := current_setting('t.rep')::uuid;
 BEGIN
   INSERT INTO public.daily_report_adjustments (report_id, seq, field, new_value, reason_code, justification)
   VALUES (r, 2, 'minutes', '090', 'error_captura', 'El técnico olvidó cerrar el tramo a tiempo');
-  ASSERT (SELECT old_value = '120' AND new_value = '90' AND adjusted_by = '77443e72-4006-4a46-97b6-67c015761db9'
+  ASSERT (SELECT old_value = '120' AND new_value = '90' AND adjusted_by = '4ee037b9-2460-868e-e55b-0e4a5fcfeafc'
             FROM public.daily_report_adjustments WHERE report_id = r AND field = 'minutes'),
          'T4 el valor anterior, el valor nuevo o quién no quedaron bien';
   INSERT INTO public.daily_report_adjustments (report_id, seq, field, new_value, reason_code, justification)
@@ -137,7 +139,7 @@ DO $$ BEGIN
 END $$;
 
 -- T5 reglas: valores inválidos, motivo inactivo, igual al vigente, campo que no va, y no se edita ni borra un ajuste -----
-SELECT set_config('request.jwt.claims', '{"sub":"77443e72-4006-4a46-97b6-67c015761db9","email":"anny.martinez@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4ee037b9-2460-868e-e55b-0e4a5fcfeafc","email":"planner_mtto@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE r uuid := current_setting('t.rep')::uuid;
@@ -199,7 +201,7 @@ END $$;
 RESET ROLE;
 
 -- T6 el técnico y el supervisor no ajustan; el técnico ve los ajustes de su reporte y la app sigue reenviando -------------
-SELECT set_config('request.jwt.claims', '{"sub":"c0738b61-0f7f-45a7-b57f-d643bfa2fd64","email":"jose.santiago@vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"839c5623-7541-8448-5b7e-e50b11bba8d3","email":"auxiliar@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE r uuid := current_setting('t.rep')::uuid; n int;
@@ -218,7 +220,7 @@ BEGIN
   ASSERT n = 1, 'T6 la app ya no puede reenviar sus renglones';
 END $$;
 RESET ROLE;
-SELECT set_config('request.jwt.claims', '{"sub":"02943747-e646-4f85-9513-79b789b53c7b","email":"kevin.eduardo@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"f02b52cb-e48e-de69-90a1-8cb30b05495e","email":"supervisor@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   BEGIN

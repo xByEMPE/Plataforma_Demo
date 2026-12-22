@@ -4,16 +4,29 @@
 --     | docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f -
 -- Ya aplicada (por stdin; en Git Bash /tmp/… se convierte en ruta de Windows):
 --   docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < docker/local-db/tests/50_per_07_lecturas_proyectos_y_reparaciones.sql
--- KEVIN cambia de rol (lo asigna TI) · FER = técnico real · lo esperado se calcula aparte, como postgres
+-- KEVIN = cuenta creada aquí (kevin.per07@prueba.test, supervisor, sin colaborador: no es responsable de ningún proyecto),
+-- cambia de rol (lo asigna TI) · FER = repairer@ (técnico del seed ficticio) ·
+-- lo esperado se calcula aparte, como postgres
 
 BEGIN;
 
+-- KEVIN: cuenta propia de la prueba (handle_new_user le crea la ficha de personal con rol supervisor). Sin colaborador ligado,
+-- así lo que ve de proyectos sale solo del alcance por línea de su rol, no de ser responsable.
+INSERT INTO auth.users (id, aud, role, email, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
+VALUES ('7e570000-0000-4000-8000-0000000050a1', 'authenticated', 'authenticated', 'kevin.per07@prueba.test',
+        '{"provider":"email","role_key":"supervisor"}', '{"full_name":"Kevin Per07"}', now(), now());
+DO $$ BEGIN
+  ASSERT EXISTS (SELECT 1 FROM public.staff_members WHERE user_id = '7e570000-0000-4000-8000-0000000050a1')
+     AND (SELECT array_agg(role_key) FROM public.user_roles WHERE user_id = '7e570000-0000-4000-8000-0000000050a1') = ARRAY['supervisor'],
+         'datos: la cuenta de KEVIN no quedó como personal con rol supervisor';
+END $$;
+
 -- Lo esperado (sin RLS): proyectos por línea, los de KEVIN como responsable y los del equipo de FER
 CREATE TEMP TABLE esperado AS
-WITH kevin AS (SELECT id FROM public.collaborators WHERE user_id = '02943747-e646-4f85-9513-79b789b53c7b'),
+WITH kevin AS (SELECT id FROM public.collaborators WHERE user_id = '7e570000-0000-4000-8000-0000000050a1'),
      propios AS (SELECT p.id FROM public.projects_backoffice p, kevin WHERE kevin.id IN (p.planner_id, p.supervisor_id, p.coordinator_id)),
      fer AS (SELECT pt.project_id FROM public.project_technicians pt JOIN public.collaborators c ON c.id = pt.collaborator_id
-              WHERE c.user_id = '5f4615a4-c138-49ba-9485-710f46b6fdc8' AND pt.team_id IS NOT NULL AND pt.is_active)
+              WHERE c.user_id = '4ba6c96a-ad72-0eb6-f06d-d19dc62c93f6' AND pt.team_id IS NOT NULL AND pt.is_active)
 SELECT (SELECT count(*) FROM public.projects_backoffice) AS todos,
        (SELECT count(*) FROM public.projects_backoffice WHERE service_line = 'PALAS' OR id IN (SELECT id FROM propios)) AS palas,
        (SELECT count(*) FROM public.projects_backoffice WHERE service_line = 'MANTENIMIENTO' OR id IN (SELECT id FROM propios)) AS mtto,
@@ -27,6 +40,11 @@ SELECT (SELECT count(*) FROM public.projects_backoffice) AS todos,
          AS liberados,
        (SELECT count(*) FROM public.repair_damages d
          WHERE d.project_id IN (SELECT id FROM propios)) AS danios_propios;
+
+-- Guarda: si cada línea ya da todos los proyectos (p. ej. KEVIN responsable de todos), T2 no distinguiría el alcance por línea
+DO $$ BEGIN
+  ASSERT (SELECT palas < todos AND mtto < todos FROM esperado), 'datos: el alcance por línea no se distingue de «todos los proyectos»';
+END $$;
 
 -- T1 estructura --------------------------------------------------------------------------------------------------------------
 DO $$ BEGIN
@@ -45,9 +63,9 @@ CREATE FUNCTION pg_temp.como_kevin(p_rol text) RETURNS void LANGUAGE plpgsql AS 
 BEGIN
   PERFORM set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-00000000d001","email":"dev.local@vindgroup.test","role":"authenticated"}', true);
   EXECUTE 'SET LOCAL ROLE authenticated';
-  PERFORM public.set_user_role_key('02943747-e646-4f85-9513-79b789b53c7b', p_rol);
+  PERFORM public.set_user_role_key('7e570000-0000-4000-8000-0000000050a1', p_rol);
   EXECUTE 'RESET ROLE';
-  PERFORM set_config('request.jwt.claims', '{"sub":"02943747-e646-4f85-9513-79b789b53c7b","email":"kevin.eduardo@bo.vindgroup.com.mx","role":"authenticated"}', true);
+  PERFORM set_config('request.jwt.claims', '{"sub":"7e570000-0000-4000-8000-0000000050a1","email":"kevin.per07@prueba.test","role":"authenticated"}', true);
 END $$;
 
 -- T2 E1: proyectos visibles por alcance y daños visibles por afinidad, con RLS real ----------------------------------------------
@@ -57,7 +75,7 @@ BEGIN
   SELECT * INTO e FROM esperado;
   FOR r IN SELECT * FROM (VALUES
     -- rol,           proyectos esperados, daños esperados (NULL = no se revisa)
-    ('supervisor',    e.palas,  e.danios_propios),  -- su línea; no lee reparaciones (salvo como responsable no: no es afín)
+    ('supervisor',    e.palas,  e.danios_propios),  -- su línea; no lee reparaciones (KEVIN no es responsable de nada; el CASE de abajo exige 0)
     ('planner_palas', e.palas,  e.danios_palas),    -- su línea y revisa reparaciones
     ('planner_mtto',  e.mtto,   0::bigint),         -- su línea; no lee reparaciones
     ('comercial',     e.todos,  0::bigint),         -- todos los proyectos; no lee reparaciones
@@ -71,16 +89,16 @@ BEGIN
     SELECT count(*) INTO danios FROM public.repair_damages;
     EXECUTE 'RESET ROLE';
     ASSERT proyectos = r.esp_proyectos, format('T2 %s ve %s proyectos y debería ver %s', r.rol, proyectos, r.esp_proyectos);
-    -- supervisor: no es afín; lo que ve de daños solo puede venir de ser responsable o equipo, y no lo es → 0
+    -- supervisor: no es afín; lo que ve de daños solo puede venir de ser responsable o equipo, y KEVIN no es ninguno (sin colaborador) → 0
     ASSERT danios = CASE WHEN r.rol = 'supervisor' THEN 0 ELSE r.esp_danios END,
            format('T2 %s ve %s daños y debería ver %s', r.rol, danios, CASE WHEN r.rol = 'supervisor' THEN 0 ELSE r.esp_danios END);
   END LOOP;
 END $$;
 
--- El técnico real (FER): solo los proyectos de su equipo y sus daños
+-- El técnico (FER = repairer@): solo los proyectos de su equipo y sus daños
 SELECT set_config('t.fer_p', (SELECT fer_proyectos::text FROM esperado), true),
        set_config('t.fer_d', (SELECT danios_fer::text FROM esperado), true);
-SELECT set_config('request.jwt.claims', '{"sub":"5f4615a4-c138-49ba-9485-710f46b6fdc8","email":"fernando.vallejo@vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4ba6c96a-ad72-0eb6-f06d-d19dc62c93f6","email":"repairer@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   ASSERT (SELECT count(*) FROM public.projects_backoffice) = current_setting('t.fer_p')::bigint, 'T2 el técnico ve proyectos que no son de su equipo';

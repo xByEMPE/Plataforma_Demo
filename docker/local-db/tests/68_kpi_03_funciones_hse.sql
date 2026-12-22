@@ -5,14 +5,15 @@
 -- Ya aplicada (por stdin; en Git Bash /tmp/… se convierte en ruta de Windows):
 --   docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < docker/local-db/tests/68_kpi_03_funciones_hse.sql
 -- Mes de prueba: abril de 2031 (sin datos reales). Datos de prueba sin disparadores (session_replication_role); se lee como TI.
+-- Cuentas (repunte 22-dic, seed ficticio): JOSE c0738b61 → auxiliar@vindgroup.test (colab …a2) · FER 5f4615a4 → repairer@vindgroup.test (colab …a1)
 
 BEGIN;
 
 SELECT set_config('t.p3', (SELECT t.project_id::text FROM public.project_teams t WHERE t.is_active ORDER BY t.project_id LIMIT 1), true);
 SELECT set_config('t.eq', (SELECT id::text FROM public.project_teams WHERE project_id = current_setting('t.p3')::uuid AND is_active ORDER BY id LIMIT 1), true),
        set_config('t.p1', (SELECT id::text FROM public.projects_backoffice WHERE id <> current_setting('t.p3')::uuid ORDER BY id LIMIT 1), true),
-       set_config('t.jose', (SELECT id::text FROM public.collaborators WHERE user_id = 'c0738b61-0f7f-45a7-b57f-d643bfa2fd64'), true),
-       set_config('t.fer', (SELECT id::text FROM public.collaborators WHERE user_id = '5f4615a4-c138-49ba-9485-710f46b6fdc8'), true),
+       set_config('t.jose', (SELECT id::text FROM public.collaborators WHERE user_id = '839c5623-7541-8448-5b7e-e50b11bba8d3'), true),
+       set_config('t.fer', (SELECT id::text FROM public.collaborators WHERE user_id = '4ba6c96a-ad72-0eb6-f06d-d19dc62c93f6'), true),
        set_config('t.x', (SELECT id::text FROM public.collaborators WHERE is_active AND user_id IS NULL ORDER BY id LIMIT 1), true),
        set_config('t.dev', '00000000-0000-4000-8000-00000000d001', true);
 
@@ -45,7 +46,7 @@ INSERT INTO public.daily_report_time_totals VALUES ('aaaaaaaa-0000-5000-8000-000
 INSERT INTO public.report_signatures VALUES ('aaaaaaaa-0000-5000-8000-0000000068d1', 'ENCARGADO_PARQUE', 'Encargado', repeat('b', 64),
                                              'signatures/x/y.png', '2031-04-03 01:00+00', 0);
 
--- SEG-04 y SEG-05: JOSE (enviado 8-abr, límite 10-abr, arranca 21-abr) y FER (enviado el mismo día del límite, arranca 15-abr);
+-- SEG-04 y SEG-05: JOSE = auxiliar@ (enviado 8-abr, límite 10-abr, arranca 21-abr) y FER = repairer@ (enviado el mismo día del límite, arranca 15-abr);
 -- reemplazo de FER por X pedido el 1-abr (X arranca 15-abr). El 14-abr es día no laborable del proyecto.
 INSERT INTO public.project_technicians (project_id, collaborator_id, team_id, is_active, start_date, access_status, access_requested_at,
                                         access_docs_complete_at_request, client_docs_due_on)

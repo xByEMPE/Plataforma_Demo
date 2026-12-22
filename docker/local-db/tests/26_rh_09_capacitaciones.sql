@@ -5,18 +5,20 @@
 -- Ya aplicada (por stdin; en Git Bash /tmp/… se convierte en ruta de Windows):
 --   docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < docker/local-db/tests/26_rh_09_capacitaciones.sql
 -- DEV asigna · KEVIN pasa a RH · ANNY pasa a Dirección · FER y JOSE = técnicos
+-- 22-dic (cuentas reales borradas): KEVIN = supervisor@vindgroup.test · ANNY = planner_mtto@vindgroup.test
+--   · FER = repairer@vindgroup.test · JOSE = auxiliar@vindgroup.test (colaborador del área técnica)
 
 BEGIN;
 
-SELECT set_config('t.fer', (SELECT id::text FROM public.collaborators WHERE user_id = '5f4615a4-c138-49ba-9485-710f46b6fdc8'), true),
-       set_config('t.jose', (SELECT id::text FROM public.collaborators WHERE user_id = 'c0738b61-0f7f-45a7-b57f-d643bfa2fd64'), true),
+SELECT set_config('t.fer', (SELECT id::text FROM public.collaborators WHERE user_id = '4ba6c96a-ad72-0eb6-f06d-d19dc62c93f6'), true),
+       set_config('t.jose', (SELECT id::text FROM public.collaborators WHERE user_id = '839c5623-7541-8448-5b7e-e50b11bba8d3'), true),
        set_config('t.otro', (SELECT id::text FROM public.collaborators WHERE user_id IS NULL AND is_active ORDER BY id LIMIT 1), true),
        set_config('t.anio', (extract(year FROM current_date)::integer + 1)::text, true);
 
 SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-00000000d001","email":"dev.local@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
-SELECT public.set_user_role_key('02943747-e646-4f85-9513-79b789b53c7b', 'hr_admin'),
-       public.set_user_role_key('77443e72-4006-4a46-97b6-67c015761db9', 'direccion');
+SELECT public.set_user_role_key('f02b52cb-e48e-de69-90a1-8cb30b05495e', 'hr_admin'),
+       public.set_user_role_key('4ee037b9-2460-868e-e55b-0e4a5fcfeafc', 'direccion');
 RESET ROLE;
 
 -- T1 estructura -------------------------------------------------------------------------------------------------------
@@ -32,7 +34,7 @@ BEGIN
 END $$;
 
 -- T2 RH captura cursos y constancias ----------------------------------------------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"02943747-e646-4f85-9513-79b789b53c7b","email":"kevin.eduardo@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"f02b52cb-e48e-de69-90a1-8cb30b05495e","email":"supervisor@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE f uuid := current_setting('t.fer')::uuid; j uuid := current_setting('t.jose')::uuid; o uuid := current_setting('t.otro')::uuid;
@@ -66,11 +68,11 @@ END $$;
 RESET ROLE;
 
 -- T3 Dirección autoriza; después RH ya no lo cambia ---------------------------------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"77443e72-4006-4a46-97b6-67c015761db9","email":"anny.martinez@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4ee037b9-2460-868e-e55b-0e4a5fcfeafc","email":"planner_mtto@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   UPDATE public.training_plans SET approved_at = now() WHERE plan_year = current_setting('t.anio')::smallint;
-  ASSERT (SELECT approved_by = '77443e72-4006-4a46-97b6-67c015761db9' FROM public.training_plans
+  ASSERT (SELECT approved_by = '4ee037b9-2460-868e-e55b-0e4a5fcfeafc' FROM public.training_plans
            WHERE plan_year = current_setting('t.anio')::smallint), 'T3 no se selló quién autorizó';
 END $$;
 RESET ROLE;
@@ -87,7 +89,7 @@ END $$;
 RESET ROLE;
 
 -- T4 cada técnico ve solo lo suyo ---------------------------------------------------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"5f4615a4-c138-49ba-9485-710f46b6fdc8","email":"fernando.vallejo@vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4ba6c96a-ad72-0eb6-f06d-d19dc62c93f6","email":"repairer@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   ASSERT (SELECT count(*) FROM public.collaborator_trainings) = 1, 'T4 el técnico ve constancias ajenas';

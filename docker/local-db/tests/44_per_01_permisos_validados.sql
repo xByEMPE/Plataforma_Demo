@@ -4,14 +4,15 @@
 --     | docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f -
 -- Ya aplicada (por stdin; en Git Bash /tmp/… se convierte en ruta de Windows):
 --   docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < docker/local-db/tests/44_per_01_permisos_validados.sql
--- DEV = TI · KEVIN pasa a Recursos Humanos · ANNY pasa a Dirección · OTRO = el otro supervisor · FER = técnico
+-- Cuentas del seed ficticio: DEV = dev.local (TI) · KEVIN = hr_admin@ (Recursos Humanos) · ANNY = planner_mtto@, pasa a Dirección ·
+-- OTRO = supervisor@ · FER = repairer@ (técnico)
 
 BEGIN;
 
-SELECT set_config('t.kevin', '02943747-e646-4f85-9513-79b789b53c7b', true),
-       set_config('t.anny', '77443e72-4006-4a46-97b6-67c015761db9', true),
-       set_config('t.otro', '20b49c06-89d3-41ce-b028-42b16fc960e3', true),
-       set_config('t.fer', '5f4615a4-c138-49ba-9485-710f46b6fdc8', true);
+SELECT set_config('t.kevin', '9226b1cf-0aea-cfdf-4fa7-a5cc102cf4da', true),
+       set_config('t.anny', '4ee037b9-2460-868e-e55b-0e4a5fcfeafc', true),
+       set_config('t.otro', 'f02b52cb-e48e-de69-90a1-8cb30b05495e', true),
+       set_config('t.fer', '4ba6c96a-ad72-0eb6-f06d-d19dc62c93f6', true);
 
 -- T1 catálogo: acción nueva, permisos del Excel y nombre del rol -------------------------------------------------------------
 DO $$
@@ -72,7 +73,7 @@ BEGIN
 END $$;
 
 -- T3 RN-RH-14: RH registra lo que Dirección autorizó, con comentario obligatorio --------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"02943747-e646-4f85-9513-79b789b53c7b","email":"kevin.eduardo@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"9226b1cf-0aea-cfdf-4fa7-a5cc102cf4da","email":"hr_admin@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   BEGIN UPDATE public.staffing_requests SET status = 'AUTORIZADA' WHERE id = current_setting('t.req1')::uuid;
@@ -89,7 +90,7 @@ DO $$ BEGIN
 END $$;
 
 -- Dirección decide sin comentario
-SELECT set_config('request.jwt.claims', '{"sub":"77443e72-4006-4a46-97b6-67c015761db9","email":"anny.martinez@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4ee037b9-2460-868e-e55b-0e4a5fcfeafc","email":"planner_mtto@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   UPDATE public.staffing_requests SET status = 'RECHAZADA' WHERE id = current_setting('t.req2')::uuid;
@@ -101,7 +102,7 @@ END $$;
 RESET ROLE;
 
 -- T4 RN-RH-15 (RH): registra la autorización del plan anual con comentario obligatorio ----------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"02943747-e646-4f85-9513-79b789b53c7b","email":"kevin.eduardo@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"9226b1cf-0aea-cfdf-4fa7-a5cc102cf4da","email":"hr_admin@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   BEGIN UPDATE public.training_plans SET approved_at = now() WHERE plan_year = 2099;
@@ -116,7 +117,7 @@ DO $$ BEGIN
 END $$;
 
 -- T5 los permisos nuevos llegan a has_permission -------------------------------------------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"20b49c06-89d3-41ce-b028-42b16fc960e3","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"f02b52cb-e48e-de69-90a1-8cb30b05495e","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   ASSERT private.has_permission('leave', 'write'), 'T5 el supervisor no captura vacaciones';
@@ -124,7 +125,7 @@ DO $$ BEGIN
   ASSERT NOT private.has_permission('staffing', 'approve'), 'T5 el supervisor autoriza requisiciones';
 END $$;
 RESET ROLE;
-SELECT set_config('request.jwt.claims', '{"sub":"5f4615a4-c138-49ba-9485-710f46b6fdc8","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4ba6c96a-ad72-0eb6-f06d-d19dc62c93f6","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   ASSERT NOT private.has_permission('courses', 'read'), 'T5 el técnico sigue viendo Capacitación';

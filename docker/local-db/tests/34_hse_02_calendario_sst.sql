@@ -8,12 +8,21 @@
 
 BEGIN;
 
+-- 22-dic (cuentas reales borradas): PRUEBA = cuenta de supervisor creada dentro de la prueba
+-- (handle_new_user crea su ficha con el rol, como la tenía prueba.nuevo@example.com)
+-- Equivalencias: KEVIN = supervisor@vindgroup.test · ANNY = planner_mtto@vindgroup.test · FER = repairer@vindgroup.test
+--   · JOSE = auxiliar@vindgroup.test (mismos permisos que repairer salvo repair_reviews:read_published) · DANY = quality@vindgroup.test
+--   · demo = client@vindgroup.test (cliente de ACCIONA con contacto y accesos a proyectos)
+INSERT INTO auth.users (instance_id, id, aud, role, email, email_confirmed_at, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
+VALUES ('00000000-0000-0000-0000-000000000000', '7e570000-0000-4000-8000-0000000000e1', 'authenticated', 'authenticated',
+        'prueba.nuevo@prueba.test', now(), '{"provider":"email","role_key":"supervisor"}', '{"full_name":"Prueba Nuevo"}', now(), now());
+
 SELECT set_config('t.proy', (SELECT p.id::text FROM public.projects_backoffice p JOIN public.wind_farms w ON w.id = p.wind_farm_id
          WHERE w.state_code IS NOT NULL ORDER BY p.id LIMIT 1), true);
 SELECT set_config('t.zona', (SELECT s.zone_code FROM public.projects_backoffice p JOIN public.wind_farms w ON w.id = p.wind_farm_id
          JOIN public.mx_states s ON s.code = w.state_code WHERE p.id = current_setting('t.proy')::uuid), true),
        set_config('t.parque', (SELECT wind_farm_id::text FROM public.projects_backoffice WHERE id = current_setting('t.proy')::uuid), true),
-       set_config('t.prueba', (SELECT user_id::text FROM public.staff_members WHERE email = 'prueba.nuevo@example.com'), true);
+       set_config('t.prueba', (SELECT user_id::text FROM public.staff_members WHERE email = 'prueba.nuevo@prueba.test'), true);
 
 SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-00000000d001","email":"dev.local@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
@@ -58,7 +67,7 @@ UPDATE public.wind_farms SET state_code = (SELECT code FROM public.mx_states WHE
  WHERE id = current_setting('t.parque')::uuid;
 
 -- T3 la jefa de HSE mueve un estado de zona (hse_05 quitó los hospitales: RN-HSE-15 fuera de alcance) -------------------
-SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.prueba'), 'email', 'prueba.nuevo@example.com', 'role', 'authenticated')::text, true);
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.prueba'), 'email', 'prueba.nuevo@prueba.test', 'role', 'authenticated')::text, true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE n int;
@@ -70,7 +79,7 @@ END $$;
 RESET ROLE;
 
 -- T4 Calendario SST: visitas con su zona, realizadas, cumplimiento; quién ve y quién captura ---------------------------------
-SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.prueba'), 'email', 'prueba.nuevo@example.com', 'role', 'authenticated')::text, true);
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.prueba'), 'email', 'prueba.nuevo@prueba.test', 'role', 'authenticated')::text, true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE s uuid; v uuid; x uuid; otra text := CASE current_setting('t.zona') WHEN 'norte' THEN 'sur' ELSE 'norte' END;
@@ -100,7 +109,7 @@ BEGIN
 END $$;
 RESET ROLE;
 
-SELECT set_config('request.jwt.claims', '{"sub":"02943747-e646-4f85-9513-79b789b53c7b","email":"kevin.eduardo@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"f02b52cb-e48e-de69-90a1-8cb30b05495e","email":"supervisor@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   -- per_08: el calendario lo consulta HSE (y el responsable de cada actividad); el supervisor no tiene «HSE · Consultar»
@@ -112,7 +121,7 @@ DO $$ BEGIN
   ASSERT (SELECT zone_code FROM public.mx_states WHERE code = 'OAX') = 'sur', 'T4 el supervisor movió un estado de zona';
 END $$;
 
-SELECT set_config('request.jwt.claims', '{"sub":"c0738b61-0f7f-45a7-b57f-d643bfa2fd64","email":"jose.santiago@vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"839c5623-7541-8448-5b7e-e50b11bba8d3","email":"auxiliar@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   ASSERT (SELECT count(*) FROM public.sst_calendar_events) = 0, 'T4 un técnico ve el calendario SST';
@@ -123,7 +132,7 @@ END $$;
 RESET ROLE;
 
 -- T5 el cliente no ve catálogos ni calendario --------------------------------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"ffaf29ed-4ad2-47ae-8caf-9b7009ded6c6","email":"demo@vindgroup.com","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4f37862c-c9f1-ce36-7f08-5111f9af837b","email":"client@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   ASSERT (SELECT count(*) FROM public.mx_states) + (SELECT count(*) FROM public.sst_calendar_events) = 0,

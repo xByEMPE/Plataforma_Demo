@@ -6,6 +6,8 @@
 --   docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < docker/local-db/tests/70_kpi_05_cierre_mensual.sql
 -- Mes de prueba: enero de 2001 (sin datos reales). dev.local = TI (quality:write y hse:write) · KEVIN = Calidad (solo quality)
 -- · JOSE = técnico.
+-- Cuentas (repunte 22-dic, seed ficticio): KEVIN 02943747 → supervisor@vindgroup.test (aquí pasa a quality; lo asigna el Master Dev
+-- enrique.hernandez, ti_lead real) · JOSE c0738b61 → auxiliar@vindgroup.test
 
 BEGIN;
 
@@ -19,7 +21,7 @@ INSERT INTO public.kpi_monthly_snapshots (kpi_code, period_month, numerator, den
 VALUES ('CAL-02', '2001-01-01', 10, 20, now());
 SELECT set_config('request.jwt.claims', '{"sub":"0c1c7b06-22c7-4140-bf16-24e2837ceca5","email":"enrique.hernandez@bo.vindgroup.com.mx","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
-SELECT public.set_user_role_key('02943747-e646-4f85-9513-79b789b53c7b', 'quality');
+SELECT public.set_user_role_key('f02b52cb-e48e-de69-90a1-8cb30b05495e', 'quality');
 RESET ROLE;
 
 -- T1 TI cierra enero de Calidad: foto de los 8 calculados y NC en borrador por los 2 fuera de meta ---------------------------
@@ -74,7 +76,7 @@ DO $$ BEGIN
   EXCEPTION WHEN check_violation THEN NULL; END;
 END $$;
 RESET ROLE;
-SELECT set_config('request.jwt.claims', '{"sub":"02943747-e646-4f85-9513-79b789b53c7b","email":"kevin.eduardo@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"f02b52cb-e48e-de69-90a1-8cb30b05495e","email":"supervisor@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   BEGIN
@@ -83,7 +85,7 @@ DO $$ BEGIN
   EXCEPTION WHEN insufficient_privilege THEN NULL; END;
 END $$;
 RESET ROLE;
-SELECT set_config('request.jwt.claims', '{"sub":"c0738b61-0f7f-45a7-b57f-d643bfa2fd64","email":"jose.santiago@vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"839c5623-7541-8448-5b7e-e50b11bba8d3","email":"auxiliar@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   BEGIN

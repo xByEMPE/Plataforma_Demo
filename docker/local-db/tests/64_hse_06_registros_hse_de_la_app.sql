@@ -6,14 +6,16 @@
 --   docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < docker/local-db/tests/64_hse_06_registros_hse_de_la_app.sql
 -- JOSE = técnico del equipo (la app) · FER = técnico fuera del proyecto · KEVIN = HSE · ANNY = RH (hr_admin)
 -- dev.local = TI · DEMO = cliente. KEVIN y ANNY cambian de rol con set_user_role_key firmado por el Master Dev.
+-- Cuentas (repunte 22-dic, seed ficticio): JOSE c0738b61 → auxiliar@vindgroup.test (colab …a2) · FER 5f4615a4 → repairer@vindgroup.test
+-- (colab …a1) · KEVIN 02943747 → supervisor@vindgroup.test · ANNY 77443e72 → planner_mtto@vindgroup.test · DEMO ffaf29ed → client@vindgroup.test
 
 BEGIN;
 
 -- Escenario: un proyecto con equipo activo; JOSE entra al equipo el día 15 del mes pasado; FER queda fuera.
 SELECT set_config('t.proy', (SELECT t.project_id::text FROM public.project_teams t WHERE t.is_active ORDER BY t.project_id LIMIT 1), true);
 SELECT set_config('t.equipo', (SELECT id::text FROM public.project_teams WHERE project_id = current_setting('t.proy')::uuid AND is_active ORDER BY id LIMIT 1), true),
-       set_config('t.jose', (SELECT id::text FROM public.collaborators WHERE user_id = 'c0738b61-0f7f-45a7-b57f-d643bfa2fd64'), true),
-       set_config('t.fer', (SELECT id::text FROM public.collaborators WHERE user_id = '5f4615a4-c138-49ba-9485-710f46b6fdc8'), true),
+       set_config('t.jose', (SELECT id::text FROM public.collaborators WHERE user_id = '839c5623-7541-8448-5b7e-e50b11bba8d3'), true),
+       set_config('t.fer', (SELECT id::text FROM public.collaborators WHERE user_id = '4ba6c96a-ad72-0eb6-f06d-d19dc62c93f6'), true),
        -- fechas en la zona del proyecto: ayer (diarios) y el mes pasado (mensuales)
        set_config('t.ayer', ((now() AT TIME ZONE 'America/Mexico_City')::date - 1)::text, true),
        set_config('t.mes', (date_trunc('month', (now() AT TIME ZONE 'America/Mexico_City')::date) - interval '1 month')::date::text, true);
@@ -26,8 +28,8 @@ UPDATE public.project_technicians SET is_active = false
  WHERE project_id = current_setting('t.proy')::uuid AND collaborator_id = current_setting('t.fer')::uuid;
 SELECT set_config('request.jwt.claims', '{"sub":"0c1c7b06-22c7-4140-bf16-24e2837ceca5","email":"enrique.hernandez@bo.vindgroup.com.mx","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
-SELECT public.set_user_role_key('02943747-e646-4f85-9513-79b789b53c7b', 'hse'),
-       public.set_user_role_key('77443e72-4006-4a46-97b6-67c015761db9', 'hr_admin');
+SELECT public.set_user_role_key('f02b52cb-e48e-de69-90a1-8cb30b05495e', 'hse'),
+       public.set_user_role_key('4ee037b9-2460-868e-e55b-0e4a5fcfeafc', 'hr_admin');
 RESET ROLE;
 
 -- Ids que usan las pruebas (los genera el teléfono)
@@ -63,13 +65,13 @@ BEGIN
 END $$;
 
 -- T2 JOSE (la app): entregas, duplicados, retardo, PT, mensuales, artículos, respuestas y signos vitales ------------------
-SELECT set_config('request.jwt.claims', '{"sub":"c0738b61-0f7f-45a7-b57f-d643bfa2fd64","email":"jose.santiago@vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"839c5623-7541-8448-5b7e-e50b11bba8d3","email":"auxiliar@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE
   p uuid := current_setting('t.proy')::uuid; eq uuid := current_setting('t.equipo')::uuid; j uuid := current_setting('t.jose')::uuid;
   ayer date := current_setting('t.ayer')::date; mes date := current_setting('t.mes')::date;
-  tz text := 'America/Mexico_City'; yo uuid := 'c0738b61-0f7f-45a7-b57f-d643bfa2fd64';
+  tz text := 'America/Mexico_City'; yo uuid := '839c5623-7541-8448-5b7e-e50b11bba8d3';
   pla uuid := (SELECT id FROM public.hse_form_templates WHERE code = 'PLATICA');
   sv uuid := (SELECT id FROM public.hse_form_templates WHERE code = 'SIGNOS_VITALES');
   pt uuid := (SELECT id FROM public.hse_form_templates WHERE code = 'PT');
@@ -102,7 +104,8 @@ BEGIN
                                       capture_elapsed_ms, capture_boot_count)
   VALUES (current_setting('t.pla1')::uuid, pla, p, eq, ayer, yo, 'JOSE', (ayer + time '07:00') AT TIME ZONE tz, 1000, 3)
   ON CONFLICT (id) DO NOTHING;
-  ASSERT (SELECT count(*) FROM public.hse_submissions WHERE template_id = pla) = 3, 'T2 el reenvío duplicó la entrega';
+  -- (solo el proyecto de la prueba: auxiliar@ ya tiene una plática y un PT del seed en PE-0004-26)
+  ASSERT (SELECT count(*) FROM public.hse_submissions WHERE template_id = pla AND project_id = p) = 3, 'T2 el reenvío duplicó la entrega';
 
   -- signos vitales capturados a las 21:00: tarde
   INSERT INTO public.hse_submissions (id, template_id, project_id, team_id, report_date, submitted_by, signer_name, captured_at,
@@ -126,7 +129,7 @@ BEGIN
   INSERT INTO public.hse_submissions (id, template_id, project_id, team_id, report_date, submitted_by, signer_name, captured_at,
                                       capture_elapsed_ms, capture_boot_count, coverage)
   VALUES (gen_random_uuid(), pt, p, eq, ayer, yo, 'JOSE', (ayer + time '10:00') AT TIME ZONE tz, 1000, 3, 'SEMANAL');
-  ASSERT (SELECT valid_until FROM public.hse_submissions WHERE template_id = pt) = ayer + 6, 'T2 el PT semanal no cubre 6 días más';
+  ASSERT (SELECT valid_until FROM public.hse_submissions WHERE template_id = pt AND project_id = p) = ayer + 6, 'T2 el PT semanal no cubre 6 días más';
 
   -- artículo dado de alta por el técnico: el id lo calcula la base igual que la app
   INSERT INTO public.hse_assets (id, kind, code) VALUES (NULL, 'VEHICULO', 'abc-12 3') RETURNING id INTO activo;
@@ -194,7 +197,7 @@ INSERT INTO storage.objects (bucket_id, name)
 VALUES ('field-photos', current_setting('t.proy') || '/hse/' || current_setting('t.pla2') || '/foto.jpg');
 
 -- T3 FER (fuera del proyecto) no ve ni escribe ---------------------------------------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"5f4615a4-c138-49ba-9485-710f46b6fdc8","email":"fernando.vallejo@vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4ba6c96a-ad72-0eb6-f06d-d19dc62c93f6","email":"repairer@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   ASSERT (SELECT count(*) FROM public.hse_submissions WHERE project_id = current_setting('t.proy')::uuid) = 0, 'T3 FER ve entregas de otro proyecto';
@@ -202,14 +205,14 @@ DO $$ BEGIN
     INSERT INTO public.hse_submissions (id, template_id, project_id, team_id, report_date, submitted_by, signer_name, captured_at,
                                         capture_elapsed_ms, capture_boot_count)
     VALUES (gen_random_uuid(), (SELECT id FROM public.hse_form_templates WHERE code = 'JSA_AST'), current_setting('t.proy')::uuid,
-            current_setting('t.equipo')::uuid, current_setting('t.ayer')::date, '5f4615a4-c138-49ba-9485-710f46b6fdc8', 'FER', now(), 1, 1);
+            current_setting('t.equipo')::uuid, current_setting('t.ayer')::date, '4ba6c96a-ad72-0eb6-f06d-d19dc62c93f6', 'FER', now(), 1, 1);
     ASSERT false, 'T3 FER registró en un proyecto que no es suyo';
   EXCEPTION WHEN insufficient_privilege THEN NULL; END;
 END $$;
 RESET ROLE;
 
 -- T4 HSE: ve, lee signos vitales, anula (sube la siguiente) y aprueba el reemplazo ----------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"02943747-e646-4f85-9513-79b789b53c7b","email":"kevin.eduardo@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"f02b52cb-e48e-de69-90a1-8cb30b05495e","email":"supervisor@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   ASSERT (SELECT count(*) FROM public.hse_submissions WHERE project_id = current_setting('t.proy')::uuid) >= 8, 'T4 HSE no ve las entregas';
@@ -221,13 +224,13 @@ DO $$ BEGIN
   ASSERT (SELECT status FROM public.hse_submissions WHERE id = current_setting('t.pla3')::uuid) = 'DUPLICADA',
          'T4 subió la sospechosa en lugar de la normal';
   UPDATE public.hse_submissions SET status = 'APROBADA' WHERE id = current_setting('t.ree')::uuid;
-  ASSERT (SELECT verified_by = '02943747-e646-4f85-9513-79b789b53c7b' AND verified_at IS NOT NULL FROM public.hse_submissions
+  ASSERT (SELECT verified_by = 'f02b52cb-e48e-de69-90a1-8cb30b05495e' AND verified_at IS NOT NULL FROM public.hse_submissions
            WHERE id = current_setting('t.ree')::uuid), 'T4 la aprobación no dejó quién y cuándo';
 END $$;
 RESET ROLE;
 
 -- T5 RH lee signos vitales; TI ve las entregas pero no los signos vitales (RN-PER-05); el cliente no ve nada ----------------
-SELECT set_config('request.jwt.claims', '{"sub":"77443e72-4006-4a46-97b6-67c015761db9","email":"anny.martinez@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4ee037b9-2460-868e-e55b-0e4a5fcfeafc","email":"planner_mtto@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   ASSERT (SELECT count(*) FROM public.hse_vital_signs) = 1, 'T5 RH no lee los signos vitales';
@@ -240,7 +243,7 @@ DO $$ BEGIN
   ASSERT (SELECT count(*) FROM public.hse_vital_signs) = 0, 'T5 TI lee signos vitales';
 END $$;
 RESET ROLE;
-SELECT set_config('request.jwt.claims', '{"sub":"ffaf29ed-4ad2-47ae-8caf-9b7009ded6c6","email":"demo@vindgroup.com","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4f37862c-c9f1-ce36-7f08-5111f9af837b","email":"client@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   ASSERT (SELECT count(*) FROM public.hse_submissions) + (SELECT count(*) FROM public.hse_assets)

@@ -9,6 +9,15 @@
 
 BEGIN;
 
+-- 22-dic (cuentas reales borradas): PRUEBA = cuenta de supervisor creada dentro de la prueba
+-- (handle_new_user crea su ficha con el rol, como la tenía prueba.nuevo@example.com)
+-- Equivalencias: KEVIN = supervisor@vindgroup.test · ANNY = planner_mtto@vindgroup.test · FER = repairer@vindgroup.test
+--   · JOSE = auxiliar@vindgroup.test (mismos permisos que repairer salvo repair_reviews:read_published) · DANY = quality@vindgroup.test
+--   · demo = cliente04@cliente.test (cliente sin empresa; la prueba lo liga al contacto del proyecto)
+INSERT INTO auth.users (instance_id, id, aud, role, email, email_confirmed_at, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
+VALUES ('00000000-0000-0000-0000-000000000000', '7e570000-0000-4000-8000-0000000000e1', 'authenticated', 'authenticated',
+        'prueba.nuevo@prueba.test', now(), '{"provider":"email","role_key":"supervisor"}', '{"full_name":"Prueba Nuevo"}', now(), now());
+
 -- Escenario: un daño de un proyecto con equipo activo y con contactos de su cliente; JOSE entra al equipo, FER queda fuera;
 -- la cuenta demo se liga a un contacto de esa empresa.
 SELECT set_config('t.dano', (SELECT d.id::text FROM public.repair_damages d JOIN public.projects_backoffice p ON p.id = d.project_id
@@ -17,10 +26,10 @@ SELECT set_config('t.dano', (SELECT d.id::text FROM public.repair_damages d JOIN
          ORDER BY d.id LIMIT 1), true);
 SELECT set_config('t.proy', (SELECT project_id::text FROM public.repair_damages WHERE id = current_setting('t.dano')::uuid), true);
 SELECT set_config('t.equipo', (SELECT id::text FROM public.project_teams WHERE project_id = current_setting('t.proy')::uuid AND is_active ORDER BY id LIMIT 1), true),
-       set_config('t.jose', (SELECT id::text FROM public.collaborators WHERE user_id = 'c0738b61-0f7f-45a7-b57f-d643bfa2fd64'), true),
-       set_config('t.fer', (SELECT id::text FROM public.collaborators WHERE user_id = '5f4615a4-c138-49ba-9485-710f46b6fdc8'), true),
-       set_config('t.demo', 'ffaf29ed-4ad2-47ae-8caf-9b7009ded6c6', true),
-       set_config('t.prueba', (SELECT user_id::text FROM public.staff_members WHERE email = 'prueba.nuevo@example.com'), true);
+       set_config('t.jose', (SELECT id::text FROM public.collaborators WHERE user_id = '839c5623-7541-8448-5b7e-e50b11bba8d3'), true),
+       set_config('t.fer', (SELECT id::text FROM public.collaborators WHERE user_id = '4ba6c96a-ad72-0eb6-f06d-d19dc62c93f6'), true),
+       set_config('t.demo', 'c11e0000-0000-4000-8000-000000000004', true),
+       set_config('t.prueba', (SELECT user_id::text FROM public.staff_members WHERE email = 'prueba.nuevo@prueba.test'), true);
 SELECT set_config('t.contacto', (SELECT cc.id::text FROM public.company_contacts cc JOIN public.projects_backoffice p ON p.client_id = cc.company_id
          WHERE p.id = current_setting('t.proy')::uuid AND cc.is_active ORDER BY cc.id LIMIT 1), true);
 INSERT INTO public.project_technicians (project_id, collaborator_id, team_id, is_active)
@@ -33,7 +42,7 @@ UPDATE public.company_contacts SET user_id = current_setting('t.demo')::uuid WHE
 
 SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-00000000d001","email":"dev.local@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
-SELECT public.set_user_role_key('02943747-e646-4f85-9513-79b789b53c7b', 'coord_palas'),
+SELECT public.set_user_role_key('f02b52cb-e48e-de69-90a1-8cb30b05495e', 'coord_palas'),
        public.set_user_role_key(current_setting('t.prueba')::uuid, 'supervisor');
 RESET ROLE;
 
@@ -61,7 +70,7 @@ BEGIN
 END $$;
 
 -- T1b solo TI liga cuentas con contactos, y solo cuentas de cliente --------------------------------------------------------
-SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.prueba'), 'email', 'prueba.nuevo@example.com', 'role', 'authenticated')::text, true);
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.prueba'), 'email', 'prueba.nuevo@prueba.test', 'role', 'authenticated')::text, true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   BEGIN UPDATE public.company_contacts SET user_id = NULL WHERE id = current_setting('t.contacto')::uuid;
@@ -75,14 +84,14 @@ RESET ROLE;
 SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-00000000d001","email":"dev.local@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
-  BEGIN UPDATE public.company_contacts SET user_id = 'c0738b61-0f7f-45a7-b57f-d643bfa2fd64' WHERE id = current_setting('t.contacto')::uuid;
+  BEGIN UPDATE public.company_contacts SET user_id = '839c5623-7541-8448-5b7e-e50b11bba8d3' WHERE id = current_setting('t.contacto')::uuid;
     ASSERT false, 'T1b se ligó un técnico como contacto del cliente';
   EXCEPTION WHEN check_violation THEN NULL; END;
 END $$;
 RESET ROLE;
 
 -- T2 el técnico del equipo sube el informe; FER, fuera del equipo, no; el cliente aún no lo ve ------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"c0738b61-0f7f-45a7-b57f-d643bfa2fd64","email":"jose.santiago@vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"839c5623-7541-8448-5b7e-e50b11bba8d3","email":"auxiliar@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE r uuid; dano uuid := current_setting('t.dano')::uuid; proy uuid := current_setting('t.proy')::uuid;
@@ -105,14 +114,14 @@ BEGIN
   BEGIN UPDATE public.service_report_versions SET status = 'REVISION_COORDINADOR' WHERE report_id = r;
     ASSERT false, 'T2 el técnico se revisó solo';
   EXCEPTION WHEN insufficient_privilege THEN NULL; END;
-  BEGIN UPDATE public.service_report_versions SET created_by = '21ae31ae-2f87-4b3e-9a7c-ebe324ff63c9' WHERE report_id = r;
+  BEGIN UPDATE public.service_report_versions SET created_by = '10c485f2-b825-fceb-a12d-01eb532f431d' WHERE report_id = r;
     ASSERT false, 'T2 se cambió quién subió la versión';
   EXCEPTION WHEN insufficient_privilege THEN NULL; END;
   INSERT INTO storage.objects (bucket_id, name) VALUES ('service-reports', r || '/1/informe.pdf');
 END $$;
 RESET ROLE;
 
-SELECT set_config('request.jwt.claims', '{"sub":"5f4615a4-c138-49ba-9485-710f46b6fdc8","email":"fernando.vallejo@vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4ba6c96a-ad72-0eb6-f06d-d19dc62c93f6","email":"repairer@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   BEGIN INSERT INTO public.service_reports (project_id, report_type, folio) VALUES (current_setting('t.proy')::uuid, 'inspeccion', 'PRUEBA-CAL-004');
@@ -126,7 +135,7 @@ DO $$ BEGIN
 END $$;
 RESET ROLE;
 
-SELECT set_config('request.jwt.claims', '{"sub":"ffaf29ed-4ad2-47ae-8caf-9b7009ded6c6","email":"demo@vindgroup.com","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"c11e0000-0000-4000-8000-000000000004","email":"cliente04@cliente.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   ASSERT (SELECT count(*) FROM public.service_reports WHERE folio LIKE 'PRUEBA-CAL-%') = 0, 'T2 el cliente ve un informe sin liberar';
@@ -135,7 +144,7 @@ END $$;
 RESET ROLE;
 
 -- T3 el coordinador revisa, observa y rechaza la versión 1 -------------------------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"02943747-e646-4f85-9513-79b789b53c7b","email":"kevin.eduardo@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"f02b52cb-e48e-de69-90a1-8cb30b05495e","email":"supervisor@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE r uuid := current_setting('t.rep')::uuid; o uuid;
@@ -162,7 +171,7 @@ END $$;
 RESET ROLE;
 
 -- T4 el técnico corrige en la versión 2; no puede observar ---------------------------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"c0738b61-0f7f-45a7-b57f-d643bfa2fd64","email":"jose.santiago@vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"839c5623-7541-8448-5b7e-e50b11bba8d3","email":"auxiliar@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE r uuid := current_setting('t.rep')::uuid;
@@ -179,7 +188,7 @@ BEGIN
 END $$;
 RESET ROLE;
 
-SELECT set_config('request.jwt.claims', '{"sub":"02943747-e646-4f85-9513-79b789b53c7b","email":"kevin.eduardo@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"f02b52cb-e48e-de69-90a1-8cb30b05495e","email":"supervisor@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE r uuid := current_setting('t.rep')::uuid;
@@ -193,7 +202,7 @@ END $$;
 RESET ROLE;
 
 -- T5 Calidad: observación abierta impide aceptar; al cerrarla acepta y libera; ya no cambia; índice; calificación ------------
-SELECT set_config('request.jwt.claims', '{"sub":"21ae31ae-2f87-4b3e-9a7c-ebe324ff63c9","email":"danyblasgomez@gmail.com","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"10c485f2-b825-fceb-a12d-01eb532f431d","email":"quality@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE r uuid := current_setting('t.rep')::uuid; o uuid; p uuid := current_setting('t.proy')::uuid;
@@ -232,7 +241,7 @@ END $$;
 RESET ROLE;
 
 -- T6 el cliente ve solo lo liberado, sin observaciones; firma una vez ----------------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"ffaf29ed-4ad2-47ae-8caf-9b7009ded6c6","email":"demo@vindgroup.com","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"c11e0000-0000-4000-8000-000000000004","email":"cliente04@cliente.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE r uuid := current_setting('t.rep')::uuid; firma text := current_setting('t.rep') || '/2/firma-cliente.png';
@@ -275,7 +284,7 @@ END $$;
 RESET ROLE;
 
 -- T7 el portal (registro «proyectos») abre un informe de inspección; Calidad ve el PDF del técnico; JOSE no firma -----------
-SELECT set_config('request.jwt.claims', '{"sub":"77443e72-4006-4a46-97b6-67c015761db9","email":"anny.martinez@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4ee037b9-2460-868e-e55b-0e4a5fcfeafc","email":"planner_mtto@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   INSERT INTO public.service_reports (project_id, report_type, folio, due_on)
@@ -286,7 +295,7 @@ DO $$ BEGIN
 END $$;
 RESET ROLE;
 
-SELECT set_config('request.jwt.claims', '{"sub":"c0738b61-0f7f-45a7-b57f-d643bfa2fd64","email":"jose.santiago@vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"839c5623-7541-8448-5b7e-e50b11bba8d3","email":"auxiliar@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   BEGIN PERFORM public.sign_service_report(current_setting('t.rep')::uuid, 2::smallint, current_setting('t.rep') || '/2/x.png', 'image/png', 1, repeat('b', 64));

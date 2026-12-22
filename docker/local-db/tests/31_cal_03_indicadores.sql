@@ -8,13 +8,21 @@
 
 BEGIN;
 
-SELECT set_config('t.prueba', (SELECT user_id::text FROM public.staff_members WHERE email = 'prueba.nuevo@example.com'), true);
+-- 22-dic (cuentas reales borradas): PRUEBA = cuenta de supervisor creada dentro de la prueba
+-- (handle_new_user crea su ficha con el rol, como la tenía prueba.nuevo@example.com)
+-- Equivalencias: KEVIN = supervisor@vindgroup.test · ANNY = planner_mtto@vindgroup.test · FER = repairer@vindgroup.test
+--   · JOSE = auxiliar@vindgroup.test (mismos permisos que repairer salvo repair_reviews:read_published) · DANY = quality@vindgroup.test
+INSERT INTO auth.users (instance_id, id, aud, role, email, email_confirmed_at, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
+VALUES ('00000000-0000-0000-0000-000000000000', '7e570000-0000-4000-8000-0000000000e1', 'authenticated', 'authenticated',
+        'prueba.nuevo@prueba.test', now(), '{"provider":"email","role_key":"supervisor"}', '{"full_name":"Prueba Nuevo"}', now(), now());
+
+SELECT set_config('t.prueba', (SELECT user_id::text FROM public.staff_members WHERE email = 'prueba.nuevo@prueba.test'), true);
 
 SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-00000000d001","email":"dev.local@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 SELECT public.set_user_role_key(current_setting('t.prueba')::uuid, 'hse'),
-       public.set_user_role_key('02943747-e646-4f85-9513-79b789b53c7b', 'hse_aux'),
-       public.set_user_role_key('77443e72-4006-4a46-97b6-67c015761db9', 'direccion');
+       public.set_user_role_key('f02b52cb-e48e-de69-90a1-8cb30b05495e', 'hse_aux'),
+       public.set_user_role_key('4ee037b9-2460-868e-e55b-0e4a5fcfeafc', 'direccion');
 RESET ROLE;
 
 -- T1 estructura, privilegios y los 21 indicadores -------------------------------------------------------------------------
@@ -43,7 +51,7 @@ BEGIN
 END $$;
 
 -- T2 Calidad edita metas de los CAL; no código ni dirección; HSE no toca los CAL; la base del TRIR se cambia en parámetros ----
-SELECT set_config('request.jwt.claims', '{"sub":"21ae31ae-2f87-4b3e-9a7c-ebe324ff63c9","email":"danyblasgomez@gmail.com","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"10c485f2-b825-fceb-a12d-01eb532f431d","email":"quality@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   UPDATE public.kpi_definitions SET warning_threshold = 80 WHERE code = 'CAL-02';
@@ -62,7 +70,7 @@ DO $$ BEGIN
   ASSERT (SELECT target FROM public.kpi_definitions WHERE code = 'SEG-04') = 100, 'T2 Calidad cambió una meta de HSE';
 END $$;
 
-SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.prueba'), 'email', 'prueba.nuevo@example.com', 'role', 'authenticated')::text, true);
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.prueba'), 'email', 'prueba.nuevo@prueba.test', 'role', 'authenticated')::text, true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   BEGIN UPDATE public.kpi_definitions SET multiplier = 1000000 WHERE code = 'SEG-03';
@@ -83,7 +91,7 @@ END $$;
 UPDATE public.business_parameters SET value = 200000 WHERE code = 'trir_base_hours';
 
 -- T3 fotos de noviembre: Calidad captura los manuales; los calculados los guarda el sistema --------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"21ae31ae-2f87-4b3e-9a7c-ebe324ff63c9","email":"danyblasgomez@gmail.com","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"10c485f2-b825-fceb-a12d-01eb532f431d","email":"quality@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE s uuid;
@@ -110,7 +118,7 @@ BEGIN
 END $$;
 RESET ROLE;
 
-SELECT set_config('request.jwt.claims', '{"sub":"02943747-e646-4f85-9513-79b789b53c7b","email":"kevin.eduardo@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"f02b52cb-e48e-de69-90a1-8cb30b05495e","email":"supervisor@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   BEGIN INSERT INTO public.kpi_monthly_snapshots (kpi_code, period_month, numerator, denominator) VALUES ('CAL-10', '2026-11-01', 1, 1);
@@ -125,7 +133,7 @@ VALUES ('CAL-01', '2026-10-01', 10, 10), ('CAL-01', '2026-11-01', 9, 10), ('CAL-
        ('CAL-07', '2026-11-01', 1, 20), ('SEG-03', '2026-11-01', 0, 0), ('SEG-10', '2026-11-01', 24, 2);
 
 -- T4 resultados: valor, semáforo y acumulado, cada quien su área ------------------------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"21ae31ae-2f87-4b3e-9a7c-ebe324ff63c9","email":"danyblasgomez@gmail.com","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"10c485f2-b825-fceb-a12d-01eb532f431d","email":"quality@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   ASSERT (SELECT value = 85 AND status = 'EN_ATENCION' FROM public.kpi_monthly_results WHERE kpi_code = 'CAL-02'),
@@ -142,7 +150,7 @@ DO $$ BEGIN
 END $$;
 RESET ROLE;
 
-SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.prueba'), 'email', 'prueba.nuevo@example.com', 'role', 'authenticated')::text, true);
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.prueba'), 'email', 'prueba.nuevo@prueba.test', 'role', 'authenticated')::text, true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   ASSERT (SELECT status FROM public.kpi_monthly_results WHERE kpi_code = 'SEG-03') = 'SIN_DATOS', 'T4 TRIR sin horas debe decir sin datos';
@@ -152,7 +160,7 @@ DO $$ BEGIN
 END $$;
 RESET ROLE;
 
-SELECT set_config('request.jwt.claims', '{"sub":"c0738b61-0f7f-45a7-b57f-d643bfa2fd64","email":"jose.santiago@vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"839c5623-7541-8448-5b7e-e50b11bba8d3","email":"auxiliar@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   ASSERT (SELECT count(*) FROM public.kpi_definitions) = 0 AND (SELECT count(*) FROM public.kpi_monthly_results) = 0,
@@ -161,13 +169,13 @@ END $$;
 RESET ROLE;
 
 -- T5 reporte de noviembre y sus firmas: Calidad, HSE y al final Dirección --------------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"21ae31ae-2f87-4b3e-9a7c-ebe324ff63c9","email":"danyblasgomez@gmail.com","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"10c485f2-b825-fceb-a12d-01eb532f431d","email":"quality@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   INSERT INTO public.kpi_monthly_reports (period_month, key_message, relevant_facts)
   VALUES ('2026-11-01', 'Quejas fuera de meta por un cliente', 'Se abrió NC por CAL-07');
   INSERT INTO storage.objects (bucket_id, name) VALUES ('kpi-reports', '2026-11/reporte.pdf');
-  INSERT INTO public.kpi_report_signoffs (period_month, role, signed_by) VALUES ('2026-11-01', 'elaboro_calidad', '77443e72-4006-4a46-97b6-67c015761db9');
+  INSERT INTO public.kpi_report_signoffs (period_month, role, signed_by) VALUES ('2026-11-01', 'elaboro_calidad', '4ee037b9-2460-868e-e55b-0e4a5fcfeafc');
   ASSERT (SELECT signed_by = (SELECT auth.uid()) FROM public.kpi_report_signoffs WHERE role = 'elaboro_calidad'),
          'T5 la firma no quedó a nombre de quien firmó';
   BEGIN INSERT INTO public.kpi_report_signoffs (period_month, role) VALUES ('2026-11-01', 'elaboro_hse');
@@ -176,7 +184,7 @@ DO $$ BEGIN
 END $$;
 RESET ROLE;
 
-SELECT set_config('request.jwt.claims', '{"sub":"77443e72-4006-4a46-97b6-67c015761db9","email":"anny.martinez@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4ee037b9-2460-868e-e55b-0e4a5fcfeafc","email":"planner_mtto@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   BEGIN INSERT INTO public.kpi_report_signoffs (period_month, role) VALUES ('2026-11-01', 'aprobo_direccion');
@@ -185,7 +193,7 @@ DO $$ BEGIN
 END $$;
 RESET ROLE;
 
-SELECT set_config('request.jwt.claims', '{"sub":"02943747-e646-4f85-9513-79b789b53c7b","email":"kevin.eduardo@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"f02b52cb-e48e-de69-90a1-8cb30b05495e","email":"supervisor@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   BEGIN INSERT INTO public.kpi_report_signoffs (period_month, role) VALUES ('2026-11-01', 'elaboro_hse');
@@ -194,12 +202,12 @@ DO $$ BEGIN
 END $$;
 RESET ROLE;
 
-SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.prueba'), 'email', 'prueba.nuevo@example.com', 'role', 'authenticated')::text, true);
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.prueba'), 'email', 'prueba.nuevo@prueba.test', 'role', 'authenticated')::text, true);
 SET LOCAL ROLE authenticated;
 INSERT INTO public.kpi_report_signoffs (period_month, role) VALUES ('2026-11-01', 'elaboro_hse');
 RESET ROLE;
 
-SELECT set_config('request.jwt.claims', '{"sub":"77443e72-4006-4a46-97b6-67c015761db9","email":"anny.martinez@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4ee037b9-2460-868e-e55b-0e4a5fcfeafc","email":"planner_mtto@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   INSERT INTO public.kpi_report_signoffs (period_month, role) VALUES ('2026-11-01', 'aprobo_direccion');
@@ -215,7 +223,7 @@ END $$;
 RESET ROLE;
 
 -- T6 mes cerrado: ni fotos ni reporte cambian por el portal; el sistema sí puede recalcular -----------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"21ae31ae-2f87-4b3e-9a7c-ebe324ff63c9","email":"danyblasgomez@gmail.com","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"10c485f2-b825-fceb-a12d-01eb532f431d","email":"quality@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   BEGIN UPDATE public.kpi_monthly_snapshots SET comment = 'otro' WHERE id = current_setting('t.snap')::uuid;

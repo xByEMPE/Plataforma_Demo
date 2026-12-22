@@ -5,8 +5,19 @@
 -- Ya aplicada (por stdin; en Git Bash /tmp/… se convierte en ruta de Windows):
 --   docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < docker/local-db/tests/57_rol_04_contraer_rol_grueso.sql
 -- dev.local = TI (ti_dev) · KEVIN cambia de rol · JOSE = técnico
+-- Cuentas: KEVIN = supervisor@vindgroup.test y FERNANDO = repairer@vindgroup.test (seed ficticio); JOSE = técnico repairer
+-- creado aquí (7e570000-…57a1, jose.rol04@prueba.test).
 
 BEGIN;
+
+-- JOSE: técnico (repairer) propio de la prueba; handle_new_user le crea la ficha con ese rol
+INSERT INTO auth.users (id, aud, role, email, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
+VALUES ('7e570000-0000-4000-8000-0000000057a1', 'authenticated', 'authenticated', 'jose.rol04@prueba.test',
+        '{"provider":"email","role_key":"repairer"}', '{"full_name":"Jose Rol04"}', now(), now());
+DO $$ BEGIN
+  ASSERT (SELECT string_agg(role_key, ',') FROM public.user_roles WHERE user_id = '7e570000-0000-4000-8000-0000000057a1') = 'repairer',
+         'datos: el técnico de la prueba no quedó como repairer';
+END $$;
 
 CREATE FUNCTION pg_temp.como(p_sub text, p_email text) RETURNS void LANGUAGE sql AS $$
   SELECT set_config('request.jwt.claims', json_build_object('sub', p_sub, 'email', p_email, 'role', 'authenticated')::text, true);
@@ -40,8 +51,8 @@ END $$;
 -- T2 las cuentas siguen funcionando solo con el rol fino ------------------------------------------------------------------------
 SELECT pg_temp.como('00000000-0000-4000-8000-00000000d001', 'dev.local@vindgroup.test');
 DO $$ BEGIN
-  ASSERT pg_temp.como_auth($q$SELECT public.set_user_role_key('c0738b61-0f7f-45a7-b57f-d643bfa2fd64', 'auxiliar')$q$) LIKE 'ok%', 'T2 no se asignó rol';
-  ASSERT pg_temp.rol_de('c0738b61-0f7f-45a7-b57f-d643bfa2fd64') = 'auxiliar', 'T2 JOSE no quedó como auxiliar';
+  ASSERT pg_temp.como_auth($q$SELECT public.set_user_role_key('7e570000-0000-4000-8000-0000000057a1', 'auxiliar')$q$) LIKE 'ok%', 'T2 no se asignó rol';
+  ASSERT pg_temp.rol_de('7e570000-0000-4000-8000-0000000057a1') = 'auxiliar', 'T2 JOSE no quedó como auxiliar';
   ASSERT pg_temp.como_auth($q$SELECT public.register_staff_with_key('nuevo.rol04@vindgroup.test', 'Nuevo Rol04', 'planner_mtto', 'Temp-Pass1!')$q$) LIKE 'ok%',
          'T2 no se dio de alta personal';
   ASSERT pg_temp.rol_de((SELECT id FROM auth.users WHERE email = 'nuevo.rol04@vindgroup.test')) = 'planner_mtto', 'T2 el alta no quedó como planner';
@@ -72,13 +83,13 @@ DO $$ BEGIN
 END $$;
 
 -- T4 registros por permiso y Generador WTG por «Inspecciones · Crear y editar» ----------------------------------------------------
-SELECT pg_temp.como('02943747-e646-4f85-9513-79b789b53c7b', 'kevin.eduardo@bo.vindgroup.com.mx');   -- KEVIN = supervisor
+SELECT pg_temp.como('f02b52cb-e48e-de69-90a1-8cb30b05495e', 'supervisor@vindgroup.test');   -- KEVIN = supervisor
 DO $$ BEGIN
   ASSERT pg_temp.como_auth($q$SELECT 1 WHERE private.can_access_registry('proyectos') AND NOT private.can_access_registry('rh')$q$) = 'ok:1',
          'T4 el supervisor no tiene el registro de proyectos o tiene el de RH';
   ASSERT pg_temp.como_auth($q$UPDATE public."wtgmFile" SET wind_farm = wind_farm$q$) = 'ok:5', 'T4 el supervisor no edita el Generador WTG';
 END $$;
-SELECT pg_temp.como('5f4615a4-c138-49ba-9485-710f46b6fdc8', 'fernando.vallejo@vindgroup.com.mx');   -- técnico
+SELECT pg_temp.como('4ba6c96a-ad72-0eb6-f06d-d19dc62c93f6', 'repairer@vindgroup.test');   -- técnico
 DO $$ BEGIN
   ASSERT pg_temp.como_auth($q$UPDATE public."wtgmFile" SET wind_farm = wind_farm$q$) = 'ok:0', 'T4 un técnico editó el Generador WTG';
   ASSERT pg_temp.como_auth($q$SELECT 1 WHERE private.is_staff()$q$) = 'ok:1', 'T4 el técnico ya no cuenta como personal';

@@ -4,13 +4,13 @@
 --     | docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f -
 -- Ya aplicada (por stdin; en Git Bash /tmp/… se convierte en ruta de Windows):
 --   docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < docker/local-db/tests/41_veh_02_quitar_columnas_de_texto.sql
--- KEVIN pasa a Gestor documental (escribe vehículos desde per_04) · JOSE = técnico
+-- Cuentas del seed ficticio: supervisor@ (antes KEVIN) pasa a Gestor documental (escribe vehículos desde per_04) · repairer@ (antes JOSE) = técnico
 
 BEGIN;
 
 SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-00000000d001","email":"dev.local@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
-SELECT public.set_user_role_key('02943747-e646-4f85-9513-79b789b53c7b', 'gestor_doc');
+SELECT public.set_user_role_key('f02b52cb-e48e-de69-90a1-8cb30b05495e', 'gestor_doc');
 RESET ROLE;
 
 -- T1 las 5 columnas ya no están; las que siguen, sí ------------------------------------------------------------------------
@@ -25,7 +25,7 @@ DO $$ BEGIN
 END $$;
 
 -- T2 el registro de vehículos sigue funcionando con el modelo nuevo ----------------------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"02943747-e646-4f85-9513-79b789b53c7b","email":"kevin.eduardo@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"f02b52cb-e48e-de69-90a1-8cb30b05495e","email":"supervisor@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE m uuid; v uuid;
@@ -37,7 +37,7 @@ BEGIN
 END $$;
 RESET ROLE;
 
-SELECT set_config('request.jwt.claims', '{"sub":"c0738b61-0f7f-45a7-b57f-d643bfa2fd64","email":"jose.santiago@vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4ba6c96a-ad72-0eb6-f06d-d19dc62c93f6","email":"repairer@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   -- per_08: el técnico ve solo la camioneta asignada a su equipo; PRB-101 no está asignado

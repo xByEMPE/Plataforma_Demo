@@ -4,13 +4,14 @@
 --     | docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f -
 -- Ya aplicada (por stdin; en Git Bash /tmp/… se convierte en ruta de Windows):
 --   docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < docker/local-db/tests/49_per_06_proyectos_por_permiso.sql
--- DEV = TI (asigna roles) · KEVIN cambia de rol en cada caso
+-- DEV = dev.local (TI, asigna roles) · KEVIN = supervisor@ (seed ficticio), cambia de rol en cada caso
 
 BEGIN;
 
 SELECT set_config('t.equipo', (SELECT id::text FROM public.project_teams ORDER BY id LIMIT 1), true),
        set_config('t.tipo', (SELECT id::text FROM public.repair_damage_types ORDER BY id LIMIT 1), true),
-       set_config('t.danio', (SELECT id::text FROM public.repair_damages ORDER BY id LIMIT 1), true);
+       -- no finalizado: un daño finalizado solo lo edita quien reabre (per_08) y el seed ficticio trae uno finalizado
+       set_config('t.danio', (SELECT id::text FROM public.repair_damages WHERE status <> 'finalizado' ORDER BY id LIMIT 1), true);
 
 -- T1 acciones nuevas, el registro «proyectos» por permiso y ninguna política con la matriz de sub-roles ---------------------
 DO $$ BEGIN
@@ -39,9 +40,9 @@ CREATE FUNCTION pg_temp.como_kevin(p_rol text) RETURNS void LANGUAGE plpgsql AS 
 BEGIN
   PERFORM set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-00000000d001","email":"dev.local@vindgroup.test","role":"authenticated"}', true);
   EXECUTE 'SET LOCAL ROLE authenticated';
-  PERFORM public.set_user_role_key('02943747-e646-4f85-9513-79b789b53c7b', p_rol);
+  PERFORM public.set_user_role_key('f02b52cb-e48e-de69-90a1-8cb30b05495e', p_rol);
   EXECUTE 'RESET ROLE';
-  PERFORM set_config('request.jwt.claims', '{"sub":"02943747-e646-4f85-9513-79b789b53c7b","email":"kevin.eduardo@bo.vindgroup.com.mx","role":"authenticated"}', true);
+  PERFORM set_config('request.jwt.claims', '{"sub":"f02b52cb-e48e-de69-90a1-8cb30b05495e","email":"supervisor@vindgroup.test","role":"authenticated"}', true);
 END $$;
 
 -- T2 la base deja corregir (o no) según el grupo, con RLS real -----------------------------------------------------------------

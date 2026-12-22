@@ -8,9 +8,18 @@
 
 BEGIN;
 
-SELECT set_config('t.prueba', (SELECT user_id::text FROM public.staff_members WHERE email = 'prueba.nuevo@example.com'), true),
-       set_config('t.jose', (SELECT id::text FROM public.collaborators WHERE user_id = 'c0738b61-0f7f-45a7-b57f-d643bfa2fd64'), true),
-       set_config('t.fer', (SELECT id::text FROM public.collaborators WHERE user_id = '5f4615a4-c138-49ba-9485-710f46b6fdc8'), true),
+-- 22-dic (cuentas reales borradas): PRUEBA = cuenta de supervisor creada dentro de la prueba
+-- (handle_new_user crea su ficha con el rol, como la tenía prueba.nuevo@example.com)
+-- Equivalencias: KEVIN = supervisor@vindgroup.test · ANNY = planner_mtto@vindgroup.test · FER = repairer@vindgroup.test
+--   · JOSE = auxiliar@vindgroup.test (mismos permisos que repairer salvo repair_reviews:read_published) · DANY = quality@vindgroup.test
+--   · demo = client@vindgroup.test (cliente de ACCIONA con contacto y accesos a proyectos)
+INSERT INTO auth.users (instance_id, id, aud, role, email, email_confirmed_at, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
+VALUES ('00000000-0000-0000-0000-000000000000', '7e570000-0000-4000-8000-0000000000e1', 'authenticated', 'authenticated',
+        'prueba.nuevo@prueba.test', now(), '{"provider":"email","role_key":"supervisor"}', '{"full_name":"Prueba Nuevo"}', now(), now());
+
+SELECT set_config('t.prueba', (SELECT user_id::text FROM public.staff_members WHERE email = 'prueba.nuevo@prueba.test'), true),
+       set_config('t.jose', (SELECT id::text FROM public.collaborators WHERE user_id = '839c5623-7541-8448-5b7e-e50b11bba8d3'), true),
+       set_config('t.fer', (SELECT id::text FROM public.collaborators WHERE user_id = '4ba6c96a-ad72-0eb6-f06d-d19dc62c93f6'), true),
        set_config('t.proy', (SELECT id::text FROM public.projects_backoffice ORDER BY id LIMIT 1), true);
 
 -- Piezas de prueba: un extintor, un kit por caducar y una laptop (equipo de RH)
@@ -22,15 +31,15 @@ INSERT INTO public.equipment (id, equipment_type_code, internal_code, expires_on
 SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-00000000d001","email":"dev.local@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 SELECT public.set_user_role_key(current_setting('t.prueba')::uuid, 'hse'),
-       public.set_user_role_key('02943747-e646-4f85-9513-79b789b53c7b', 'hse_aux'),
-       public.set_user_role_key('77443e72-4006-4a46-97b6-67c015761db9', 'direccion'),
-       public.set_user_role_key('21ae31ae-2f87-4b3e-9a7c-ebe324ff63c9', 'hr_admin');
+       public.set_user_role_key('f02b52cb-e48e-de69-90a1-8cb30b05495e', 'hse_aux'),
+       public.set_user_role_key('4ee037b9-2460-868e-e55b-0e4a5fcfeafc', 'direccion'),
+       public.set_user_role_key('10c485f2-b825-fceb-a12d-01eb532f431d', 'hr_admin');
 RESET ROLE;
 
 -- Una NC de HSE y una de Calidad (las registra el sistema)
 INSERT INTO public.nonconformities (id, area, origin_code, description, detected_on, reported_by) VALUES
   ('dddddddd-0000-5000-8000-0000000000a1', 'hse', 'inspeccion_hse', 'Caída de objeto en nacelle', current_date, current_setting('t.prueba')::uuid),
-  ('dddddddd-0000-5000-8000-0000000000a2', 'calidad', 'interna', 'Otra cosa', current_date, '21ae31ae-2f87-4b3e-9a7c-ebe324ff63c9');
+  ('dddddddd-0000-5000-8000-0000000000a2', 'calidad', 'interna', 'Otra cosa', current_date, '10c485f2-b825-fceb-a12d-01eb532f431d');
 
 -- T1 estructura y privilegios ------------------------------------------------------------------------------------------
 DO $$
@@ -52,7 +61,7 @@ BEGIN
 END $$;
 
 -- T2 revisiones del equipo y su estado (RN-HSE-06, 07, 12) -------------------------------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"02943747-e646-4f85-9513-79b789b53c7b","email":"kevin.eduardo@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"f02b52cb-e48e-de69-90a1-8cb30b05495e","email":"supervisor@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE x uuid := 'dddddddd-0000-5000-8000-000000000001'; k uuid := 'dddddddd-0000-5000-8000-000000000002';
@@ -83,7 +92,7 @@ BEGIN
 END $$;
 RESET ROLE;
 
-SELECT set_config('request.jwt.claims', '{"sub":"21ae31ae-2f87-4b3e-9a7c-ebe324ff63c9","email":"danyblasgomez@gmail.com","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"10c485f2-b825-fceb-a12d-01eb532f431d","email":"quality@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   BEGIN INSERT INTO public.equipment_checks (equipment_id, kind, performed_on, result)
@@ -94,7 +103,7 @@ END $$;
 RESET ROLE;
 
 -- T3 incidentes: folio, near miss, NC de HSE, personas y lesiones; quién ve las lesiones -----------------------------------------
-SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.prueba'), 'email', 'prueba.nuevo@example.com', 'role', 'authenticated')::text, true);
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.prueba'), 'email', 'prueba.nuevo@prueba.test', 'role', 'authenticated')::text, true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE i uuid; n uuid;
@@ -139,13 +148,13 @@ DO $$ BEGIN
   ASSERT (SELECT count(*) FROM public.safety_incident_injuries) = 0, 'T3 TI ve las lesiones (datos de salud)';
 END $$;
 RESET ROLE;
-SELECT set_config('request.jwt.claims', '{"sub":"77443e72-4006-4a46-97b6-67c015761db9","email":"anny.martinez@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4ee037b9-2460-868e-e55b-0e4a5fcfeafc","email":"planner_mtto@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   ASSERT (SELECT count(*) FROM public.safety_incident_injuries) = 1, 'T3 Dirección no ve las lesiones';
 END $$;
 RESET ROLE;
-SELECT set_config('request.jwt.claims', '{"sub":"c0738b61-0f7f-45a7-b57f-d643bfa2fd64","email":"jose.santiago@vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"839c5623-7541-8448-5b7e-e50b11bba8d3","email":"auxiliar@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   ASSERT (SELECT count(*) FROM public.safety_incidents) + (SELECT count(*) FROM public.safety_incident_injuries)
@@ -157,11 +166,11 @@ END $$;
 RESET ROLE;
 
 -- T4 llamadas de atención: HSE emite las suyas, RH las suyas; quién ve cuáles -------------------------------------------------
-SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.prueba'), 'email', 'prueba.nuevo@example.com', 'role', 'authenticated')::text, true);
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.prueba'), 'email', 'prueba.nuevo@prueba.test', 'role', 'authenticated')::text, true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   INSERT INTO public.disciplinary_notices (collaborator_id, kind, issued_on, issued_by, area, reason)
-  VALUES (current_setting('t.jose')::uuid, 'llamada_verbal', current_date, '21ae31ae-2f87-4b3e-9a7c-ebe324ff63c9', 'hse',
+  VALUES (current_setting('t.jose')::uuid, 'llamada_verbal', current_date, '10c485f2-b825-fceb-a12d-01eb532f431d', 'hse',
           'Checklist de EPP entregado el día 9');
   ASSERT (SELECT issued_by = (SELECT auth.uid()) FROM public.disciplinary_notices WHERE area = 'hse'), 'T4 no quedó quién la emitió';
   BEGIN INSERT INTO public.disciplinary_notices (collaborator_id, kind, issued_on, issued_by, area, reason)
@@ -175,7 +184,7 @@ DO $$ BEGIN
 END $$;
 RESET ROLE;
 
-SELECT set_config('request.jwt.claims', '{"sub":"02943747-e646-4f85-9513-79b789b53c7b","email":"kevin.eduardo@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"f02b52cb-e48e-de69-90a1-8cb30b05495e","email":"supervisor@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   BEGIN INSERT INTO public.disciplinary_notices (collaborator_id, kind, issued_on, issued_by, area, reason)
@@ -185,7 +194,7 @@ DO $$ BEGIN
 END $$;
 RESET ROLE;
 
-SELECT set_config('request.jwt.claims', '{"sub":"21ae31ae-2f87-4b3e-9a7c-ebe324ff63c9","email":"danyblasgomez@gmail.com","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"10c485f2-b825-fceb-a12d-01eb532f431d","email":"quality@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   INSERT INTO public.disciplinary_notices (collaborator_id, kind, issued_on, issued_by, area, reason)
@@ -197,13 +206,13 @@ DO $$ BEGIN
 END $$;
 RESET ROLE;
 
-SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.prueba'), 'email', 'prueba.nuevo@example.com', 'role', 'authenticated')::text, true);
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.prueba'), 'email', 'prueba.nuevo@prueba.test', 'role', 'authenticated')::text, true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   ASSERT (SELECT string_agg(area, ',') FROM public.disciplinary_notices) = 'hse', 'T4 HSE no ve solo las suyas';
 END $$;
 RESET ROLE;
-SELECT set_config('request.jwt.claims', '{"sub":"77443e72-4006-4a46-97b6-67c015761db9","email":"anny.martinez@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4ee037b9-2460-868e-e55b-0e4a5fcfeafc","email":"planner_mtto@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   ASSERT (SELECT count(*) FROM public.disciplinary_notices) = 2, 'T4 Dirección no ve todas las llamadas';
@@ -217,7 +226,7 @@ END $$;
 RESET ROLE;
 
 -- T5 el cliente no ve nada --------------------------------------------------------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"ffaf29ed-4ad2-47ae-8caf-9b7009ded6c6","email":"demo@vindgroup.com","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4f37862c-c9f1-ce36-7f08-5111f9af837b","email":"client@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   ASSERT (SELECT count(*) FROM public.safety_incidents) + (SELECT count(*) FROM public.equipment_checks)

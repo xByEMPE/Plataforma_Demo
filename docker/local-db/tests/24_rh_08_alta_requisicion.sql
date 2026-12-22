@@ -4,23 +4,16 @@
 --     | docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f -
 -- Ya aplicada (por stdin; en Git Bash /tmp/… se convierte en ruta de Windows):
 --   docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < docker/local-db/tests/24_rh_08_alta_requisicion.sql
--- ANNY = planner (pide) · FER = técnico · KEVIN pasa a RH · DANY = Calidad, hace de Dirección con un permiso temporal
+-- Cuentas ficticias (22-dic se borraron las reales):
+-- PLANNER = planner_mtto@vindgroup.test (pide) · TEC = repairer@vindgroup.test · SUP = supervisor@vindgroup.test pasa a RH
+-- · QUAL = quality@vindgroup.test, hace de Dirección con un permiso temporal
 
 BEGIN;
 
--- rh_13 (17-dic) borró las fichas de colaborador de KEVIN y ANNY (sus cuentas siguen): la prueba las restaura del respaldo
-INSERT INTO public.collaborators (id, first_name, last_name, second_last_name, job_position_id, hire_date, work_email, is_active,
-                                  department_code, user_id)
-SELECT b.id, b.first_name, b.last_name, b.second_last_name, b.job_position_id, b.hire_date, b.work_email, b.is_active,
-       b.department_code, b.user_id
-  FROM legacy_archive.collaborators_pre_rh13 b
- WHERE b.user_id IN ('02943747-e646-4f85-9513-79b789b53c7b', '77443e72-4006-4a46-97b6-67c015761db9')
-   AND NOT EXISTS (SELECT 1 FROM public.collaborators c WHERE c.user_id = b.user_id);
-UPDATE public.projects_backoffice p
-   SET supervisor_id = CASE WHEN r.supervisor_id IN (SELECT c.id FROM public.collaborators c) THEN r.supervisor_id ELSE p.supervisor_id END,
-       planner_id = CASE WHEN r.planner_id IN (SELECT c.id FROM public.collaborators c) THEN r.planner_id ELSE p.planner_id END,
-       coordinator_id = CASE WHEN r.coordinator_id IN (SELECT c.id FROM public.collaborators c) THEN r.coordinator_id ELSE p.coordinator_id END
-  FROM legacy_archive.projects_backoffice_roles_pre_rh13 r WHERE r.project_id = p.id;
+-- planner_mtto@ no tiene ficha de colaborador: la prueba le crea una (pide requisiciones a su nombre)
+INSERT INTO public.collaborators (id, first_name, last_name, work_email, is_active, department_code, user_id)
+VALUES ('7e570000-0000-4000-8000-0000000024c1', 'Planner', 'Prueba 24', 'planner_mtto@vindgroup.test', true, 'operaciones',
+        '4ee037b9-2460-868e-e55b-0e4a5fcfeafc');
 
 -- Puesto con al menos 3 personas y otra persona con otro puesto
 SELECT set_config('t.puesto', (SELECT job_position_id::text FROM public.collaborators WHERE job_position_id IS NOT NULL
@@ -30,7 +23,7 @@ SELECT set_config('t.c1', (SELECT id::text FROM public.collaborators WHERE job_p
        set_config('t.c3', (SELECT id::text FROM public.collaborators WHERE job_position_id = current_setting('t.puesto')::uuid ORDER BY id OFFSET 2 LIMIT 1), true),
        set_config('t.otro', (SELECT id::text FROM public.collaborators WHERE job_position_id IS NOT NULL
                                AND job_position_id <> current_setting('t.puesto')::uuid ORDER BY id LIMIT 1), true),
-       set_config('t.anny', (SELECT id::text FROM public.collaborators WHERE user_id = '77443e72-4006-4a46-97b6-67c015761db9'), true);
+       set_config('t.anny', (SELECT id::text FROM public.collaborators WHERE user_id = '4ee037b9-2460-868e-e55b-0e4a5fcfeafc'), true);
 -- DANY hace de Dirección solo dentro de la prueba
 INSERT INTO public.role_permissions (role_key, module_code, action) VALUES ('quality', 'staffing', 'approve');
 
@@ -42,7 +35,7 @@ DO $$ BEGIN
 END $$;
 
 -- T2 la planner pide una requisición a su nombre ----------------------------------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"77443e72-4006-4a46-97b6-67c015761db9","email":"anny.martinez@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4ee037b9-2460-868e-e55b-0e4a5fcfeafc","email":"planner_mtto@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ DECLARE r uuid; BEGIN
   INSERT INTO public.staffing_requests (requested_by, job_position_id, department_code, headcount, justification)
@@ -67,7 +60,7 @@ END $$;
 RESET ROLE;
 
 -- T3 un técnico no ve requisiciones ajenas ----------------------------------------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"5f4615a4-c138-49ba-9485-710f46b6fdc8","email":"fernando.vallejo@vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4ba6c96a-ad72-0eb6-f06d-d19dc62c93f6","email":"repairer@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   ASSERT (SELECT count(*) FROM public.staffing_requests) = 0, 'T3 un técnico ve requisiciones ajenas';
@@ -77,9 +70,9 @@ RESET ROLE;
 -- T4 RH ve las requisiciones; registra lo que autorizó Dirección solo con comentario (RN-RH-14, per_01) ---------------
 SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-00000000d001","email":"dev.local@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
-SELECT public.set_user_role_key('02943747-e646-4f85-9513-79b789b53c7b', 'hr_admin');
+SELECT public.set_user_role_key('f02b52cb-e48e-de69-90a1-8cb30b05495e', 'hr_admin');
 RESET ROLE;
-SELECT set_config('request.jwt.claims', '{"sub":"02943747-e646-4f85-9513-79b789b53c7b","email":"kevin.eduardo@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"f02b52cb-e48e-de69-90a1-8cb30b05495e","email":"supervisor@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   ASSERT (SELECT count(*) FROM public.staffing_requests) = 2, 'T4 RH no ve las requisiciones';
@@ -90,17 +83,17 @@ END $$;
 RESET ROLE;
 
 -- T5 Dirección (DANY con permiso temporal) autoriza: se sella quién y cuándo --------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"21ae31ae-2f87-4b3e-9a7c-ebe324ff63c9","email":"danyblasgomez@gmail.com","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"10c485f2-b825-fceb-a12d-01eb532f431d","email":"quality@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   UPDATE public.staffing_requests SET status = 'AUTORIZADA', decision_comment = 'Adelante' WHERE id = current_setting('t.req')::uuid;
-  ASSERT (SELECT decided_by = '21ae31ae-2f87-4b3e-9a7c-ebe324ff63c9' AND decided_at IS NOT NULL
+  ASSERT (SELECT decided_by = '10c485f2-b825-fceb-a12d-01eb532f431d' AND decided_at IS NOT NULL
             FROM public.staffing_requests WHERE id = current_setting('t.req')::uuid), 'T5 no se selló quién y cuándo autorizó';
 END $$;
 RESET ROLE;
 
 -- T6 la planner ya no edita una requisición decidida -------------------------------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"77443e72-4006-4a46-97b6-67c015761db9","email":"anny.martinez@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4ee037b9-2460-868e-e55b-0e4a5fcfeafc","email":"planner_mtto@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   BEGIN UPDATE public.staffing_requests SET headcount = 5 WHERE id = current_setting('t.req')::uuid;
@@ -110,7 +103,7 @@ END $$;
 RESET ROLE;
 
 -- T7 RH liga a los contratados: puesto correcto, sin pasar de las plazas, solo en autorizadas ---------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"02943747-e646-4f85-9513-79b789b53c7b","email":"kevin.eduardo@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"f02b52cb-e48e-de69-90a1-8cb30b05495e","email":"supervisor@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ DECLARE r uuid := current_setting('t.req')::uuid; BEGIN
   INSERT INTO public.staffing_request_hires VALUES (current_setting('t.c1')::uuid, r);

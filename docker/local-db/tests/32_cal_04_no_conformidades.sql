@@ -9,6 +9,15 @@
 
 BEGIN;
 
+-- 22-dic (cuentas reales borradas): PRUEBA = cuenta de supervisor creada dentro de la prueba
+-- (handle_new_user crea su ficha con el rol, como la tenía prueba.nuevo@example.com)
+-- Equivalencias: KEVIN = supervisor@vindgroup.test · ANNY = planner_mtto@vindgroup.test · FER = repairer@vindgroup.test
+--   · JOSE = auxiliar@vindgroup.test (mismos permisos que repairer salvo repair_reviews:read_published) · DANY = quality@vindgroup.test
+--   · demo = client@vindgroup.test (cliente de ACCIONA con contacto y accesos a proyectos)
+INSERT INTO auth.users (instance_id, id, aud, role, email, email_confirmed_at, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
+VALUES ('00000000-0000-0000-0000-000000000000', '7e570000-0000-4000-8000-0000000000e1', 'authenticated', 'authenticated',
+        'prueba.nuevo@prueba.test', now(), '{"provider":"email","role_key":"supervisor"}', '{"full_name":"Prueba Nuevo"}', now(), now());
+
 SELECT set_config('t.proy', (SELECT p.id::text FROM public.projects_backoffice p
          WHERE EXISTS (SELECT 1 FROM public.company_contacts cc WHERE cc.company_id = p.client_id AND cc.is_active)
          ORDER BY p.id LIMIT 1), true);
@@ -16,14 +25,14 @@ SELECT set_config('t.cliente', (SELECT client_id::text FROM public.projects_back
 SELECT set_config('t.contacto', (SELECT id::text FROM public.company_contacts WHERE company_id = current_setting('t.cliente')::uuid AND is_active ORDER BY id LIMIT 1), true),
        set_config('t.otro_contacto', (SELECT id::text FROM public.company_contacts WHERE company_id <> current_setting('t.cliente')::uuid ORDER BY id LIMIT 1), true),
        set_config('t.otra_empresa', (SELECT id::text FROM public.companies WHERE id <> current_setting('t.cliente')::uuid ORDER BY id LIMIT 1), true),
-       set_config('t.jose', (SELECT id::text FROM public.collaborators WHERE user_id = 'c0738b61-0f7f-45a7-b57f-d643bfa2fd64'), true),
-       set_config('t.prueba', (SELECT user_id::text FROM public.staff_members WHERE email = 'prueba.nuevo@example.com'), true);
+       set_config('t.jose', (SELECT id::text FROM public.collaborators WHERE user_id = '839c5623-7541-8448-5b7e-e50b11bba8d3'), true),
+       set_config('t.prueba', (SELECT user_id::text FROM public.staff_members WHERE email = 'prueba.nuevo@prueba.test'), true);
 
 SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-00000000d001","email":"dev.local@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 SELECT public.set_user_role_key(current_setting('t.prueba')::uuid, 'hse'),
-       public.set_user_role_key('02943747-e646-4f85-9513-79b789b53c7b', 'hse_aux'),
-       public.set_user_role_key('77443e72-4006-4a46-97b6-67c015761db9', 'coord_palas');
+       public.set_user_role_key('f02b52cb-e48e-de69-90a1-8cb30b05495e', 'hse_aux'),
+       public.set_user_role_key('4ee037b9-2460-868e-e55b-0e4a5fcfeafc', 'coord_palas');
 RESET ROLE;
 
 -- T1 estructura, privilegios y orígenes ------------------------------------------------------------------------------------
@@ -51,14 +60,14 @@ BEGIN
 END $$;
 
 -- T2 Calidad registra NC: folio, reportó, empresa del proyecto y validaciones -------------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"21ae31ae-2f87-4b3e-9a7c-ebe324ff63c9","email":"danyblasgomez@gmail.com","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"10c485f2-b825-fceb-a12d-01eb532f431d","email":"quality@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE n1 uuid; n2 uuid; p uuid := current_setting('t.proy')::uuid;
 BEGIN
   INSERT INTO public.nonconformities (area, folio, origin_code, project_id, description, detected_on, reported_by)
   VALUES ('calidad', 'X', 'cliente', p, 'El cliente reporta laminado con burbujas en la pala B', current_date - 2,
-          '77443e72-4006-4a46-97b6-67c015761db9') RETURNING id INTO n1;
+          '4ee037b9-2460-868e-e55b-0e4a5fcfeafc') RETURNING id INTO n1;
   PERFORM set_config('t.nc1', n1::text, false);
   ASSERT (SELECT folio ~ ('^NC-CAL-' || to_char(current_date, 'YYYY') || '-[0-9]{3}$') AND reported_by = (SELECT auth.uid())
              AND company_id = current_setting('t.cliente')::uuid FROM public.nonconformities WHERE id = n1),
@@ -94,11 +103,11 @@ BEGIN
 END $$;
 RESET ROLE;
 
-SELECT set_config('request.jwt.claims', '{"sub":"5f4615a4-c138-49ba-9485-710f46b6fdc8","email":"fernando.vallejo@vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4ba6c96a-ad72-0eb6-f06d-d19dc62c93f6","email":"repairer@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   BEGIN INSERT INTO public.nonconformities (area, folio, origin_code, description, detected_on, reported_by)
-        VALUES ('calidad', 'X', 'interna', 'x', current_date, '5f4615a4-c138-49ba-9485-710f46b6fdc8');
+        VALUES ('calidad', 'X', 'interna', 'x', current_date, '4ba6c96a-ad72-0eb6-f06d-d19dc62c93f6');
     ASSERT false, 'T2 un técnico sin permiso registró una NC';
   EXCEPTION WHEN insufficient_privilege THEN NULL; END;
   ASSERT (SELECT count(*) FROM public.nonconformities) = 0, 'T2 un técnico sin relación ve NC';
@@ -106,7 +115,7 @@ END $$;
 RESET ROLE;
 
 -- T3 el coordinador de palas registra un retrabajo (RN-KPI-12), pero nada más ------------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"77443e72-4006-4a46-97b6-67c015761db9","email":"anny.martinez@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4ee037b9-2460-868e-e55b-0e4a5fcfeafc","email":"planner_mtto@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE r uuid;
@@ -129,7 +138,7 @@ DO $$ BEGIN
 END $$;
 
 -- T4 ciclo de la NC del cliente: contención, Ishikawa, acción, reprogramación, evidencia, verificación, validación y cierre ----
-SELECT set_config('request.jwt.claims', '{"sub":"21ae31ae-2f87-4b3e-9a7c-ebe324ff63c9","email":"danyblasgomez@gmail.com","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"10c485f2-b825-fceb-a12d-01eb532f431d","email":"quality@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE n uuid := current_setting('t.nc1')::uuid; a uuid;
@@ -157,7 +166,7 @@ BEGIN
     ASSERT false, 'T4 se movió la fecha compromiso sin reprogramación (RN-CAL-06)';
   EXCEPTION WHEN insufficient_privilege THEN NULL; END;
   INSERT INTO public.corrective_action_reschedules (action_id, previous_due_on, new_due_on, justification, authorized_by)
-  VALUES (a, '2000-01-01', current_date + 20, 'El proveedor entrega la resina nueva en dos semanas', '77443e72-4006-4a46-97b6-67c015761db9');
+  VALUES (a, '2000-01-01', current_date + 20, 'El proveedor entrega la resina nueva en dos semanas', '4ee037b9-2460-868e-e55b-0e4a5fcfeafc');
   ASSERT (SELECT previous_due_on = current_date + 10 AND authorized_by = (SELECT auth.uid())
             FROM public.corrective_action_reschedules WHERE action_id = a), 'T4 la reprogramación no selló la fecha anterior ni quién autorizó';
   ASSERT (SELECT due_on = current_date + 20 AND original_due_on = current_date + 10 AND reschedules = 1 AND action_state = 'ABIERTA'
@@ -165,7 +174,7 @@ BEGIN
 END $$;
 RESET ROLE;
 
-SELECT set_config('request.jwt.claims', '{"sub":"02943747-e646-4f85-9513-79b789b53c7b","email":"kevin.eduardo@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"f02b52cb-e48e-de69-90a1-8cb30b05495e","email":"supervisor@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   BEGIN INSERT INTO public.corrective_action_reschedules (action_id, previous_due_on, new_due_on, justification, authorized_by)
@@ -176,7 +185,7 @@ END $$;
 RESET ROLE;
 
 -- El responsable ve su NC, termina su acción y sube evidencia
-SELECT set_config('request.jwt.claims', '{"sub":"c0738b61-0f7f-45a7-b57f-d643bfa2fd64","email":"jose.santiago@vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"839c5623-7541-8448-5b7e-e50b11bba8d3","email":"auxiliar@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE n uuid := current_setting('t.nc1')::uuid; a uuid := current_setting('t.accion')::uuid; f uuid;
@@ -197,11 +206,11 @@ BEGIN
 END $$;
 RESET ROLE;
 DO $$ BEGIN
-  ASSERT EXISTS (SELECT 1 FROM public.notifications WHERE user_id = 'c0738b61-0f7f-45a7-b57f-d643bfa2fd64'
+  ASSERT EXISTS (SELECT 1 FROM public.notifications WHERE user_id = '839c5623-7541-8448-5b7e-e50b11bba8d3'
                     AND kind = 'sistema' AND title LIKE 'Acción correctiva asignada (NC-CAL-%'), 'T4 el responsable no recibió el aviso';
 END $$;
 
-SELECT set_config('request.jwt.claims', '{"sub":"21ae31ae-2f87-4b3e-9a7c-ebe324ff63c9","email":"danyblasgomez@gmail.com","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"10c485f2-b825-fceb-a12d-01eb532f431d","email":"quality@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE n uuid := current_setting('t.nc1')::uuid;
@@ -232,7 +241,7 @@ END $$;
 RESET ROLE;
 
 -- T5 HSE: hse_aux registra y captura, no verifica ni mueve la fecha compromiso; la jefa de QHSE sí; aviso; Calidad no la ve ----
-SELECT set_config('request.jwt.claims', '{"sub":"02943747-e646-4f85-9513-79b789b53c7b","email":"kevin.eduardo@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"f02b52cb-e48e-de69-90a1-8cb30b05495e","email":"supervisor@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE h uuid;
@@ -257,7 +266,7 @@ DO $$ BEGIN
                     AND title LIKE 'Nueva no conformidad NC-HSE-%'), 'T5 la jefa de QHSE no recibió el aviso de la NC';
 END $$;
 
-SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.prueba'), 'email', 'prueba.nuevo@example.com', 'role', 'authenticated')::text, true);
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.prueba'), 'email', 'prueba.nuevo@prueba.test', 'role', 'authenticated')::text, true);
 SET LOCAL ROLE authenticated;
 UPDATE public.nonconformities SET response_due_on = current_date + 10 WHERE id = current_setting('t.nc_hse')::uuid;
 RESET ROLE;
@@ -266,7 +275,7 @@ DO $$ BEGIN
          'T5 la jefa de QHSE no pudo mover la fecha compromiso';
 END $$;
 
-SELECT set_config('request.jwt.claims', '{"sub":"21ae31ae-2f87-4b3e-9a7c-ebe324ff63c9","email":"danyblasgomez@gmail.com","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"10c485f2-b825-fceb-a12d-01eb532f431d","email":"quality@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   ASSERT (SELECT count(*) FROM public.nonconformities WHERE area = 'hse') = 0, 'T5 Calidad ve las NC de HSE';
@@ -289,7 +298,7 @@ END $$;
 RESET ROLE;
 
 -- T7 el cliente y el personal sin relación no ven nada ------------------------------------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"ffaf29ed-4ad2-47ae-8caf-9b7009ded6c6","email":"demo@vindgroup.com","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4f37862c-c9f1-ce36-7f08-5111f9af837b","email":"client@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   ASSERT (SELECT count(*) FROM public.nonconformities) + (SELECT count(*) FROM public.customer_complaints)
@@ -297,7 +306,7 @@ DO $$ BEGIN
          'T7 el cliente ve NC, quejas, acciones o evidencias';
 END $$;
 RESET ROLE;
-SELECT set_config('request.jwt.claims', '{"sub":"5f4615a4-c138-49ba-9485-710f46b6fdc8","email":"fernando.vallejo@vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4ba6c96a-ad72-0eb6-f06d-d19dc62c93f6","email":"repairer@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   ASSERT (SELECT count(*) FROM public.nonconformity_status) + (SELECT count(*) FROM storage.objects WHERE bucket_id = 'nc-evidence') = 0,

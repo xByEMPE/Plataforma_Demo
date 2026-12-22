@@ -8,6 +8,15 @@
 
 BEGIN;
 
+-- 22-dic (cuentas reales borradas): PRUEBA = cuenta de supervisor creada dentro de la prueba
+-- (handle_new_user crea su ficha con el rol, como la tenía prueba.nuevo@example.com)
+-- Equivalencias: KEVIN = supervisor@vindgroup.test · ANNY = planner_mtto@vindgroup.test · FER = repairer@vindgroup.test
+--   · JOSE = auxiliar@vindgroup.test (mismos permisos que repairer salvo repair_reviews:read_published) · DANY = quality@vindgroup.test
+--   · demo = client@vindgroup.test (cliente de ACCIONA con contacto y accesos a proyectos)
+INSERT INTO auth.users (instance_id, id, aud, role, email, email_confirmed_at, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
+VALUES ('00000000-0000-0000-0000-000000000000', '7e570000-0000-4000-8000-0000000000e1', 'authenticated', 'authenticated',
+        'prueba.nuevo@prueba.test', now(), '{"provider":"email","role_key":"supervisor"}', '{"full_name":"Prueba Nuevo"}', now(), now());
+
 -- Dos equipos activos de proyectos distintos; el de T1 con parque y estado (para la zona)
 SELECT set_config('t.t1', (SELECT t.id::text FROM public.project_teams t JOIN public.projects_backoffice p ON p.id = t.project_id
          JOIN public.wind_farms w ON w.id = p.wind_farm_id WHERE t.is_active AND w.state_code IS NOT NULL ORDER BY t.id LIMIT 1), true);
@@ -16,12 +25,12 @@ SELECT set_config('t.t2', (SELECT id::text FROM public.project_teams WHERE is_ac
        set_config('t.zona', (SELECT private.project_zone(project_id) FROM public.project_teams WHERE id = current_setting('t.t1')::uuid), true),
        set_config('t.aseguradora', (SELECT id::text FROM public.companies ORDER BY id LIMIT 1), true),
        set_config('t.lunes', date_trunc('week', current_date)::date::text, true),
-       set_config('t.prueba', (SELECT user_id::text FROM public.staff_members WHERE email = 'prueba.nuevo@example.com'), true);
+       set_config('t.prueba', (SELECT user_id::text FROM public.staff_members WHERE email = 'prueba.nuevo@prueba.test'), true);
 
 SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-00000000d001","email":"dev.local@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
-SELECT public.set_user_role_key('02943747-e646-4f85-9513-79b789b53c7b', 'gestor_doc'),
-       public.set_user_role_key('77443e72-4006-4a46-97b6-67c015761db9', 'gestor_doc');
+SELECT public.set_user_role_key('f02b52cb-e48e-de69-90a1-8cb30b05495e', 'gestor_doc'),
+       public.set_user_role_key('4ee037b9-2460-868e-e55b-0e4a5fcfeafc', 'gestor_doc');
 RESET ROLE;
 
 -- T1 estructura y tipos de documento -------------------------------------------------------------------------------------
@@ -42,7 +51,7 @@ BEGIN
 END $$;
 
 -- T2 el Gestor documental da de alta modelo, vehículos, póliza y servicio; estado del vehículo -------------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"02943747-e646-4f85-9513-79b789b53c7b","email":"kevin.eduardo@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"f02b52cb-e48e-de69-90a1-8cb30b05495e","email":"supervisor@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE m uuid; v1 uuid; v2 uuid; v3 uuid; c uuid := current_setting('t.aseguradora')::uuid;
@@ -86,7 +95,7 @@ END $$;
 RESET ROLE;
 
 -- T3 el Gestor documental carga documentos del vehículo; solo tipos de vehículo ---------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"77443e72-4006-4a46-97b6-67c015761db9","email":"anny.martinez@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4ee037b9-2460-868e-e55b-0e4a5fcfeafc","email":"planner_mtto@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE f uuid; g uuid; v1 uuid := current_setting('t.v1')::uuid;
@@ -107,7 +116,7 @@ END $$;
 RESET ROLE;
 
 -- T4 asignación semanal a equipos (RN-VEH-01, 08) ----------------------------------------------------------------------------
-SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.prueba'), 'email', 'prueba.nuevo@example.com', 'role', 'authenticated')::text, true);
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.prueba'), 'email', 'prueba.nuevo@prueba.test', 'role', 'authenticated')::text, true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE lunes date := current_setting('t.lunes')::date; t1 uuid := current_setting('t.t1')::uuid; t2 uuid := current_setting('t.t2')::uuid;
@@ -118,7 +127,7 @@ BEGIN
         VALUES (v1, current_setting('t.aseguradora')::uuid, 'POL-S', current_date, current_date + 1);
     ASSERT false, 'T4 el supervisor registró una póliza';
   EXCEPTION WHEN insufficient_privilege THEN NULL; END;
-  INSERT INTO public.vehicle_assignments (vehicle_id, team_id, week_start, assigned_by) VALUES (v1, t1, lunes, '02943747-e646-4f85-9513-79b789b53c7b');
+  INSERT INTO public.vehicle_assignments (vehicle_id, team_id, week_start, assigned_by) VALUES (v1, t1, lunes, 'f02b52cb-e48e-de69-90a1-8cb30b05495e');
   ASSERT (SELECT assigned_by = (SELECT auth.uid()) FROM public.vehicle_assignments WHERE vehicle_id = v1), 'T4 no quedó quién asignó';
   ASSERT (SELECT week_team_id = t1 AND week_zone_code IS NOT DISTINCT FROM current_setting('t.zona') FROM public.vehicle_status WHERE vehicle_id = v1),
          'T4 la semana no muestra el equipo y la zona del parque';
@@ -146,7 +155,7 @@ END $$;
 RESET ROLE;
 INSERT INTO public.vehicle_assignments (vehicle_id, team_id, week_start, assigned_by)
 VALUES (current_setting('t.v1')::uuid, current_setting('t.t2')::uuid, current_setting('t.lunes')::date - 7, current_setting('t.prueba')::uuid);
-SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.prueba'), 'email', 'prueba.nuevo@example.com', 'role', 'authenticated')::text, true);
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.prueba'), 'email', 'prueba.nuevo@prueba.test', 'role', 'authenticated')::text, true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   BEGIN DELETE FROM public.vehicle_assignments WHERE week_start = current_setting('t.lunes')::date - 7;
@@ -159,9 +168,9 @@ RESET ROLE;
 INSERT INTO public.vehicle_assignments (vehicle_id, team_id, week_start, assigned_by)
 SELECT current_setting('t.v1')::uuid, pt.team_id, current_setting('t.lunes')::date + 28, current_setting('t.prueba')::uuid
   FROM public.project_technicians pt JOIN public.collaborators c ON c.id = pt.collaborator_id
- WHERE c.user_id = 'c0738b61-0f7f-45a7-b57f-d643bfa2fd64' AND pt.is_active AND pt.team_id IS NOT NULL
+ WHERE c.user_id = '839c5623-7541-8448-5b7e-e50b11bba8d3' AND pt.is_active AND pt.team_id IS NOT NULL
  ORDER BY pt.team_id LIMIT 1;
-SELECT set_config('request.jwt.claims', '{"sub":"c0738b61-0f7f-45a7-b57f-d643bfa2fd64","email":"jose.santiago@vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"839c5623-7541-8448-5b7e-e50b11bba8d3","email":"auxiliar@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   ASSERT (SELECT count(*) FROM public.vehicle_status WHERE license_plate LIKE 'PRB-%') = 1, 'T5 el técnico no ve solo la camioneta de su equipo';
@@ -171,7 +180,7 @@ DO $$ BEGIN
   EXCEPTION WHEN insufficient_privilege THEN NULL; END;
 END $$;
 RESET ROLE;
-SELECT set_config('request.jwt.claims', '{"sub":"ffaf29ed-4ad2-47ae-8caf-9b7009ded6c6","email":"demo@vindgroup.com","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4f37862c-c9f1-ce36-7f08-5111f9af837b","email":"client@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   ASSERT (SELECT count(*) FROM public.vehicle_status) + (SELECT count(*) FROM public.vehicle_insurance_policies)

@@ -4,7 +4,7 @@
 --     | docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f -
 -- Ya aplicada (por stdin; en Git Bash /tmp/… se convierte en ruta de Windows):
 --   docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < docker/local-db/tests/47_per_04_registros_por_permiso.sql
--- DEV = TI (asigna roles) · KEVIN cambia de rol en cada bloque · FER = técnico
+-- Cuentas del seed ficticio: DEV = dev.local (TI, asigna roles) · KEVIN = supervisor@, cambia de rol en cada bloque · FER = repairer@ (técnico)
 
 BEGIN;
 
@@ -28,9 +28,9 @@ CREATE FUNCTION pg_temp.como_kevin(p_rol text) RETURNS void LANGUAGE plpgsql AS 
 BEGIN
   PERFORM set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-00000000d001","email":"dev.local@vindgroup.test","role":"authenticated"}', true);
   EXECUTE 'SET LOCAL ROLE authenticated';
-  PERFORM public.set_user_role_key('02943747-e646-4f85-9513-79b789b53c7b', p_rol);
+  PERFORM public.set_user_role_key('f02b52cb-e48e-de69-90a1-8cb30b05495e', p_rol);
   EXECUTE 'RESET ROLE';
-  PERFORM set_config('request.jwt.claims', '{"sub":"02943747-e646-4f85-9513-79b789b53c7b","email":"kevin.eduardo@bo.vindgroup.com.mx","role":"authenticated"}', true);
+  PERFORM set_config('request.jwt.claims', '{"sub":"f02b52cb-e48e-de69-90a1-8cb30b05495e","email":"supervisor@vindgroup.test","role":"authenticated"}', true);
 END $$;
 
 -- T2 el Centro Administrativo muestra lo que dicen los permisos (desde per_06 también «proyectos»: projects:write) ---------
@@ -60,7 +60,7 @@ DO $$ BEGIN
   ASSERT cardinality(public.my_registry_access()) = 11, 'T2 TI debe ver los 11 registros';
 END $$;
 RESET ROLE;
-SELECT set_config('request.jwt.claims', '{"sub":"5f4615a4-c138-49ba-9485-710f46b6fdc8","email":"fernando.vallejo@vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4ba6c96a-ad72-0eb6-f06d-d19dc62c93f6","email":"repairer@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   ASSERT public.my_registry_access() = '{}'::text[], 'T2 el técnico ve registros';

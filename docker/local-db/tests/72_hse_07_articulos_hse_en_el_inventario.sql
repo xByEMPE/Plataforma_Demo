@@ -5,12 +5,13 @@
 -- Ya aplicada (por stdin; en Git Bash /tmp/… se convierte en ruta de Windows):
 --   docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < docker/local-db/tests/72_hse_07_articulos_hse_en_el_inventario.sql
 -- JOSE = técnico de un equipo (da de alta artículos desde la app). El inventario se registra como postgres (portal).
+-- Cuentas (repunte 22-dic, seed ficticio): JOSE c0738b61 → auxiliar@vindgroup.test (colab …a2)
 
 BEGIN;
 
 SELECT set_config('t.p', (SELECT t.project_id::text FROM public.project_teams t WHERE t.is_active ORDER BY t.project_id LIMIT 1), true);
 SELECT set_config('t.eq', (SELECT id::text FROM public.project_teams WHERE project_id = current_setting('t.p')::uuid AND is_active ORDER BY id LIMIT 1), true),
-       set_config('t.jose', (SELECT id::text FROM public.collaborators WHERE user_id = 'c0738b61-0f7f-45a7-b57f-d643bfa2fd64'), true);
+       set_config('t.jose', (SELECT id::text FROM public.collaborators WHERE user_id = '839c5623-7541-8448-5b7e-e50b11bba8d3'), true);
 INSERT INTO public.project_technicians (project_id, collaborator_id, team_id, is_active)
 VALUES (current_setting('t.p')::uuid, current_setting('t.jose')::uuid, current_setting('t.eq')::uuid, true)
 ON CONFLICT (project_id, collaborator_id) DO UPDATE SET team_id = EXCLUDED.team_id, is_active = true;
@@ -28,7 +29,7 @@ DO $$ BEGIN
 END $$;
 
 -- T2 la app da de alta artículos: los que ya están en el inventario se ligan solos ------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"c0738b61-0f7f-45a7-b57f-d643bfa2fd64","email":"jose.santiago@vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"839c5623-7541-8448-5b7e-e50b11bba8d3","email":"auxiliar@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 INSERT INTO public.hse_assets (id, kind, code) VALUES (NULL, 'EXTINTOR', 'ext 001'), (NULL, 'VEHICULO', 'abc123'),
                                                       (NULL, 'CUERDA', 'CU-77'), (NULL, 'BOTIQUIN', 'BOT-9');

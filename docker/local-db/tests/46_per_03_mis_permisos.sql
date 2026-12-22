@@ -4,7 +4,7 @@
 --     | docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f -
 -- Ya aplicada (por stdin; en Git Bash /tmp/… se convierte en ruta de Windows):
 --   docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < docker/local-db/tests/46_per_03_mis_permisos.sql
--- DEV = TI (ti_dev) · FER = técnico · CLI = cliente
+-- DEV = TI (ti_dev) · FER = repairer@ (técnico) · CLI = client@ (cliente) — cuentas del seed ficticio
 
 BEGIN;
 
@@ -37,13 +37,13 @@ END $$;
 RESET ROLE;
 
 -- T3 técnico y cliente ----------------------------------------------------------------------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"5f4615a4-c138-49ba-9485-710f46b6fdc8","email":"fernando.vallejo@vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4ba6c96a-ad72-0eb6-f06d-d19dc62c93f6","email":"repairer@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   ASSERT public.my_permissions()::text = current_setting('t.esperado_tec'), 'T3 el técnico no recibe los permisos de su rol';
 END $$;
 RESET ROLE;
-SELECT set_config('request.jwt.claims', '{"sub":"ffaf29ed-4ad2-47ae-8caf-9b7009ded6c6","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4f37862c-c9f1-ce36-7f08-5111f9af837b","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   -- menu:* desde per_10 (permisos de menú; modelo/permisos_menu.mjs)

@@ -4,7 +4,7 @@
 --     | docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f -
 -- Ya aplicada (por stdin; en Git Bash /tmp/… se convierte en ruta de Windows):
 --   docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < docker/local-db/tests/55_rol_02_is_dev_a_permisos.sql
--- KEVIN cambia de rol (lo asigna el Master Dev, que puede dar roles de TI) · JOSE = técnico
+-- KEVIN = supervisor@vindgroup.test (seed ficticio; cambia de rol, lo asigna el Master Dev enrique.hernandez, ti_lead) · colaborador de auxiliar@vindgroup.test (…a2) para la liga de T3
 
 BEGIN;
 
@@ -12,14 +12,14 @@ CREATE FUNCTION pg_temp.como_kevin(p_rol text) RETURNS void LANGUAGE plpgsql AS 
 BEGIN
   PERFORM set_config('request.jwt.claims', '{"sub":"0c1c7b06-22c7-4140-bf16-24e2837ceca5","email":"enrique.hernandez@bo.vindgroup.com.mx","role":"authenticated"}', true);
   EXECUTE 'SET LOCAL ROLE authenticated';
-  PERFORM public.set_user_role_key('02943747-e646-4f85-9513-79b789b53c7b', p_rol);
+  PERFORM public.set_user_role_key('f02b52cb-e48e-de69-90a1-8cb30b05495e', p_rol);
   EXECUTE 'RESET ROLE';
-  PERFORM set_config('request.jwt.claims', '{"sub":"02943747-e646-4f85-9513-79b789b53c7b","email":"kevin.eduardo@bo.vindgroup.com.mx","role":"authenticated"}', true);
+  PERFORM set_config('request.jwt.claims', '{"sub":"f02b52cb-e48e-de69-90a1-8cb30b05495e","email":"supervisor@vindgroup.test","role":"authenticated"}', true);
 END $$;
 
 -- Datos de prueba: un ticket asignado a KEVIN con una nota interna de TI
 INSERT INTO public.tickets (id, title, reporter_id, assigned_to)
-VALUES ('5e0e0e0e-0000-4000-8000-000000000802', 'PRUEBA rol_02', '00000000-0000-4000-8000-00000000d001', '02943747-e646-4f85-9513-79b789b53c7b');
+VALUES ('5e0e0e0e-0000-4000-8000-000000000802', 'PRUEBA rol_02', '00000000-0000-4000-8000-00000000d001', 'f02b52cb-e48e-de69-90a1-8cb30b05495e');
 INSERT INTO public.ticket_comments (ticket_id, author_id, body, is_internal)
 VALUES ('5e0e0e0e-0000-4000-8000-000000000802', '0c1c7b06-22c7-4140-bf16-24e2837ceca5', 'nota interna', true);
 
@@ -83,7 +83,7 @@ DECLARE n int;
 BEGIN
   PERFORM pg_temp.como_kevin('hr_admin');
   EXECUTE 'SET LOCAL ROLE authenticated';
-  UPDATE public.collaborators SET user_id = NULL WHERE id = '2db846e5-9b47-4b67-9db7-6fdd2ad13715';
+  UPDATE public.collaborators SET user_id = NULL WHERE id = '00000000-0000-4000-8000-0000000000a2';
   GET DIAGNOSTICS n = ROW_COUNT;
   EXECUTE 'RESET ROLE';
   ASSERT n = 1, 'T3 RH no pudo cambiar la liga cuenta-colaborador';

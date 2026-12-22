@@ -4,14 +4,15 @@
 --     | docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f -
 -- Ya aplicada (por stdin; en Git Bash /tmp/… se convierte en ruta de Windows):
 --   docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < docker/local-db/tests/48_per_05_usuarios_por_permiso.sql
--- DEV = TI (ti_dev) · MASTER = Master Dev · KEVIN cambia de rol (supervisor o RH) · FER = técnico · CLI = cliente
+-- DEV = TI (ti_dev) · MASTER = Master Dev · KEVIN = supervisor@, cambia de rol (supervisor o RH) · FER = repairer@ (técnico) ·
+-- CLI = client@ (cliente) — cuentas del seed ficticio salvo DEV y MASTER
 
 BEGIN;
 
-SELECT set_config('t.fer', '5f4615a4-c138-49ba-9485-710f46b6fdc8', true),
-       set_config('t.cli', 'ffaf29ed-4ad2-47ae-8caf-9b7009ded6c6', true),
+SELECT set_config('t.fer', '4ba6c96a-ad72-0eb6-f06d-d19dc62c93f6', true),
+       set_config('t.cli', '4f37862c-c9f1-ce36-7f08-5111f9af837b', true),
        set_config('t.dev', '00000000-0000-4000-8000-00000000d001', true),
-       set_config('t.kevin', '02943747-e646-4f85-9513-79b789b53c7b', true);
+       set_config('t.kevin', 'f02b52cb-e48e-de69-90a1-8cb30b05495e', true);
 
 -- T1 módulo, acciones, permisos y funciones sin rol grueso -----------------------------------------------------------------
 DO $$ BEGIN
@@ -32,9 +33,9 @@ CREATE FUNCTION pg_temp.como_kevin(p_rol text) RETURNS void LANGUAGE plpgsql AS 
 BEGIN
   PERFORM set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-00000000d001","email":"dev.local@vindgroup.test","role":"authenticated"}', true);
   EXECUTE 'SET LOCAL ROLE authenticated';
-  PERFORM public.set_user_role_key('02943747-e646-4f85-9513-79b789b53c7b', p_rol);
+  PERFORM public.set_user_role_key('f02b52cb-e48e-de69-90a1-8cb30b05495e', p_rol);
   EXECUTE 'RESET ROLE';
-  PERFORM set_config('request.jwt.claims', '{"sub":"02943747-e646-4f85-9513-79b789b53c7b","email":"kevin.eduardo@bo.vindgroup.com.mx","role":"authenticated"}', true);
+  PERFORM set_config('request.jwt.claims', '{"sub":"f02b52cb-e48e-de69-90a1-8cb30b05495e","email":"supervisor@vindgroup.test","role":"authenticated"}', true);
 END $$;
 
 -- T2 un supervisor (gerencia) ya no gestiona usuarios (B2, RN-PER-04) -------------------------------------------------------

@@ -6,27 +6,24 @@
 --   docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < docker/local-db/tests/27_rh_10_vacaciones.sql
 -- FER = técnico con 3 años (16 días) y jefa directa ANNY (planner) · JOSE = técnico sin fecha de ingreso
 -- KEVIN pasa a RH · PRUEBA = supervisor
+-- 22-dic (cuentas reales borradas): FER = repairer@vindgroup.test · ANNY = planner_mtto@vindgroup.test
+--   · JOSE = auxiliar@vindgroup.test · KEVIN = supervisor@vindgroup.test · PRUEBA = prueba.nuevo@prueba.test (se crea aquí)
 
 BEGIN;
 
--- rh_13 (17-dic) borró las fichas de colaborador de KEVIN y ANNY (sus cuentas siguen): la prueba las restaura del respaldo
-INSERT INTO public.collaborators (id, first_name, last_name, second_last_name, job_position_id, hire_date, work_email, is_active,
-                                  department_code, user_id)
-SELECT b.id, b.first_name, b.last_name, b.second_last_name, b.job_position_id, b.hire_date, b.work_email, b.is_active,
-       b.department_code, b.user_id
-  FROM legacy_archive.collaborators_pre_rh13 b
- WHERE b.user_id IN ('02943747-e646-4f85-9513-79b789b53c7b', '77443e72-4006-4a46-97b6-67c015761db9')
-   AND NOT EXISTS (SELECT 1 FROM public.collaborators c WHERE c.user_id = b.user_id);
-UPDATE public.projects_backoffice p
-   SET supervisor_id = CASE WHEN r.supervisor_id IN (SELECT c.id FROM public.collaborators c) THEN r.supervisor_id ELSE p.supervisor_id END,
-       planner_id = CASE WHEN r.planner_id IN (SELECT c.id FROM public.collaborators c) THEN r.planner_id ELSE p.planner_id END,
-       coordinator_id = CASE WHEN r.coordinator_id IN (SELECT c.id FROM public.collaborators c) THEN r.coordinator_id ELSE p.coordinator_id END
-  FROM legacy_archive.projects_backoffice_roles_pre_rh13 r WHERE r.project_id = p.id;
+-- ANNY (planner_mtto@) no tiene ficha de colaborador: la prueba le crea una para ser jefa directa de FER
+INSERT INTO public.collaborators (id, first_name, last_name, work_email, is_active, department_code, user_id)
+VALUES ('7e570000-0000-4000-8000-0000000027c1', 'Planner', 'Prueba 27', 'planner_mtto@vindgroup.test', true, 'operaciones',
+        '4ee037b9-2460-868e-e55b-0e4a5fcfeafc');
+-- PRUEBA: cuenta de supervisor creada dentro de la prueba (handle_new_user crea su ficha con el rol)
+INSERT INTO auth.users (instance_id, id, aud, role, email, email_confirmed_at, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
+VALUES ('00000000-0000-0000-0000-000000000000', '7e570000-0000-4000-8000-0000000000e1', 'authenticated', 'authenticated',
+        'prueba.nuevo@prueba.test', now(), '{"provider":"email","role_key":"supervisor"}', '{"full_name":"Prueba Nuevo"}', now(), now());
 
-SELECT set_config('t.fer', (SELECT id::text FROM public.collaborators WHERE user_id = '5f4615a4-c138-49ba-9485-710f46b6fdc8'), true),
-       set_config('t.jose', (SELECT id::text FROM public.collaborators WHERE user_id = 'c0738b61-0f7f-45a7-b57f-d643bfa2fd64'), true),
-       set_config('t.anny', (SELECT id::text FROM public.collaborators WHERE user_id = '77443e72-4006-4a46-97b6-67c015761db9'), true),
-       set_config('t.prueba', (SELECT user_id::text FROM public.staff_members WHERE email = 'prueba.nuevo@example.com'), true),
+SELECT set_config('t.fer', (SELECT id::text FROM public.collaborators WHERE user_id = '4ba6c96a-ad72-0eb6-f06d-d19dc62c93f6'), true),
+       set_config('t.jose', (SELECT id::text FROM public.collaborators WHERE user_id = '839c5623-7541-8448-5b7e-e50b11bba8d3'), true),
+       set_config('t.anny', (SELECT id::text FROM public.collaborators WHERE user_id = '4ee037b9-2460-868e-e55b-0e4a5fcfeafc'), true),
+       set_config('t.prueba', (SELECT user_id::text FROM public.staff_members WHERE email = 'prueba.nuevo@prueba.test'), true),
        set_config('t.lunes', (date_trunc('week', current_date) + interval '7 days')::date::text, true);
 UPDATE public.collaborators SET hire_date = current_date - interval '3 years', manager_id = current_setting('t.anny')::uuid
  WHERE id = current_setting('t.fer')::uuid;
@@ -34,7 +31,7 @@ UPDATE public.collaborators SET hire_date = NULL WHERE id = current_setting('t.j
 
 SELECT set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-00000000d001","email":"dev.local@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
-SELECT public.set_user_role_key('02943747-e646-4f85-9513-79b789b53c7b', 'hr_admin');
+SELECT public.set_user_role_key('f02b52cb-e48e-de69-90a1-8cb30b05495e', 'hr_admin');
 RESET ROLE;
 
 -- T1 estructura y catálogos -------------------------------------------------------------------------------------------
@@ -44,11 +41,11 @@ DO $$ BEGIN
   ASSERT NOT has_table_privilege('authenticated', 'public.leave_request_approvals', 'update'), 'T1 se pueden editar autorizaciones';
   ASSERT (SELECT count(*) FROM public.vacation_entitlements) = 11, 'T1 faltan los días por antigüedad';
   ASSERT (SELECT array_agg(ur.role_key) FROM public.user_roles ur JOIN public.staff_members s ON s.user_id = ur.user_id
-           WHERE s.email = 'prueba.nuevo@example.com') = ARRAY['supervisor'], 'T1 PRUEBA no es supervisor';
+           WHERE s.email = 'prueba.nuevo@prueba.test') = ARRAY['supervisor'], 'T1 PRUEBA no es supervisor';
 END $$;
 
 -- T2 el técnico pide: traslape, saldo y autorizarse a sí mismo ---------------------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"5f4615a4-c138-49ba-9485-710f46b6fdc8","email":"fernando.vallejo@vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4ba6c96a-ad72-0eb6-f06d-d19dc62c93f6","email":"repairer@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$
 DECLARE f uuid := current_setting('t.fer')::uuid; l date := current_setting('t.lunes')::date; r uuid;
@@ -81,7 +78,7 @@ END $$;
 RESET ROLE;
 
 -- T3 otro técnico: sin fecha de ingreso no pide vacaciones, no ve ni autoriza lo ajeno -----------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"c0738b61-0f7f-45a7-b57f-d643bfa2fd64","email":"jose.santiago@vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"839c5623-7541-8448-5b7e-e50b11bba8d3","email":"auxiliar@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   BEGIN INSERT INTO public.leave_requests (collaborator_id, leave_type_code, start_date, end_date)
@@ -93,7 +90,7 @@ END $$;
 RESET ROLE;
 
 -- T4 la jefa directa autoriza: aprobada; saldo ------------------------------------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"77443e72-4006-4a46-97b6-67c015761db9","email":"anny.martinez@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4ee037b9-2460-868e-e55b-0e4a5fcfeafc","email":"planner_mtto@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ DECLARE b record; BEGIN
   INSERT INTO public.leave_request_approvals (request_id, approver_id, approver_role, decision)
@@ -106,7 +103,7 @@ END $$;
 RESET ROLE;
 
 -- T5 RH: urgente a medias, rechazo, correo con y sin comentario ----------------------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"02943747-e646-4f85-9513-79b789b53c7b","email":"kevin.eduardo@bo.vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"f02b52cb-e48e-de69-90a1-8cb30b05495e","email":"supervisor@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   INSERT INTO public.leave_request_approvals (request_id, approver_id, approver_role, decision)
@@ -126,7 +123,7 @@ END $$;
 RESET ROLE;
 
 -- T6 el supervisor completa la urgente ---------------------------------------------------------------------------------
-SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.prueba'), 'email', 'prueba.nuevo@example.com', 'role', 'authenticated')::text, true);
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.prueba'), 'email', 'prueba.nuevo@prueba.test', 'role', 'authenticated')::text, true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   INSERT INTO public.leave_request_approvals (request_id, approver_id, approver_role, decision)
@@ -136,7 +133,7 @@ END $$;
 RESET ROLE;
 
 -- T7 el técnico cancela la pendiente (y libera las fechas), pero no la aprobada ------------------------------------------
-SELECT set_config('request.jwt.claims', '{"sub":"5f4615a4-c138-49ba-9485-710f46b6fdc8","email":"fernando.vallejo@vindgroup.com.mx","role":"authenticated"}', true);
+SELECT set_config('request.jwt.claims', '{"sub":"4ba6c96a-ad72-0eb6-f06d-d19dc62c93f6","email":"repairer@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$ BEGIN
   UPDATE public.leave_requests SET status = 'CANCELADA' WHERE id = current_setting('t.r6')::uuid;
