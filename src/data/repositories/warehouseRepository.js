@@ -219,7 +219,7 @@ const repository = {
   },
 
   /**
-   * Materiales activos con unidad de control (solo esos se entregan, RN-ALM-02), por código. Sin los controlados por pieza
+   * Materiales activos, no fusionados en otro, con unidad de control (solo esos se entregan, RN-ALM-02), por código. Sin los controlados por pieza
    * (con renglones en `equipment`, EPP con número de serie): la base exige sus piezas y aquí solo se entregan cantidades.
    * @returns {Promise<Array<{ id: string, code: string, name: string, unit: string }>>}
    */
@@ -227,15 +227,16 @@ const repository = {
     // Anti-join de PostgREST por equipment_material_id_fkey: solo materiales sin ninguna pieza en equipment.
     const { data, error } = await supabase
       .from('materials')
-      .select('id, code, name, unit, equipment(id)')
+      .select('id, code, name, unit, merged_into_id, equipment(id)')
       .eq('is_active', true)
+      .is('merged_into_id', null)
       .not('unit', 'is', null)
       .is('equipment', null)
       .order('code');
     if (error) fail(error);
-    // Guarda por si la respuesta trae materiales con piezas (embebido no vacío).
+    // Guarda por si la respuesta trae materiales con piezas (embebido no vacío) o fusionados en otro.
     return (data ?? [])
-      .filter((m) => !m.equipment?.length)
+      .filter((m) => !m.equipment?.length && !m.merged_into_id)
       .map((m) => ({ id: m.id, code: m.code, name: m.name, unit: m.unit }));
   },
 

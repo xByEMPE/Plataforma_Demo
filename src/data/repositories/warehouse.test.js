@@ -295,6 +295,22 @@ describe('listCatalog', () => {
   });
 });
 
+describe('listCatalog: materiales fusionados', () => {
+  it('excluye los materiales fusionados en otro (merged_into_id)', async () => {
+    state.responses.materials = {
+      data: [
+        { id: 'm1', code: 'RES', name: 'Resina', unit: 'kg', merged_into_id: null, equipment: [] },
+        { id: 'm2', code: 'RES-OLD', name: 'Resina vieja', unit: 'kg', merged_into_id: 'm1', equipment: [] },
+      ],
+      error: null,
+    };
+    const out = await repo.listCatalog();
+    const [call] = callsOf('materials');
+    expect(opsOf(call, 'is')).toContainEqual(['is', 'merged_into_id', null]);
+    expect(out).toEqual([{ id: 'm1', code: 'RES', name: 'Resina', unit: 'kg' }]);
+  });
+});
+
 describe('assignMaterial', () => {
   const INPUT = {
     teamId: 't1',
