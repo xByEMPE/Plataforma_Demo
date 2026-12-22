@@ -83,7 +83,8 @@ const repository = {
   },
 
   /**
-   * Avisos de sobreconsumo de la semana: el trigger notify_material_overuse solo se distingue por su título.
+   * Avisos de sobreconsumo de la semana, sin cuerpos repetidos (el más reciente de cada uno): el trigger
+   * notify_material_overuse solo se distingue por su título.
    * @param {string} weekStart 'YYYY-MM-DD'
    * @returns {Promise<Array<{ id: string, body: string, createdAt: string }>>}
    */
@@ -96,7 +97,12 @@ const repository = {
       .lt('created_at', localMidnightIso(shiftWeek(weekStart, 1)))
       .order('created_at', { ascending: false });
     if (error) fail(error);
-    return (data ?? []).map((n) => ({ id: n.id, body: n.body, createdAt: n.created_at }));
+    // Guarda de la interfaz: antes de alm_07 un INSERT de varios renglones avisaba una vez por renglón. Vienen del más
+    // reciente al más viejo, así que el primero de cada cuerpo es el que se queda.
+    const seen = new Set();
+    return (data ?? [])
+      .filter((n) => (seen.has(n.body) ? false : seen.add(n.body)))
+      .map((n) => ({ id: n.id, body: n.body, createdAt: n.created_at }));
   },
 
   /**

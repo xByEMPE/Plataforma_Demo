@@ -119,6 +119,21 @@ describe('listOveruse', () => {
     expect(out).toEqual([{ id: 'n1', body: 'RES: saldo -2 en Equipo demo', createdAt: '2026-12-22T10:00:00Z' }]);
   });
 
+  it('quita los avisos repetidos con el mismo cuerpo y deja el más reciente', async () => {
+    state.responses.notifications = {
+      data: [
+        { id: 'n3', body: 'RES: saldo -2 en Equipo demo (PE-1)', created_at: '2026-12-23T10:00:00Z' },
+        { id: 'n2', body: 'FIB: saldo -1 en Equipo demo (PE-1)', created_at: '2026-12-22T11:00:00Z' },
+        { id: 'n1', body: 'RES: saldo -2 en Equipo demo (PE-1)', created_at: '2026-12-22T10:00:00Z' },
+      ],
+      error: null,
+    };
+    const out = await repo.listOveruse('2026-12-21');
+    const [call] = callsOf('notifications');
+    expect(opsOf(call, 'order')).toContainEqual(['order', 'created_at', { ascending: false }]);
+    expect(out.map((n) => n.id)).toEqual(['n3', 'n2']);
+  });
+
   it('un error de la base lanza con su mensaje', async () => {
     state.responses.notifications = { data: null, error: { message: 'boom' } };
     await expect(repo.listOveruse('2026-12-21')).rejects.toThrow('boom');
