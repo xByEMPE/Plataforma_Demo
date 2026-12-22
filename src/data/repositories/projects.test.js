@@ -94,8 +94,13 @@ describe('listProjects', () => {
     const call = callsOf('projects_backoffice')[0];
     expect(opsOf(call, 'in').find((o) => o[1] === 'workflow_state')[2]).toEqual(['POR_APROBAR_COMERCIAL', 'EN_PLANEACION']);
     expect(opsOf(call, 'is')[0]).toEqual(['is', 'commercial_approved_at', null]);
-    // Un proyecto devuelto por comercial (con motivo) sale de la cola hasta que el planner lo corrige.
-    expect(opsOf(call, 'or')).toContainEqual(['or', 'return_reason.is.null,return_reason.eq.']);
+    // Solo un proyecto devuelto por comercial (EN_PLANEACION con motivo) sale de la cola hasta que el planner lo corrige;
+    // un POR_APROBAR_COMERCIAL sigue en la cola aunque return_reason traiga un motivo viejo (pausa/cancelación).
+    expect(opsOf(call, 'or')).toContainEqual([
+      'or',
+      'workflow_state.eq.POR_APROBAR_COMERCIAL,and(workflow_state.eq.EN_PLANEACION,or(return_reason.is.null,return_reason.eq.))',
+    ]);
+    expect(opsOf(call, 'or')).not.toContainEqual(['or', 'return_reason.is.null,return_reason.eq.']);
   });
 
   it('cliente (UUID válido) filtra por client_id; un valor que no es UUID se ignora', async () => {

@@ -209,13 +209,17 @@ const repository = {
       .select(LIST_SELECT, { count: 'exact' })
       .in('status', GROUP_STATUSES[group] ?? GROUP_STATUSES.concluidos);
     // Cola de aprobación comercial: sin aprobación aplicada y en el flujo que espera esa decisión
-    // (los legados por aprobar y los proyectos nuevos que el asistente deja en planeación). Un proyecto devuelto por
-    // comercial (con motivo) sale de la cola hasta que el planner lo corrige y guarda (updateProject limpia el motivo).
+    // (los legados por aprobar y los proyectos nuevos que el asistente deja en planeación). Mismo criterio que el RPC
+    // decide_commercial_approval (ops_05): return_reason también guarda motivos de pausa/cancelación, así que solo un
+    // proyecto devuelto por comercial (EN_PLANEACION con motivo) sale de la cola hasta que el planner lo corrige y guarda
+    // (updateProject limpia el motivo); un POR_APROBAR_COMERCIAL con un motivo viejo sigue en la cola.
+    // Diferencia aceptada: PostgREST no recorta espacios, así que un motivo de solo espacios ('   ') cuenta aquí como motivo
+    // (el proyecto EN_PLANEACION no aparece) mientras que la base lo trata como vacío (btrim). El RPC guarda el motivo de devolución ya recortado.
     if (awaitingCommercial) {
       query = query
         .in('workflow_state', AWAITING_COMMERCIAL)
         .is('commercial_approved_at', null)
-        .or('return_reason.is.null,return_reason.eq.');
+        .or('workflow_state.eq.POR_APROBAR_COMERCIAL,and(workflow_state.eq.EN_PLANEACION,or(return_reason.is.null,return_reason.eq.))');
     }
     if (ownIds) query = query.in('id', ownIds);
     if (lineFilter) query = query.or(lineFilter);
