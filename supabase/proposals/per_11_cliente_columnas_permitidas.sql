@@ -22,11 +22,108 @@
 --    la lectura directa de projects_backoffice).
 -- 5) public.project_repair_progress(uuid[]) ya filtra por private.visible_project_ids() (SECURITY DEFINER): no cambia; se
 --    comprueba abajo.
+-- 0) Verificación previa de deriva (aborta si las 13 políticas, los helpers o el módulo menu de per_10 no están como en la foto
+--    del 2026-12-22); se omite cuando per_11 ya está aplicada.
 -- Idempotente: se puede volver a correr completa (CREATE OR REPLACE, DROP POLICY IF EXISTS).
 --
 -- Pruebas: docker/local-db/tests/78_per_11_cliente_columnas_permitidas.sql
 
 BEGIN;
+
+-- 0) Verificación previa (deriva): las políticas del punto 3 y 4 se reescriben desde una foto de pg_policies del 2026-12-22.
+--    Si la base ya no está como en esa foto (otra propuesta cambió una política, falta un helper o per_10), se aborta antes de
+--    tocar nada, nombrando lo que no coincide. Si per_11 ya está aplicada (existe public.client_projects) se omite: las
+--    políticas ya tienen el «AND NOT has_role('client')» y el script se puede volver a correr (idempotente).
+--    La comparación es canónica: cada condición esperada se crea como política temporal en la misma tabla y se compara su
+--    pg_policies.qual (deparse de Postgres, espacios normalizados) con la de la política vigente; la temporal se borra.
+DO $$
+DECLARE
+  v_fn text;
+  v_pol record;
+  v_actual text;
+  v_expected text;
+  v_tmp constant text := 'per_11_preflight_tmp';
+BEGIN
+  IF to_regclass('public.client_projects') IS NOT NULL THEN
+    RAISE NOTICE 'per_11: ya aplicada (existe public.client_projects); se omite la verificación previa';
+    RETURN;
+  END IF;
+
+  FOREACH v_fn IN ARRAY ARRAY['private.visible_project_ids()', 'private.visible_damage_ids()', 'private.visible_daily_report_ids()',
+                              'private.repair_project_ids()', 'private.is_project_team_member(uuid)', 'private.is_damage_member(uuid)',
+                              'private.repair_released(uuid)', 'private.has_role(text)', 'private.has_permission(text,text)',
+                              'public.project_repair_progress(uuid[])'] LOOP
+    IF to_regprocedure(v_fn) IS NULL THEN
+      RAISE EXCEPTION 'per_11 (verificación previa): falta la función %', v_fn;
+    END IF;
+  END LOOP;
+
+  IF NOT EXISTS (SELECT 1 FROM public.app_modules WHERE code = 'menu') THEN
+    RAISE EXCEPTION 'per_11 (verificación previa): falta el módulo menu de per_10 (aplicar per_10 antes)';
+  END IF;
+
+  FOR v_pol IN
+    SELECT * FROM (VALUES
+      ('projects_backoffice', 'projects_backoffice_select',
+       $c$id IN (SELECT private.visible_project_ids())$c$),
+      ('repair_damages', 'repair_damages_select',
+       $c$id IN (SELECT private.visible_damage_ids())$c$),
+      ('repair_damage_signoffs', 'repair_damage_signoffs_select',
+       $c$damage_id IN (SELECT private.visible_damage_ids())$c$),
+      ('repair_process_runs', 'repair_process_runs_select',
+       $c$damage_id IN (SELECT private.visible_damage_ids())$c$),
+      ('repair_material_usage', 'repair_material_usage_select',
+       $c$damage_id IN (SELECT private.visible_damage_ids())$c$),
+      ('repair_material_consumptions', 'repair_material_consumptions_select',
+       $c$private.is_project_team_member(project_id)
+          OR (damage_id IN (SELECT private.visible_damage_ids()))
+          OR ((SELECT private.has_permission('warehouse', 'read')) AND (project_id IN (SELECT private.visible_project_ids())))$c$),
+      ('damage_day_progress', 'damage_day_progress_select',
+       $c$private.is_project_team_member(project_id) OR (damage_id IN (SELECT private.visible_damage_ids()))$c$),
+      ('process_runs', 'process_runs_select',
+       $c$private.is_damage_member(damage_id) OR (damage_id IN (SELECT private.visible_damage_ids()))$c$),
+      ('repair_damage_sections', 'repair_damage_sections_select',
+       $c$damage_id IN (SELECT private.visible_damage_ids())$c$),
+      ('photos', 'photos_select',
+       $c$private.is_project_team_member(project_id)
+          OR ((damage_id IS NOT NULL) AND (damage_id IN (SELECT private.visible_damage_ids())))
+          OR ((report_id IS NOT NULL) AND (report_id IN (SELECT private.visible_daily_report_ids())))
+          OR ((damage_id IS NULL) AND (report_id IS NULL) AND (project_id IN (SELECT private.repair_project_ids())))$c$),
+      -- Catálogos: como los dejó per_10 (subconsulta a projects_backoffice con visible_project_ids()).
+      ('companies', 'companies_select_client',
+       $c$(SELECT private.has_role('client'))
+          AND id IN (SELECT p.client_id FROM public.projects_backoffice p WHERE p.id IN (SELECT private.visible_project_ids()))$c$),
+      ('services', 'services_select_client',
+       $c$(SELECT private.has_role('client'))
+          AND id IN (SELECT p.service_id FROM public.projects_backoffice p WHERE p.id IN (SELECT private.visible_project_ids()))$c$),
+      ('wind_farms', 'farms_select_client',
+       $c$(SELECT private.has_role('client'))
+          AND id IN (SELECT p.wind_farm_id FROM public.projects_backoffice p WHERE p.id IN (SELECT private.visible_project_ids()))$c$)
+    ) AS t(tbl, pol, cond)
+  LOOP
+    SELECT regexp_replace(pp.qual, '\s+', ' ', 'g') INTO v_actual
+      FROM pg_policies pp
+     WHERE pp.schemaname = 'public' AND pp.tablename = v_pol.tbl AND pp.policyname = v_pol.pol
+       AND pp.cmd = 'SELECT' AND pp.permissive = 'PERMISSIVE' AND pp.roles = ARRAY['authenticated']::name[];
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'per_11 (verificación previa): no existe la política %.% (PERMISSIVE, FOR SELECT, TO authenticated)',
+                      v_pol.tbl, v_pol.pol;
+    END IF;
+
+    EXECUTE format('CREATE POLICY %I ON public.%I FOR SELECT TO authenticated USING (%s)', v_tmp, v_pol.tbl, v_pol.cond);
+    SELECT regexp_replace(pp.qual, '\s+', ' ', 'g') INTO v_expected
+      FROM pg_policies pp WHERE pp.schemaname = 'public' AND pp.tablename = v_pol.tbl AND pp.policyname = v_tmp;
+    EXECUTE format('DROP POLICY %I ON public.%I', v_tmp, v_pol.tbl);
+
+    IF v_actual IS DISTINCT FROM v_expected THEN
+      RAISE EXCEPTION 'per_11 (verificación previa): la política %.% cambió desde la foto del 2026-12-22', v_pol.tbl, v_pol.pol
+        USING DETAIL = format('vigente: %s | esperada: %s', v_actual, v_expected),
+              HINT = 'Revisar qué propuesta la cambió y actualizar el punto 3/4 de per_11 antes de aplicarla.';
+    END IF;
+  END LOOP;
+
+  RAISE NOTICE 'per_11: verificación previa en verde (13 políticas como en la foto, helpers y módulo menu presentes)';
+END $$;
 
 -- 1) Proyectos del cliente ----------------------------------------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION private.client_project_ids() RETURNS SETOF uuid
