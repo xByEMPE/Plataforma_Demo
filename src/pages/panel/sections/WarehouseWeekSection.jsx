@@ -2,7 +2,9 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { tx, dateLocale } from '@/i18n/tx';
 import { getWarehouseRepository } from '@/data/repositories/warehouseRepository';
+import { Download } from 'lucide-react';
 import { isoWeekStart, shiftWeek, isoWeekLabel } from '@/lib/isoWeek';
+import { BTN_BRAND_OUTLINE } from '@/lib/classes';
 import BentoCard from '@/components/ui/BentoCard';
 import EmptyState from '@/components/ui/EmptyState';
 import PageState from '@/components/feedback/PageState';
@@ -12,15 +14,26 @@ const NAV_BTN =
   'rounded border border-line-subtle px-2 py-1 text-sm text-ink hover:bg-surface-card focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand';
 
 const num = (n) => Number(n ?? 0).toLocaleString(dateLocale(), { maximumFractionDigits: 2 });
+const pad = (n) => String(n).padStart(2, '0');
+/** Domingo 'YYYY-MM-DD' de la semana que empieza el lunes `weekStart` (hora local, a mediodía). */
+const weekEnd = (weekStart) => {
+  const [y, m, d] = weekStart.split('-').map(Number);
+  const sunday = new Date(y, m - 1, d + 6, 12);
+  return `${sunday.getFullYear()}-${pad(sunday.getMonth() + 1)}-${pad(sunday.getDate())}`;
+};
 
 /**
- * Almacén: control semanal de material por proyecto activo (recibido, enviado y consumido por equipo), con los avisos
- * de consumo mayor al saldo de la semana arriba y un selector de semana (la actual por defecto).
+ * Almacén: control semanal de material por proyecto activo (asignado en la semana y consumido por equipo), con los
+ * avisos de consumo mayor al saldo de la semana arriba, un selector de semana (la actual por defecto) y la descarga del
+ * consumo de campo de esa semana en Excel (formato CONSUMO_REPARACION).
  */
 const WarehouseWeekSection = () => {
   useTranslation();
   const [weekStart, setWeekStart] = useState(() => isoWeekStart(new Date()));
   const [state, setState] = useState({ status: 'loading', projects: [], overuse: [], error: '' });
+  const [download, setDownload] = useState({ busy: false, failed: false, error: '' });
+  // Candado síncrono: un doble clic no alcanza a ver el `busy` del primer clic.
+  const downloading = useRef(false);
   const alive = useRef(true);
   const requestId = useRef(0);
   useEffect(() => {
@@ -41,6 +54,22 @@ const WarehouseWeekSection = () => {
   }, [weekStart]);
   useEffect(() => load(), [load]);
 
+  const downloadExcel = async () => {
+    if (downloading.current) return;
+    downloading.current = true;
+    setDownload({ busy: true, failed: false, error: '' });
+    try {
+      // Carga diferida: la librería de Excel solo se baja al descargar.
+      const { exportConsumptionExcel } = await import('@/lib/materialConsumption');
+      await exportConsumptionExcel({ from: weekStart, to: weekEnd(weekStart), projectId: undefined });
+      if (alive.current) setDownload({ busy: false, failed: false, error: '' });
+    } catch (e) {
+      if (alive.current) setDownload({ busy: false, failed: true, error: e?.message || '' });
+    } finally {
+      downloading.current = false;
+    }
+  };
+
   const { status, projects, overuse, error } = state;
   const view = status === 'loading' && projects.length === 0 ? 'loading' : status === 'error' ? 'error' : projects.length === 0 ? 'empty' : 'ready';
 
@@ -48,7 +77,7 @@ const WarehouseWeekSection = () => {
     <BentoCard flat className="p-0">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-subtle px-4 py-3">
         <h3 className="text-sm font-semibold text-ink">{tx('Control semanal de material')}</h3>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button type="button" className={NAV_BTN} aria-label={tx('Semana anterior')} onClick={() => setWeekStart((w) => shiftWeek(w, -1))}>
             ‹
           </button>
@@ -58,9 +87,25 @@ const WarehouseWeekSection = () => {
           <button type="button" className={NAV_BTN} aria-label={tx('Semana siguiente')} onClick={() => setWeekStart((w) => shiftWeek(w, 1))}>
             ›
           </button>
+          <button
+            type="button"
+            className={`${BTN_BRAND_OUTLINE} h-8 px-3 text-xs`}
+            disabled={download.busy}
+            aria-busy={download.busy || undefined}
+            onClick={downloadExcel}
+          >
+            <Download size={14} aria-hidden="true" />
+            {tx('Descargar Excel')}
+          </button>
         </div>
       </div>
       <div className="flex flex-col gap-4 p-4">
+        {download.failed ? (
+          <p role="alert" className="rounded-lg border border-error-border bg-error-bg px-4 py-3 text-sm text-error-text">
+            {tx('No se pudo descargar el Excel')}
+            {download.error ? ` · ${download.error}` : ''}
+          </p>
+        ) : null}
         {status !== 'error' && overuse.length > 0 ? (
           <section aria-label={tx('Avisos de sobreconsumo')} className="flex flex-col gap-1 rounded border border-line-subtle p-3">
             <h4 className="text-sm font-semibold text-ink">{tx('Consumo mayor al saldo del equipo')}</h4>
@@ -92,8 +137,7 @@ const WarehouseWeekSection = () => {
                       <tr>
                         <th scope="col" className="py-1 pr-3 font-medium">{tx('Equipo')}</th>
                         <th scope="col" className="py-1 pr-3 font-medium">{tx('Material')}</th>
-                        <th scope="col" className="py-1 pr-3 text-right font-medium">{tx('Recibido')}</th>
-                        <th scope="col" className="py-1 pr-3 text-right font-medium">{tx('Enviado')}</th>
+                        <th scope="col" className="py-1 pr-3 text-right font-medium">{tx('Asignado en la semana')}</th>
                         <th scope="col" className="py-1 text-right font-medium">{tx('Consumido')}</th>
                       </tr>
                     </thead>
@@ -105,8 +149,8 @@ const WarehouseWeekSection = () => {
                             {r.materialName}
                             {r.unit ? <span className="ml-1 text-xs text-ink-muted">({r.unit})</span> : null}
                           </td>
-                          <td className="py-1.5 pr-3 text-right tabular-nums text-ink">{num(r.received)}</td>
-                          <td className="py-1.5 pr-3 text-right tabular-nums text-ink">{num(r.sent)}</td>
+                          {/* Asignado neto de la semana: lo entregado al equipo menos lo que el equipo devolvió o envió. */}
+                          <td className="py-1.5 pr-3 text-right tabular-nums text-ink">{num(Number(r.received ?? 0) - Number(r.sent ?? 0))}</td>
                           <td className="py-1.5 text-right tabular-nums text-ink">{num(r.consumed)}</td>
                         </tr>
                       ))}

@@ -12,7 +12,9 @@ const mocks = vi.hoisted(() => ({
   repo: { listProjects: vi.fn(), getProjectProgress: vi.fn(), getProject: vi.fn(), decideCommercialApproval: vi.fn() },
   access: { listPending: vi.fn(), setStatus: vi.fn() },
   hse: { listPendingMonth: vi.fn() },
+  warehouse: { listTeamBalances: vi.fn(), listWeek: vi.fn(), listOveruse: vi.fn() },
 }));
+vi.mock('@/data/repositories/warehouseRepository', () => ({ getWarehouseRepository: () => mocks.warehouse }));
 vi.mock('@/data/repositories/hseRepository', () => ({ getHseRepository: () => mocks.hse }));
 vi.mock('@/data/repositories/accessRepository', () => ({ getAccessRepository: () => mocks.access }));
 vi.mock('@/contexts/PermissionsContext', () => ({ usePermissions: () => mocks.ctx }));
@@ -49,6 +51,9 @@ beforeEach(() => {
   mocks.access.listPending.mockReset().mockResolvedValue([]);
   mocks.access.setStatus.mockReset().mockResolvedValue(undefined);
   mocks.hse.listPendingMonth.mockReset().mockResolvedValue([]);
+  mocks.warehouse.listTeamBalances.mockReset().mockResolvedValue([]);
+  mocks.warehouse.listWeek.mockReset().mockResolvedValue([]);
+  mocks.warehouse.listOveruse.mockReset().mockResolvedValue([]);
 });
 
 describe('MyPanelPage', () => {
@@ -126,6 +131,19 @@ describe('MyPanelPage', () => {
       expect(within(attention).queryByText(/se está desarrollando/)).toBeNull();
       unmount();
     }
+  });
+
+  it('almacén: «Material por equipo» y luego «Control semanal de material», sin mapa', async () => {
+    mocks.warehouse.listTeamBalances.mockResolvedValue([
+      { projectId: 'p1', projectCode: 'PE-162-26', projectName: 'Supervisión P.E. PER I', teams: [{ teamId: 't1', teamName: 'Equipo demo', rows: [] }] },
+    ]);
+    setup('almacen');
+    const teams = await screen.findByRole('heading', { name: 'Material por equipo' });
+    const week = screen.getByRole('heading', { name: 'Control semanal de material' });
+    expect(teams.compareDocumentPosition(week) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(await screen.findByText('Sin material asignado')).toBeInTheDocument();
+    expect(screen.queryByText('mapa de proyectos actual')).toBeNull();
+    expect(mocks.warehouse.listTeamBalances).toHaveBeenCalledTimes(1);
   });
 
   it('gestor documental y RH muestran sus bloques en desarrollo', async () => {

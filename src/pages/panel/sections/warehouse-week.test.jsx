@@ -4,8 +4,9 @@ import { render, screen, fireEvent, within, waitFor } from '@testing-library/rea
 import '@/i18n/i18n';
 import WarehouseWeekSection from './WarehouseWeekSection';
 
-const mocks = vi.hoisted(() => ({ repo: { listWeek: vi.fn(), listOveruse: vi.fn() } }));
+const mocks = vi.hoisted(() => ({ repo: { listWeek: vi.fn(), listOveruse: vi.fn() }, exportExcel: vi.fn() }));
 vi.mock('@/data/repositories/warehouseRepository', () => ({ getWarehouseRepository: () => mocks.repo }));
+vi.mock('@/lib/materialConsumption', () => ({ exportConsumptionExcel: mocks.exportExcel }));
 
 const DATA = [
   {
@@ -25,6 +26,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date(2026, 11, 23, 10));
   mocks.repo.listWeek.mockReset().mockResolvedValue(DATA);
   mocks.repo.listOveruse.mockReset().mockResolvedValue(ALERTS);
+  mocks.exportExcel.mockReset().mockResolvedValue(undefined);
 });
 afterEach(() => vi.useRealTimers());
 
@@ -37,16 +39,70 @@ describe('WarehouseWeekSection', () => {
     expect(screen.getByText('Semana 52 · 21–27 dic 2026')).toBeInTheDocument();
   });
 
-  it('tabla material, recibido, enviado y consumido por proyecto', async () => {
+  it('tabla equipo, material, asignado en la semana y consumido por proyecto (sin recibido ni enviado)', async () => {
     render(<WarehouseWeekSection />);
     const first = await screen.findByRole('region', { name: /PE-162-26/ });
-    ['Material', 'Recibido', 'Enviado', 'Consumido'].forEach((h) => expect(within(first).getByRole('columnheader', { name: h })).toBeInTheDocument());
+    const headers = within(first).getAllByRole('columnheader').map((h) => h.textContent);
+    expect(headers).toEqual(['Equipo', 'Material', 'Asignado en la semana', 'Consumido']);
+    expect(within(first).queryByRole('columnheader', { name: 'Recibido' })).toBeNull();
+    expect(within(first).queryByRole('columnheader', { name: 'Enviado' })).toBeNull();
     const rows = within(first).getAllByRole('row').slice(1);
     expect(rows).toHaveLength(2);
     expect(rows[0]).toHaveTextContent('Resina');
     expect(rows[0]).toHaveTextContent('Equipo demo');
-    expect(rows[0].textContent).toMatch(/10.*2.*3\.5/);
+    // Asignado en la semana = recibido − enviado (10 − 2)
+    expect(rows[0].textContent).toMatch(/8.*3\.5/);
     expect(screen.getByRole('region', { name: /PE-170-26/ })).toBeInTheDocument();
+  });
+
+  it('«Descargar Excel» exporta el consumo de lunes a domingo de la semana seleccionada', async () => {
+    render(<WarehouseWeekSection />);
+    await screen.findByRole('region', { name: /PE-162-26/ });
+    fireEvent.click(screen.getByRole('button', { name: 'Descargar Excel' }));
+    await waitFor(() => expect(mocks.exportExcel).toHaveBeenCalledWith({ from: '2026-12-21', to: '2026-12-27', projectId: undefined }));
+    fireEvent.click(screen.getByRole('button', { name: 'Semana siguiente' }));
+    await waitFor(() => expect(mocks.repo.listWeek).toHaveBeenLastCalledWith('2026-12-28'));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Descargar Excel' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Descargar Excel' }));
+    await waitFor(() => expect(mocks.exportExcel).toHaveBeenLastCalledWith({ from: '2026-12-28', to: '2027-01-03', projectId: undefined }));
+  });
+
+  it('mientras descarga el botón se deshabilita: doble clic = una sola descarga', async () => {
+    let finish;
+    mocks.exportExcel.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    render(<WarehouseWeekSection />);
+    await screen.findByRole('region', { name: /PE-162-26/ });
+    const button = screen.getByRole('button', { name: 'Descargar Excel' });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(button).toBeDisabled();
+    // La librería de Excel se carga de forma diferida: la llamada llega tras resolver el import.
+    await waitFor(() => expect(mocks.exportExcel).toHaveBeenCalled());
+    fireEvent.click(button);
+    expect(mocks.exportExcel).toHaveBeenCalledTimes(1);
+    finish();
+    await waitFor(() => expect(button).toBeEnabled());
+  });
+
+  it('se puede descargar aunque la semana no tenga movimientos', async () => {
+    mocks.repo.listWeek.mockResolvedValue([]);
+    render(<WarehouseWeekSection />);
+    await screen.findByText('Sin movimientos esta semana');
+    fireEvent.click(screen.getByRole('button', { name: 'Descargar Excel' }));
+    await waitFor(() => expect(mocks.exportExcel).toHaveBeenCalledTimes(1));
+  });
+
+  it('error al descargar: mensaje con el motivo y el botón vuelve a habilitarse', async () => {
+    mocks.exportExcel.mockRejectedValueOnce(new Error('permission denied for view repair_material_consumption_v'));
+    render(<WarehouseWeekSection />);
+    await screen.findByRole('region', { name: /PE-162-26/ });
+    fireEvent.click(screen.getByRole('button', { name: 'Descargar Excel' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('No se pudo descargar el Excel');
+    expect(alert).toHaveTextContent(/permission denied for view/);
+    expect(screen.getByRole('button', { name: 'Descargar Excel' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Descargar Excel' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
   });
 
   it('lista arriba los avisos de sobreconsumo de la semana', async () => {

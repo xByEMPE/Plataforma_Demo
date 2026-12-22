@@ -58,6 +58,9 @@ const FILES = [
   'src/pages/panel/sections/DocEvidenceSection.jsx',
   'src/pages/panel/sections/HsePendingSection.jsx',
   'src/pages/panel/sections/WarehouseWeekSection.jsx',
+  'src/pages/panel/sections/WarehouseTeamsSection.jsx',
+  'src/pages/panel/sections/AssignMaterialDialog.jsx',
+  'src/pages/operations/MaterialConsumptionPage.jsx',
   'src/pages/panel/sections/NeutralPanel.jsx',
   'src/lib/isoWeek.js',
   'src/pages/ti/TicketsPage.jsx',
@@ -96,6 +99,10 @@ const FROM_CONSTANTS = [
   'Horas por concepto y día, total por técnico y estado Pendiente, Revisado o Compartido.',
   'Checklist por requisito con evidencia y confirmación de entrega al cliente.',
   'Barras por actividad y aerogenerador, planeado contra real.',
+  // MaterialConsumptionPage: columnas del Excel (DETAIL_COLUMNS, TOTAL_COLUMNS) y filtros (FILTER_FIELDS) pasan por tx()
+  'Fecha', 'Semana', 'Año', 'Reparador', 'Parque Eólico', 'Turbina', 'Tipo de Daño', 'N° Informe', 'ID',
+  'Consumo Reparacion', 'Unidad', 'Descripcion', 'Comentarios', 'Lote/Serie', 'Total consumido', 'Reparaciones',
+  'Fecha desde', 'Fecha hasta', 'Parque', 'Clave de material', 'Categoría de pala',
 ];
 
 const TX_CALL = /\btx\(\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')/g;

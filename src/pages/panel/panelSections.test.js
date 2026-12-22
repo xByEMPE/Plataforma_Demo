@@ -47,8 +47,9 @@ describe('PANEL_BY_ROLE: solo el contenido definido por el usuario', () => {
     expect(ids('ti_dev')).toEqual(['ti_tickets']);
   });
 
-  it('almacén: control semanal de material, sin atención ni mapa', () => {
-    expect(PANEL_BY_ROLE.almacen).toEqual({ attention: [], follow: ['warehouse_week'] });
+  it('almacén: material por equipo y control semanal de material, sin atención ni mapa', () => {
+    expect(PANEL_BY_ROLE.almacen).toEqual({ attention: [], follow: ['warehouse_teams', 'warehouse_week'] });
+    expect(SECTION_IDS).toContain('warehouse_teams');
     expect(SECTION_IDS).toContain('warehouse_week');
   });
 
