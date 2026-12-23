@@ -1,0 +1,223 @@
+import { supabase } from '@/lib/supabase';
+
+// Repositorio de la revisión de reparaciones (Calidad, coordinador, planner de palas). Solo datos: sin textos de UI.
+// La base es la autoridad (RLS, guard_process_run_review y las funciones cal_05); `releasable` es solo una ayuda para la pantalla.
+
+const BUCKET = 'field-photos';
+const SIGNED_URL_SECONDS = 3600;
+
+const unwrap = ({ data, error }) => {
+  if (error) throw new Error(error.message || 'Error al consultar la base de datos');
+  return data;
+};
+
+const rpc = async (fn, args) => {
+  const { error } = await supabase.rpc(fn, args);
+  if (error) throw new Error(error.message || 'Error al guardar en la base de datos');
+};
+
+const DAMAGE_SELECT = `id, status, blade_position,
+  turbine:wind_turbines(name),
+  location:repair_locations(code),
+  damage_type:repair_damage_types(name),
+  project:projects_backoffice(code, name, client:companies!projects_backoffice_client_id_fkey(name))`;
+
+const uniq = (list) => [...new Set(list.filter(Boolean))];
+const byId = (rows, key) => new Map(rows.map((r) => [r[key], r]));
+
+const damageHeader = (d) => ({
+  projectCode: d.project?.code ?? null,
+  turbine: d.turbine?.name ?? null,
+  blade: d.blade_position ?? null,
+  location: d.location?.code ?? null,
+  damageType: d.damage_type?.name ?? null,
+});
+
+const fetchIn = async (table, select, column, ids) =>
+  ids.length ? unwrap(await supabase.from(table).select(select).in(column, ids)) ?? [] : [];
+
+const fetchCollaborators = async (ids) =>
+  byId(await fetchIn('collaborators', 'id, full_name', 'id', ids), 'id');
+
+const signUrl = async (path) => {
+  try {
+    const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(path, SIGNED_URL_SECONDS);
+    return error ? null : (data?.signedUrl ?? null);
+  } catch {
+    return null;
+  }
+};
+
+/** Última corrección por (corrida, clave); `rows` ya viene de la base, se ordena aquí por fecha. */
+const latestCorrections = (rows, names) => {
+  const out = new Map();
+  [...rows]
+    .sort((a, b) => String(a.corrected_at).localeCompare(String(b.corrected_at)))
+    .forEach((c) => {
+      out.set(`${c.run_id}:${c.param_key}`, {
+        oldValue: c.old_value ?? null,
+        by: names.get(c.corrected_by)?.full_name ?? c.corrected_by,
+        at: c.corrected_at,
+      });
+    });
+  return out;
+};
+
+const sumMaterials = (rows) => {
+  const acc = new Map();
+  rows.forEach((r) => {
+    const code = r.material?.code;
+    const prev = acc.get(code) ?? { code, name: r.material?.name ?? code, unit: r.unit, quantity: 0 };
+    prev.quantity += Number(r.quantity);
+    acc.set(code, prev);
+  });
+  return [...acc.values()];
+};
+
+const listQueue = async () => {
+  // `submitted_at` registra el envío a Calidad; si faltara, se usa `updated_at`.
+  const runs = unwrap(
+    await supabase.from('process_runs').select('damage_id, collaborator_id, submitted_at, updated_at').eq('status', 'ENVIADO_A_CALIDAD'),
+  ) ?? [];
+  if (!runs.length) return [];
+
+  const [damages, collabs] = await Promise.all([
+    fetchIn('repair_damages', DAMAGE_SELECT, 'id', uniq(runs.map((r) => r.damage_id))),
+    fetchCollaborators(uniq(runs.map((r) => r.collaborator_id))),
+  ]);
+  const damageMap = byId(damages, 'id');
+
+  const groups = new Map();
+  runs.forEach((r) => {
+    const at = r.submitted_at ?? r.updated_at;
+    const g = groups.get(r.damage_id) ?? { pending: 0, last: null, lastAt: '' };
+    g.pending += 1;
+    if (at >= g.lastAt) {
+      g.lastAt = at;
+      g.last = r;
+    }
+    groups.set(r.damage_id, g);
+  });
+
+  return [...groups.entries()]
+    .filter(([id]) => damageMap.has(id))
+    .map(([id, g]) => {
+      const d = damageMap.get(id);
+      return {
+        damageId: id,
+        projectCode: d.project?.code ?? null,
+        projectName: d.project?.name ?? null,
+        turbine: d.turbine?.name ?? null,
+        blade: d.blade_position ?? null,
+        location: d.location?.code ?? null,
+        damageType: d.damage_type?.name ?? null,
+        technician: collabs.get(g.last.collaborator_id)?.full_name ?? null,
+        lastSubmittedAt: g.lastAt,
+        pending: g.pending,
+      };
+    })
+    .sort((a, b) => String(a.lastSubmittedAt).localeCompare(String(b.lastSubmittedAt)));
+};
+
+const getDamageReview = async (damageId) => {
+  const damage = (unwrap(await supabase.from('repair_damages').select(DAMAGE_SELECT).eq('id', damageId)) ?? [])[0];
+  if (!damage) return null;
+
+  const allRuns = unwrap(
+    await supabase
+      .from('process_runs')
+      .select('id, process_id, collaborator_id, status, params, submitted_at, attempt, quality_comment, quality_reviewed_at, process:repair_processes(name)')
+      .eq('damage_id', damageId),
+  ) ?? [];
+  const runs = allRuns.filter((r) => r.status !== 'NO_REALIZADO').sort((a, b) => a.process_id - b.process_id);
+  const runIds = runs.map((r) => r.id);
+  const keys = uniq(runs.flatMap((r) => Object.keys(r.params ?? {})));
+
+  const [collabs, parameters, corrections, photos, materialRows, signoffs] = await Promise.all([
+    fetchCollaborators(uniq(runs.map((r) => r.collaborator_id))),
+    fetchIn('repair_parameters', 'parameter_code, unit, description', 'parameter_code', keys),
+    fetchIn('process_run_corrections', 'run_id, param_key, old_value, new_value, corrected_by, corrected_at', 'run_id', runIds),
+    supabase.from('photos').select('id, process_id, photo_type_id, storage_path').eq('damage_id', damageId).eq('is_active', true).then(unwrap),
+    supabase.from('repair_material_consumptions').select('quantity, unit, material:materials(code, name)').eq('damage_id', damageId).eq('voided', false).then(unwrap),
+    supabase.from('repair_damage_signoffs').select('signed_at').eq('damage_id', damageId).eq('signer_role', 'calidad').then(unwrap),
+  ]);
+  const staff = byId(await fetchIn('staff_members', 'user_id, full_name', 'user_id', uniq(corrections.map((c) => c.corrected_by))), 'user_id');
+  const paramMap = byId(parameters, 'parameter_code');
+  const correctionMap = latestCorrections(corrections, staff);
+
+  const urls = new Map();
+  await Promise.all((photos ?? []).map(async (p) => urls.set(p.id, await signUrl(p.storage_path))));
+
+  const processes = runs.map((r) => ({
+    runId: r.id,
+    processId: r.process_id,
+    processName: r.process?.name ?? null,
+    status: r.status,
+    attempt: r.attempt,
+    submittedAt: r.submitted_at ?? null,
+    technician: collabs.get(r.collaborator_id)?.full_name ?? null,
+    qualityComment: r.quality_comment ?? null,
+    reviewedAt: r.quality_reviewed_at ?? null,
+    values: Object.entries(r.params ?? {}).map(([key, value]) => ({
+      key,
+      label: paramMap.get(key)?.description || key,
+      unit: paramMap.get(key)?.unit ?? null,
+      value,
+      correction: correctionMap.get(`${r.id}:${key}`) ?? null,
+    })),
+    photos: (photos ?? [])
+      .filter((p) => p.process_id === r.process_id)
+      .map((p) => ({ id: p.id, photoTypeId: p.photo_type_id, url: urls.get(p.id) ?? null })),
+  }));
+
+  const releasedAt = signoffs?.[0]?.signed_at ?? null;
+  const released = Boolean(releasedAt);
+  return {
+    damage: { id: damage.id, ...damageHeader(damage), status: damage.status, released, releasedAt },
+    processes,
+    materials: sumMaterials(materialRows ?? []),
+    releasable: !released && damage.status === 'finalizado' && runs.length > 0 && runs.every((r) => r.status === 'APROBADO'),
+  };
+};
+
+const listArchive = async () => {
+  const signoffs = unwrap(await supabase.from('repair_damage_signoffs').select('damage_id, signed_at').eq('signer_role', 'calidad')) ?? [];
+  if (!signoffs.length) return [];
+  const damages = byId(await fetchIn('repair_damages', DAMAGE_SELECT, 'id', signoffs.map((s) => s.damage_id)), 'id');
+
+  const groups = new Map();
+  signoffs.forEach((s) => {
+    const d = damages.get(s.damage_id);
+    if (!d) return;
+    const at = new Date(s.signed_at);
+    const client = d.project?.client?.name ?? '';
+    const year = at.getFullYear();
+    const month = at.getMonth() + 1;
+    const key = `${client}|${year}|${month}`;
+    const g = groups.get(key) ?? { client, year, month, damages: [] };
+    g.damages.push({
+      damageId: d.id,
+      projectCode: d.project?.code ?? null,
+      turbine: d.turbine?.name ?? null,
+      damageType: d.damage_type?.name ?? null,
+      releasedAt: s.signed_at,
+    });
+    groups.set(key, g);
+  });
+
+  return [...groups.values()]
+    .map((g) => ({ ...g, damages: g.damages.sort((a, b) => String(b.releasedAt).localeCompare(String(a.releasedAt))) }))
+    .sort((a, b) => a.client.localeCompare(b.client) || b.year - a.year || b.month - a.month);
+};
+
+const repository = {
+  listQueue,
+  getDamageReview,
+  listArchive,
+  approve: (runId) => rpc('review_process_run', { p_run: runId, p_approve: true, p_comment: null }),
+  reject: (runId, comment) => rpc('review_process_run', { p_run: runId, p_approve: false, p_comment: comment }),
+  correctValue: (runId, key, value) => rpc('correct_process_run_value', { p_run: runId, p_key: key, p_value: value }),
+  release: (damageId) => rpc('release_repair_damage', { p_damage: damageId }),
+};
+
+export const getRepairReviewRepository = () => repository;
