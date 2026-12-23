@@ -5,6 +5,7 @@ import { supabase } from '@/lib/supabase';
 
 const BUCKET = 'field-photos';
 const SIGNED_URL_SECONDS = 3600;
+const PAGE_SIZE = 1000; // PostgREST corta cada respuesta en max_rows (1000)
 
 const unwrap = ({ data, error }) => {
   if (error) throw new Error(error.message || 'Error al consultar la base de datos');
@@ -16,18 +17,25 @@ const rpc = async (fn, args) => {
   if (error) throw new Error(error.message || 'Error al guardar en la base de datos');
 };
 
-const DAMAGE_SELECT = `id, status, blade_position,
+const DAMAGE_SELECT = `id, status, blade_position, is_archived, legacy_turbine_name,
   turbine:wind_turbines(name),
   location:repair_locations(code),
   damage_type:repair_damage_types(name),
   project:projects_backoffice(code, name, client:companies!projects_backoffice_client_id_fkey(name))`;
+
+// Misma regla que `client_released_damages` (per_11): nombre del aerogenerador o, en datos heredados, el nombre legado.
+const turbineName = (d) => d.turbine?.name ?? d.legacy_turbine_name ?? null;
+
+// «Liberado» como `private.repair_released` + la vista del cliente: daño finalizado, no archivado y con firma calidad.
+// No se consulta la alternativa «informe ACEPTADO» (no es barata desde aquí); la base sigue siendo la autoridad.
+const isReleased = (d, hasSignoff) => d.status === 'finalizado' && !d.is_archived && hasSignoff;
 
 const uniq = (list) => [...new Set(list.filter(Boolean))];
 const byId = (rows, key) => new Map(rows.map((r) => [r[key], r]));
 
 const damageHeader = (d) => ({
   projectCode: d.project?.code ?? null,
-  turbine: d.turbine?.name ?? null,
+  turbine: turbineName(d),
   blade: d.blade_position ?? null,
   location: d.location?.code ?? null,
   damageType: d.damage_type?.name ?? null,
@@ -66,10 +74,11 @@ const latestCorrections = (rows, names) => {
 const sumMaterials = (rows) => {
   const acc = new Map();
   rows.forEach((r) => {
-    const code = r.material?.code;
-    const prev = acc.get(code) ?? { code, name: r.material?.name ?? code, unit: r.unit, quantity: 0 };
+    // Se agrupa por material (el código puede faltar) y unidad: unidades distintas no se suman.
+    const key = `${r.material_id}|${r.unit}`;
+    const prev = acc.get(key) ?? { code: r.material?.code ?? null, name: r.material?.name ?? r.material?.code ?? null, unit: r.unit, quantity: 0 };
     prev.quantity += Number(r.quantity);
-    acc.set(code, prev);
+    acc.set(key, prev);
   });
   return [...acc.values()];
 };
@@ -107,7 +116,7 @@ const listQueue = async () => {
         damageId: id,
         projectCode: d.project?.code ?? null,
         projectName: d.project?.name ?? null,
-        turbine: d.turbine?.name ?? null,
+        turbine: turbineName(d),
         blade: d.blade_position ?? null,
         location: d.location?.code ?? null,
         damageType: d.damage_type?.name ?? null,
@@ -138,7 +147,7 @@ const getDamageReview = async (damageId) => {
     fetchIn('repair_parameters', 'parameter_code, unit, description', 'parameter_code', keys),
     fetchIn('process_run_corrections', 'run_id, param_key, old_value, new_value, corrected_by, corrected_at', 'run_id', runIds),
     supabase.from('photos').select('id, process_id, photo_type_id, storage_path').eq('damage_id', damageId).eq('is_active', true).then(unwrap),
-    supabase.from('repair_material_consumptions').select('quantity, unit, material:materials(code, name)').eq('damage_id', damageId).eq('voided', false).then(unwrap),
+    supabase.from('repair_material_consumptions').select('material_id, quantity, unit, material:materials(code, name)').eq('damage_id', damageId).eq('voided', false).then(unwrap),
     supabase.from('repair_damage_signoffs').select('signed_at').eq('damage_id', damageId).eq('signer_role', 'calidad').then(unwrap),
   ]);
   const staff = byId(await fetchIn('staff_members', 'user_id, full_name', 'user_id', uniq(corrections.map((c) => c.corrected_by))), 'user_id');
@@ -170,8 +179,9 @@ const getDamageReview = async (damageId) => {
       .map((p) => ({ id: p.id, photoTypeId: p.photo_type_id, url: urls.get(p.id) ?? null })),
   }));
 
-  const releasedAt = signoffs?.[0]?.signed_at ?? null;
-  const released = Boolean(releasedAt);
+  const signedAt = signoffs?.[0]?.signed_at ?? null;
+  const released = isReleased(damage, Boolean(signedAt));
+  const releasedAt = released ? signedAt : null;
   return {
     damage: { id: damage.id, ...damageHeader(damage), status: damage.status, released, releasedAt },
     processes,
@@ -181,15 +191,28 @@ const getDamageReview = async (damageId) => {
 };
 
 const listArchive = async () => {
-  const signoffs = unwrap(await supabase.from('repair_damage_signoffs').select('damage_id, signed_at').eq('signer_role', 'calidad')) ?? [];
-  if (!signoffs.length) return [];
-  const damages = byId(await fetchIn('repair_damages', DAMAGE_SELECT, 'id', signoffs.map((s) => s.damage_id)), 'id');
+  // Un daño por fila con su firma calidad embebida (sin `.in()` gigante), por páginas con orden estable.
+  const rows = [];
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const page = unwrap(
+      await supabase
+        .from('repair_damages')
+        .select(`${DAMAGE_SELECT}, signoff:repair_damage_signoffs!inner(signed_at)`)
+        .eq('signoff.signer_role', 'calidad')
+        .eq('status', 'finalizado')
+        .eq('is_archived', false)
+        .order('id')
+        .range(from, from + PAGE_SIZE - 1),
+    ) ?? [];
+    rows.push(...page);
+    if (page.length < PAGE_SIZE) break;
+  }
 
   const groups = new Map();
-  signoffs.forEach((s) => {
-    const d = damages.get(s.damage_id);
-    if (!d) return;
-    const at = new Date(s.signed_at);
+  rows.forEach((d) => {
+    const signedAt = [d.signoff].flat()[0]?.signed_at;
+    if (!signedAt || !isReleased(d, true)) return;
+    const at = new Date(signedAt);
     const client = d.project?.client?.name ?? '';
     const year = at.getFullYear();
     const month = at.getMonth() + 1;
@@ -198,9 +221,9 @@ const listArchive = async () => {
     g.damages.push({
       damageId: d.id,
       projectCode: d.project?.code ?? null,
-      turbine: d.turbine?.name ?? null,
+      turbine: turbineName(d),
       damageType: d.damage_type?.name ?? null,
-      releasedAt: s.signed_at,
+      releasedAt: signedAt,
     });
     groups.set(key, g);
   });

@@ -231,18 +231,14 @@ describe('acciones', () => {
   });
 });
 
+const archived = (id, signedAt, over = {}) => damageRow(id, { signoff: [{ signed_at: signedAt }], ...over });
+
 describe('listArchive', () => {
   it('agrupa cliente, año y mes de signed_at, lo más reciente primero', async () => {
-    state.responses.repair_damage_signoffs = ok([
-      { damage_id: 'd1', signed_at: '2026-12-10T18:00:00Z' },
-      { damage_id: 'd2', signed_at: '2026-12-20T18:00:00Z' },
-      { damage_id: 'd3', signed_at: '2026-06-15T18:00:00Z' },
-      { damage_id: 'd4', signed_at: '2025-03-15T18:00:00Z' },
-    ]);
     const other = { code: 'PE-2-26', client: { name: 'Zeta' } };
     state.responses.repair_damages = ok([
-      damageRow('d1'), damageRow('d2'), damageRow('d3'),
-      damageRow('d4', { project: other, turbine: { name: 'WTG-01' } }),
+      archived('d1', '2026-12-10T18:00:00Z'), archived('d2', '2026-12-20T18:00:00Z'), archived('d3', '2026-06-15T18:00:00Z'),
+      archived('d4', '2025-03-15T18:00:00Z', { project: other, turbine: { name: 'WTG-01' } }),
     ]);
     const a = await repo.listArchive();
     expect(a.map((g) => [g.client, g.year, g.month, g.damages.map((d) => d.damageId)])).toEqual([
@@ -251,12 +247,92 @@ describe('listArchive', () => {
       ['Zeta', 2025, 3, ['d4']],
     ]);
     expect(a[2].damages[0]).toEqual({ damageId: 'd4', projectCode: 'PE-2-26', turbine: 'WTG-01', damageType: 'Erosión', releasedAt: '2025-03-15T18:00:00Z' });
-    const sig = callsOf('repair_damage_signoffs')[0];
-    expect(sig.ops).toContainEqual(['eq', 'signer_role', 'calidad']);
+  });
+
+  it('filtra por firma calidad con embed interno, sin .in() de ids de firmas', async () => {
+    state.responses.repair_damages = ok([archived('d1', '2026-12-10T18:00:00Z')]);
+    await repo.listArchive();
+    const call = callsOf('repair_damages')[0];
+    expect(call.ops.find((o) => o[0] === 'select')[1]).toContain('repair_damage_signoffs!inner(signed_at)');
+    expect(call.ops).toContainEqual(['eq', 'signoff.signer_role', 'calidad']);
+    expect(call.ops).toContainEqual(['order', 'id']);
+    expect(call.ops.some((o) => o[0] === 'in')).toBe(false);
+    expect(callsOf('repair_damage_signoffs')).toHaveLength(0);
+  });
+
+  it('pide más de una página con orden estable hasta una página corta', async () => {
+    const full = Array.from({ length: 1000 }, (_, i) => archived(`a${i}`, '2026-12-10T18:00:00Z'));
+    state.responses.repair_damages = (call) => {
+      const [, from] = call.ops.find((o) => o[0] === 'range');
+      return ok(from === 0 ? full : [archived('last', '2026-12-11T18:00:00Z')]);
+    };
+    const a = await repo.listArchive();
+    const ranges = callsOf('repair_damages').map((c) => c.ops.find((o) => o[0] === 'range').slice(1));
+    expect(ranges).toEqual([[0, 999], [1000, 1999]]);
+    expect(a.flatMap((g) => g.damages)).toHaveLength(1001);
+  });
+
+  it('un daño reabierto o archivado con firma vieja no entra', async () => {
+    state.responses.repair_damages = ok([
+      archived('ok', '2026-12-10T18:00:00Z'),
+      archived('reabierto', '2026-12-10T18:00:00Z', { status: 'en_proceso' }),
+      archived('archivado', '2026-12-10T18:00:00Z', { is_archived: true }),
+    ]);
+    const a = await repo.listArchive();
+    expect(a.flatMap((g) => g.damages.map((d) => d.damageId))).toEqual(['ok']);
+    const call = callsOf('repair_damages')[0];
+    expect(call.ops).toContainEqual(['eq', 'status', 'finalizado']);
+    expect(call.ops).toContainEqual(['eq', 'is_archived', false]);
+  });
+
+  it('usa el nombre legado del aerogenerador si no hay vínculo', async () => {
+    state.responses.repair_damages = ok([archived('d1', '2026-12-10T18:00:00Z', { turbine: null, legacy_turbine_name: 'T-LEGADO' })]);
+    expect((await repo.listArchive())[0].damages[0].turbine).toBe('T-LEGADO');
   });
 
   it('sin firmas devuelve vacío', async () => {
-    state.responses.repair_damage_signoffs = ok([]);
+    state.responses.repair_damages = ok([]);
     expect(await repo.listArchive()).toEqual([]);
+  });
+});
+
+describe('correcciones del repaso 1', () => {
+  it('materiales sin código y en distintas unidades no se mezclan', async () => {
+    setupDetail([run()], {
+      repair_material_consumptions: ok([
+        { material_id: 'm1', quantity: 1, unit: 'kg', material: { code: null, name: 'Sin código A' } },
+        { material_id: 'm2', quantity: 2, unit: 'kg', material: { code: null, name: 'Sin código B' } },
+        { material_id: 'm3', quantity: 3, unit: 'kg', material: { code: 'M3', name: 'Resina' } },
+        { material_id: 'm3', quantity: 4, unit: 'lts', material: { code: 'M3', name: 'Resina' } },
+        { material_id: 'm3', quantity: 5, unit: 'kg', material: { code: 'M3', name: 'Resina' } },
+      ]),
+    });
+    const d = await repo.getDamageReview('d1');
+    expect(d.materials).toEqual([
+      { code: null, name: 'Sin código A', unit: 'kg', quantity: 1 },
+      { code: null, name: 'Sin código B', unit: 'kg', quantity: 2 },
+      { code: 'M3', name: 'Resina', unit: 'kg', quantity: 8 },
+      { code: 'M3', name: 'Resina', unit: 'lts', quantity: 4 },
+    ]);
+  });
+
+  it('detalle: reabierto o archivado con firma vieja no está liberado', async () => {
+    for (const over of [{ status: 'en_proceso' }, { is_archived: true }]) {
+      setupDetail([run()], { repair_damage_signoffs: ok([{ signed_at: '2026-12-10T10:00:00Z' }]) });
+      state.responses.repair_damages = ok([damageRow('d1', over)]);
+      const d = await repo.getDamageReview('d1');
+      expect(d.damage.released).toBe(false);
+      expect(d.damage.releasedAt).toBeNull();
+    }
+  });
+
+  it('cola y detalle usan el nombre legado del aerogenerador', async () => {
+    state.responses.process_runs = ok([{ damage_id: 'd1', collaborator_id: 'c1', submitted_at: '2026-12-02T10:00:00Z', updated_at: '2026-12-02T10:00:00Z' }]);
+    state.responses.repair_damages = ok([damageRow('d1', { turbine: null, legacy_turbine_name: 'T-LEGADO' })]);
+    state.responses.collaborators = ok([{ id: 'c1', full_name: 'Ana' }]);
+    expect((await repo.listQueue())[0].turbine).toBe('T-LEGADO');
+    setupDetail([run()]);
+    state.responses.repair_damages = ok([damageRow('d1', { turbine: null, legacy_turbine_name: 'T-LEGADO' })]);
+    expect((await repo.getDamageReview('d1')).damage.turbine).toBe('T-LEGADO');
   });
 });
