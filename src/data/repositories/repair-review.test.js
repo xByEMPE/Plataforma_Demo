@@ -298,7 +298,7 @@ describe('listArchive', () => {
       ['Eólica del Golfo', 2026, 6, ['d3']],
       ['Zeta', 2025, 3, ['d4']],
     ]);
-    expect(a[2].damages[0]).toEqual({ damageId: 'd4', projectCode: 'PE-2-26', turbine: 'WTG-01', damageType: 'Erosión', releasedAt: '2025-03-15T18:00:00Z' });
+    expect(a[2].damages[0]).toEqual({ damageId: 'd4', projectCode: 'PE-2-26', turbine: 'WTG-01', blade: 'B', location: 'root-LE', damageType: 'Erosión', releasedAt: '2025-03-15T18:00:00Z' });
   });
 
   it('filtra por firma calidad con embed interno, sin .in() de ids de firmas', async () => {

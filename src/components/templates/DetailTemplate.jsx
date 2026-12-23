@@ -17,7 +17,7 @@ const DetailTemplate = ({ header, stepper, tabs, activeTab, onTab, aside, classN
   <div className={cn('flex flex-col gap-5 p-4 sm:p-6 lg:p-8', className)}>
     {header}
     {stepper}
-    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
+    <div className={cn('grid gap-6', aside && 'lg:grid-cols-[minmax(0,1fr)_320px]')}>
       <Tabs value={activeTab} onValueChange={onTab} className="min-w-0">
         <TabsList className="h-auto w-full flex-wrap justify-start gap-1 rounded-none border-b border-line-subtle bg-transparent p-0">
           {tabs.map((t) => (

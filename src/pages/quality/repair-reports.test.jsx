@@ -61,6 +61,25 @@ describe('Reportes de reparación (Calidad)', () => {
     expect(screen.getByText('2026')).toBeInTheDocument();
   });
 
+  it('cada fila del archivo distingue pala, ubicación y fecha de liberación', async () => {
+    mocks.repo.listArchive = vi.fn().mockResolvedValue([{ client: 'C', year: 2026, month: 12, damages: [
+      { damageId: 'a', projectCode: 'PRJ-1', turbine: '12', blade: 'A', location: 'LE', damageType: 'Abertura', releasedAt: '2026-12-22T15:00:00Z' },
+      { damageId: 'b', projectCode: 'PRJ-1', turbine: '12', blade: 'B', location: 'TE', damageType: 'Abertura', releasedAt: '2026-12-20T15:00:00Z' },
+    ] }]);
+    renderAt('/calidad/reportes/archivo');
+    const a = await screen.findByRole('button', { name: /Pala A/ });
+    expect(a).toHaveTextContent('LE');
+    expect(a).toHaveTextContent('Liberado');
+    expect(screen.getByRole('button', { name: /Pala B/ })).toHaveTextContent('TE');
+  });
+
+  it('la página no reserva la columna lateral vacía', async () => {
+    const { container } = renderAt('/calidad/reportes');
+    await screen.findByText('No hay reparaciones por revisar');
+    expect(container.querySelector('aside')).toBeNull();
+    expect(container.innerHTML).not.toContain('320px');
+  });
+
   it('clic en un daño del archivo abre el detalle en solo lectura', async () => {
     renderAt('/calidad/reportes/archivo');
     fireEvent.click(await screen.findByRole('button', { name: /WTG-01/ }));

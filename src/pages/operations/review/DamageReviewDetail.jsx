@@ -9,6 +9,7 @@ import RejectReasonDialog from '@/components/ui/RejectReasonDialog';
 import PageState from '@/components/feedback/PageState';
 import Skeleton from '@/components/feedback/Skeleton';
 import { getRepairReviewRepository } from '@/data/repositories/repairReviewRepository';
+import { paramLabel } from './parameterLabels';
 import { BTN_INFO, BTN_PRIMARY, BTN_SECONDARY, INPUT } from '@/lib/classes';
 
 const MIN_REASON = 10; // la base exige al menos 10 caracteres en el motivo del rechazo
@@ -46,7 +47,8 @@ const Photos = ({ photos }) =>
     </ul>
   );
 
-const ValueRow = ({ run, value, canEdit, editing, busy, onEdit, onSave, onCancel }) => {
+const ValueRow = ({ run, value: rawValue, canEdit, editing, busy, onEdit, onSave, onCancel }) => {
+  const value = { ...rawValue, label: paramLabel(rawValue.key, rawValue.label) };
   const [text, setText] = useState('');
   const [error, setError] = useState('');
   const inputId = `valor-${run.runId}-${value.key}`;
@@ -183,9 +185,11 @@ const DamageReviewDetail = ({ damageId, canReview = false, readOnly = false, onC
           ))}
           <div>
             <h3 className="text-sm font-bold">{tx('Materiales del daño')}</h3>
-            <ul className="text-sm">
-              {data.materials.map((m) => <li key={`${m.code}|${m.unit}`}>{m.code} · {m.name} · {show(m.quantity)} {m.unit}</li>)}
-            </ul>
+            {data.materials.length === 0 ? <p className="text-sm text-ink-muted">{tx('Sin materiales registrados')}</p> : (
+              <ul className="text-sm">
+                {data.materials.map((m) => <li key={`${m.code}|${m.unit}`}>{m.code} · {m.name} · {show(m.quantity)} {m.unit}</li>)}
+              </ul>
+            )}
           </div>
           {enabled && data.releasable ? (
             <button type="button" disabled={busy} className={BTN_PRIMARY} onClick={() => act((r) => r.release(damageId), tx('Daño liberado'))}>

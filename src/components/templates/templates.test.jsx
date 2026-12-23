@@ -30,6 +30,17 @@ describe('DetailTemplate', () => {
       </DetailTemplate>,
     );
 
+  it('sin panel lateral no reserva la columna de 320px; con panel sí', () => {
+    const { container, unmount } = render(
+      <DetailTemplate header={<h1>x</h1>} tabs={tabs} activeTab="info" onTab={() => {}}><p>c</p></DetailTemplate>,
+    );
+    expect(container.querySelector('aside')).toBeNull();
+    expect(container.innerHTML).not.toContain('320px');
+    unmount();
+    const r = setup();
+    expect(r.container.innerHTML).toContain('320px');
+  });
+
   it('renderiza encabezado, stepper, panel lateral y el contenido de la pestaña activa', () => {
     setup();
     ['PE-0821-26', 'stepper', 'lateral', 'contenido de info'].forEach((t) => expect(screen.getByText(t)).toBeInTheDocument());
@@ -117,7 +128,7 @@ describe('ReviewQueueTemplate', () => {
 
   it('queueWidth="wide" ensancha la cola a 520px; por omisión queda en 360px', () => {
     const { container, rerender } = render(<ReviewQueueTemplate queue={<p>cola</p>} queueWidth="wide" />);
-    expect(container.firstChild).toHaveClass('lg:grid-cols-[minmax(0,520px)_minmax(0,1fr)]');
+    expect(container.firstChild).toHaveClass('xl:grid-cols-[minmax(0,520px)_minmax(0,1fr)]');
     expect(container.firstChild).not.toHaveClass('lg:grid-cols-[minmax(0,360px)_minmax(0,1fr)]');
     rerender(<ReviewQueueTemplate queue={<p>cola</p>} />);
     expect(container.firstChild).toHaveClass('lg:grid-cols-[minmax(0,360px)_minmax(0,1fr)]');

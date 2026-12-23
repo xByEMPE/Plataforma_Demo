@@ -11,7 +11,10 @@ import DamageReviewDetail from '@/pages/operations/review/DamageReviewDetail';
 import { cn } from '@/lib/utils';
 
 const monthName = (year, month) => new Date(year, month - 1, 1).toLocaleDateString(dateLocale(), { month: 'long' });
-const label = (d) => [d.projectCode, d.turbine, d.damageType].filter(Boolean).join(' · ');
+const fmtDate = (iso) => (iso ? new Date(iso).toLocaleDateString(dateLocale(), { day: 'numeric', month: 'short', year: 'numeric' }) : '');
+const label = (d) =>
+  [d.projectCode, d.turbine, d.blade ? `${tx('Pala')} ${d.blade}` : null, d.location, d.damageType, d.releasedAt ? tx('Liberado {{fecha}}', { fecha: fmtDate(d.releasedAt) }) : null]
+    .filter(Boolean).join(' · ');
 
 /** Agrupa la lista plana (cliente, año, mes) en cliente → año → mes. */
 const buildTree = (groups) => {

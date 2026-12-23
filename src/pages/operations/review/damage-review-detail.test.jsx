@@ -55,6 +55,24 @@ describe('DamageReviewDetail', () => {
     expect(screen.getByText(/2\.5 kg/)).toBeInTheDocument();
   });
 
+  it('usa la etiqueta corta por código (y la descripción si no está mapeado) también en Corregir', async () => {
+    setup(review({ processes: [run({ values: [
+      { key: 'cw_max', label: 'Extensión máxima de la reparación en dirección de la cuerda (chordwise).', unit: 'mm', value: 12, correction: null },
+      { key: 'raro', label: 'Descripción de respaldo', unit: null, value: 1, correction: null },
+    ] })] }));
+    const card = await screen.findByRole('article', { name: /Laminación/ });
+    expect(within(card).getByText('Extensión máx. en cuerda (CW)')).toBeInTheDocument();
+    expect(within(card).queryByText(/chordwise/)).not.toBeInTheDocument();
+    expect(within(card).getByText('Descripción de respaldo')).toBeInTheDocument();
+    fireEvent.click(within(card).getByRole('button', { name: 'Corregir Extensión máx. en cuerda (CW)' }));
+    expect(within(card).getByLabelText('Nuevo valor de Extensión máx. en cuerda (CW)')).toBeInTheDocument();
+  });
+
+  it('sin materiales muestra «Sin materiales registrados»', async () => {
+    setup(review({ materials: [] }));
+    expect(await screen.findByText('Sin materiales registrados')).toBeInTheDocument();
+  });
+
   it('sin fotos ni valores muestra los avisos, nunca error', async () => {
     setup(review({ processes: [run({ values: [], photos: [] })] }));
     expect(await screen.findByText('Sin fotos')).toBeInTheDocument();

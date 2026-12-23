@@ -258,6 +258,8 @@ const listArchive = async () => {
       damageId: d.id,
       projectCode: d.project?.code ?? null,
       turbine: turbineName(d),
+      blade: d.blade_position ?? null,
+      location: d.location?.code ?? null,
       damageType: d.damage_type?.name ?? null,
       releasedAt: signedAt,
     });

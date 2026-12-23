@@ -12,7 +12,7 @@ import { cn } from '@/lib/utils';
 const TreeBrowserTemplate = ({ tree, breadcrumbs = [], className, children }) => {
   useTranslation();
   return (
-    <div className={cn('grid gap-5 lg:grid-cols-[minmax(0,280px)_minmax(0,1fr)]', className)}>
+    <div className={cn('grid gap-5 xl:grid-cols-[minmax(0,280px)_minmax(0,1fr)]', className)}>
       <div className="min-w-0">{tree}</div>
       <div className="flex min-w-0 flex-col gap-4">
         {breadcrumbs.length > 0 ? (

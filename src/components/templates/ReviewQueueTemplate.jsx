@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils';
  */
 const QUEUE_COLUMNS = {
   normal: 'lg:grid-cols-[minmax(0,360px)_minmax(0,1fr)]',
-  wide: 'lg:grid-cols-[minmax(0,520px)_minmax(0,1fr)]',
+  wide: 'xl:grid-cols-[minmax(0,520px)_minmax(0,1fr)]', // apilada hasta que haya sitio para lista y detalle
 };
 
 const ReviewQueueTemplate = ({ queue, preview, actions, empty, queueWidth = 'normal', className }) => (

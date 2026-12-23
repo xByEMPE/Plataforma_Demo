@@ -34,7 +34,7 @@ const RepairReportsPage = () => {
             icon={<ClipboardCheck size={24} />}
             overline={tx('Calidad')}
             title={tx('Reportes de reparación')}
-            description={tx('Revisa los procesos enviados a Calidad y consulta los informes aprobados.')}
+            description={tx('Revisa los procesos enviados a Calidad y consulta las reparaciones liberadas.')}
           />
         </div>
       }
