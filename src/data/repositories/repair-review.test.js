@@ -147,7 +147,7 @@ const setupDetail = (runs, extra = {}) => {
   state.responses.process_runs = ok(runs);
   state.responses.collaborators = ok([{ id: 'c1', full_name: 'Ana' }]);
   state.responses.repair_parameters = ok([
-    { parameter_code: 'temp', unit: '°C', description: 'Temperatura' },
+    { parameter_code: 'temp', unit: '°C', description: 'Temperatura', value_type: 'numeric' },
   ]);
   state.responses.process_run_corrections = ok([]);
   state.responses.staff_members = ok([]);
@@ -172,23 +172,50 @@ describe('getDamageReview', () => {
     const d = await repo.getDamageReview('d1');
     expect(d.processes.map((p) => p.runId)).toEqual(['r1', 'r2']);
     expect(d.processes[1].values).toEqual([
-      { key: 'temp', label: 'Temperatura', unit: '°C', value: 21, correction: null },
-      { key: 'otro', label: 'otro', unit: null, value: 'x', correction: null },
+      { key: 'temp', label: 'Temperatura', unit: '°C', valueType: 'numeric', value: 21, correction: null },
+      { key: 'otro', label: 'otro', unit: null, valueType: null, value: 'x', correction: null },
     ]);
     expect(d.processes[0].technician).toBe('Ana');
     expect(d.damage).toMatchObject({ id: 'd1', blade: 'B', status: 'finalizado', released: false, releasedAt: null, turbine: 'WTG-07' });
+    expect(callsOf('repair_parameters')[0].ops.find((o) => o[0] === 'select')[1]).toContain('value_type');
   });
 
-  it('pega la última corrección por clave con el nombre de quien corrigió (o su uuid)', async () => {
+  it('ordena los procesos por sort_order del catálogo (y luego por id), no por id', async () => {
+    // RN (id 4) va en el lugar 5 y EN (id 5) en el 4
+    setupDetail([
+      run({ id: 'rn', process_id: 4, process: { name: 'Reemplazo De Núcleo', sort_order: 5 } }),
+      run({ id: 'en', process_id: 5, process: { name: 'Eliminación Del Núcleo', sort_order: 4 } }),
+      run({ id: 'epdr', process_id: 1, process: { name: 'Evaluación', sort_order: 1 } }),
+      run({ id: 'empate-b', process_id: 9, process: { name: 'B', sort_order: 9 } }),
+      run({ id: 'empate-a', process_id: 8, process: { name: 'A', sort_order: 9 } }),
+    ]);
+    const d = await repo.getDamageReview('d1');
+    expect(d.processes.map((p) => p.runId)).toEqual(['epdr', 'en', 'rn', 'empate-a', 'empate-b']);
+    expect(callsOf('process_runs')[0].ops.find((o) => o[0] === 'select')[1]).toContain('repair_processes(name, sort_order)');
+  });
+
+  it('«antes» es el valor original de la app (la primera corrección); quién y cuándo, de la última', async () => {
     setupDetail([run({ status: 'ENVIADO_A_CALIDAD', params: { temp: 25 } })], {
       process_run_corrections: ok([
-        { run_id: 'r1', param_key: 'temp', old_value: 20, new_value: 22, corrected_by: 'u1', corrected_at: '2026-12-04T10:00:00Z' },
         { run_id: 'r1', param_key: 'temp', old_value: 22, new_value: 25, corrected_by: 'u2', corrected_at: '2026-12-05T10:00:00Z' },
+        { run_id: 'r1', param_key: 'temp', old_value: 20, new_value: 22, corrected_by: 'u1', corrected_at: '2026-12-04T10:00:00Z' },
       ]),
       staff_members: ok([{ user_id: 'u1', full_name: 'Revisor Uno' }]),
     });
     const d = await repo.getDamageReview('d1');
-    expect(d.processes[0].values[0].correction).toEqual({ oldValue: 22, by: 'u2', at: '2026-12-05T10:00:00Z' });
+    expect(d.processes[0].values[0].correction).toEqual({ oldValue: 20, by: 'u2', at: '2026-12-05T10:00:00Z' });
+  });
+
+  it('sin marca de corrección si el valor actual ya no es el que dejó Calidad (la app lo reenvió)', async () => {
+    setupDetail([run({ status: 'ENVIADO_A_CALIDAD', params: { temp: 30, nota: 'bien' } })], {
+      process_run_corrections: ok([
+        { run_id: 'r1', param_key: 'temp', old_value: 20, new_value: 25, corrected_by: 'u1', corrected_at: '2026-12-04T10:00:00Z' },
+        { run_id: 'r1', param_key: 'nota', old_value: 'mal', new_value: 'bien', corrected_by: 'u1', corrected_at: '2026-12-04T10:00:00Z' },
+      ]),
+    });
+    const d = await repo.getDamageReview('d1');
+    expect(d.processes[0].values.find((v) => v.key === 'temp').correction).toBeNull();
+    expect(d.processes[0].values.find((v) => v.key === 'nota').correction).toEqual({ oldValue: 'mal', by: 'u1', at: '2026-12-04T10:00:00Z' });
   });
 
   it('usa el nombre del revisor cuando existe', async () => {
@@ -247,6 +274,10 @@ describe('getDamageReview', () => {
 
     state.responses.repair_damages = ok([damageRow('d1', { status: 'en_proceso' })]);
     state.responses.process_runs = ok([run()]);
+    expect((await repo.getDamageReview('d1')).releasable).toBe(false);
+
+    // archivado: la base lo rechaza («El daño está archivado»), la pantalla no ofrece liberarlo
+    state.responses.repair_damages = ok([damageRow('d1', { is_archived: true })]);
     expect((await repo.getDamageReview('d1')).releasable).toBe(false);
   });
 

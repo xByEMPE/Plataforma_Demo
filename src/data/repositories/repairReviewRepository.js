@@ -56,19 +56,36 @@ const signUrl = async (path) => {
   }
 };
 
-/** Última corrección por (corrida, clave); `rows` ya viene de la base, se ordena aquí por fecha. */
-const latestCorrections = (rows, names) => {
+/**
+ * Corrección por (corrida, clave): `oldValue` es el de la PRIMERA (el valor original de la app), quién y cuándo de la última, y
+ * `newValue` el que dejó la última. `rows` ya viene de la base; se ordena aquí por fecha.
+ */
+const correctionsByKey = (rows, names) => {
   const out = new Map();
   [...rows]
     .sort((a, b) => String(a.corrected_at).localeCompare(String(b.corrected_at)))
     .forEach((c) => {
-      out.set(`${c.run_id}:${c.param_key}`, {
-        oldValue: c.old_value ?? null,
+      const key = `${c.run_id}:${c.param_key}`;
+      const first = out.get(key);
+      out.set(key, {
+        oldValue: first ? first.oldValue : (c.old_value ?? null),
+        newValue: c.new_value ?? null,
         by: names.get(c.corrected_by)?.full_name ?? c.corrected_by,
         at: c.corrected_at,
       });
     });
   return out;
+};
+
+// La marca «Corregido por Calidad» solo vale mientras el valor siga siendo el que dejó Calidad (la app pudo reenviarlo después).
+const sameJson = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+const currentCorrection = (c, value) => (c && sameJson(c.newValue, value) ? { oldValue: c.oldValue, by: c.by, at: c.at } : null);
+
+// Orden del catálogo (repair_processes.sort_order) y, a igualdad o sin dato, por id del proceso.
+const byCatalogOrder = (a, b) => {
+  const sa = a.process?.sort_order ?? Number.MAX_SAFE_INTEGER;
+  const sb = b.process?.sort_order ?? Number.MAX_SAFE_INTEGER;
+  return sa - sb || a.process_id - b.process_id;
 };
 
 const sumMaterials = (rows) => {
@@ -171,16 +188,16 @@ const getDamageReview = async (damageId) => {
   const allRuns = unwrap(
     await supabase
       .from('process_runs')
-      .select('id, process_id, collaborator_id, status, params, submitted_at, attempt, quality_comment, quality_reviewed_at, process:repair_processes(name)')
+      .select('id, process_id, collaborator_id, status, params, submitted_at, attempt, quality_comment, quality_reviewed_at, process:repair_processes(name, sort_order)')
       .eq('damage_id', damageId),
   ) ?? [];
-  const runs = allRuns.filter((r) => r.status !== 'NO_REALIZADO').sort((a, b) => a.process_id - b.process_id);
+  const runs = allRuns.filter((r) => r.status !== 'NO_REALIZADO').sort(byCatalogOrder);
   const runIds = runs.map((r) => r.id);
   const keys = uniq(runs.flatMap((r) => Object.keys(r.params ?? {})));
 
   const [collabs, parameters, corrections, photos, materialRows, signoffs] = await Promise.all([
     fetchCollaborators(uniq(runs.map((r) => r.collaborator_id))),
-    fetchIn('repair_parameters', 'parameter_code, unit, description', 'parameter_code', keys),
+    fetchIn('repair_parameters', 'parameter_code, unit, description, value_type', 'parameter_code', keys),
     fetchIn('process_run_corrections', 'run_id, param_key, old_value, new_value, corrected_by, corrected_at', 'run_id', runIds),
     supabase.from('photos').select('id, process_id, photo_type_id, storage_path').eq('damage_id', damageId).eq('is_active', true).then(unwrap),
     supabase.from('repair_material_consumptions').select('material_id, quantity, unit, material:materials(code, name)').eq('damage_id', damageId).eq('voided', false).then(unwrap),
@@ -188,7 +205,7 @@ const getDamageReview = async (damageId) => {
   ]);
   const staff = byId(await fetchIn('staff_members', 'user_id, full_name', 'user_id', uniq(corrections.map((c) => c.corrected_by))), 'user_id');
   const paramMap = byId(parameters, 'parameter_code');
-  const correctionMap = latestCorrections(corrections, staff);
+  const correctionMap = correctionsByKey(corrections, staff);
 
   const urls = new Map();
   await Promise.all((photos ?? []).map(async (p) => urls.set(p.id, await signUrl(p.storage_path))));
@@ -207,8 +224,9 @@ const getDamageReview = async (damageId) => {
       key,
       label: paramMap.get(key)?.description || key,
       unit: paramMap.get(key)?.unit ?? null,
+      valueType: paramMap.get(key)?.value_type ?? null, // numeric | integer | text (repair_parameters); null si no está en el catálogo
       value,
-      correction: correctionMap.get(`${r.id}:${key}`) ?? null,
+      correction: currentCorrection(correctionMap.get(`${r.id}:${key}`), value),
     })),
     photos: (photos ?? [])
       .filter((p) => p.process_id === r.process_id)
@@ -222,7 +240,8 @@ const getDamageReview = async (damageId) => {
     damage: { id: damage.id, ...damageHeader(damage), status: damage.status, released, releasedAt },
     processes,
     materials: sumMaterials(materialRows ?? []),
-    releasable: !released && damage.status === 'finalizado' && runs.length > 0 && runs.every((r) => r.status === 'APROBADO'),
+    releasable: !released && damage.status === 'finalizado' && !damage.is_archived && runs.length > 0
+      && runs.every((r) => r.status === 'APROBADO'),
   };
 };
 

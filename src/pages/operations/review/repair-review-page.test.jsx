@@ -97,6 +97,8 @@ describe('Revisión de reparaciones (datos reales)', () => {
     expect(row).not.toHaveTextContent('por revisar');
     fireEvent.click(within(row).getByRole('button', { name: 'Revisar' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Liberar daño' }));
+    expect(mocks.repo.release).not.toHaveBeenCalled(); // primero la confirmación
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Liberar' }));
     await waitFor(() => expect(mocks.repo.release).toHaveBeenCalledWith('d1'));
   });
 

@@ -6,6 +6,10 @@ import { toast } from '@/components/ui/use-toast';
 import BentoCard from '@/components/ui/BentoCard';
 import ApprovalBar from '@/components/ui/ApprovalBar';
 import RejectReasonDialog from '@/components/ui/RejectReasonDialog';
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import PageState from '@/components/feedback/PageState';
 import Skeleton from '@/components/feedback/Skeleton';
 import { getRepairReviewRepository } from '@/data/repositories/repairReviewRepository';
@@ -25,13 +29,22 @@ const STATUS = {
 const show = (v) => (typeof v === 'number' ? String(Math.round(v * 1000) / 1000) : String(v ?? '—'));
 const fmtDate = (iso) => (iso ? new Date(iso).toLocaleDateString(dateLocale(), { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
 
-// Un valor numérico se corrige con número; lo demás, con texto recortado. `undefined` = entrada inválida.
-const parseCorrection = (raw, original) => {
+// Número con punto o coma decimal («38,5»); nada de unidades ni separadores de miles (la base valida igual, cal_05).
+const NUMBER_RE = /^[-+]?(\d+([.,]\d*)?|[.,]\d+)$/;
+
+/**
+ * Valida la corrección según el tipo del catálogo (`valueType` de repair_parameters) o, si el parámetro no está en el catálogo,
+ * según el valor original (número → número). Devuelve `{ value }` o `{ error }`.
+ */
+const parseCorrection = (raw, original, valueType) => {
   const text = raw.trim();
-  if (!text) return undefined;
-  if (typeof original !== 'number') return text;
-  const n = Number(text);
-  return Number.isFinite(n) ? n : text;
+  if (!text) return { error: tx('Escribe el nuevo valor.') };
+  const numeric = valueType ? valueType === 'numeric' || valueType === 'integer' : typeof original === 'number';
+  if (!numeric) return { value: text };
+  if (!NUMBER_RE.test(text)) return { error: tx('El valor debe ser numérico.') };
+  const n = Number(text.replace(',', '.'));
+  if (valueType === 'integer' && !Number.isInteger(n)) return { error: tx('El valor debe ser un número entero.') };
+  return { value: n };
 };
 
 const Photos = ({ photos }) =>
@@ -54,12 +67,12 @@ const ValueRow = ({ run, value: rawValue, canEdit, editing, busy, onEdit, onSave
   const inputId = `valor-${run.runId}-${value.key}`;
   const submit = (e) => {
     e.preventDefault();
-    const parsed = parseCorrection(text, value.value);
-    if (parsed === undefined) {
-      setError(tx('Escribe el nuevo valor.'));
+    const parsed = parseCorrection(text, value.value, value.valueType);
+    if (parsed.error) {
+      setError(parsed.error);
       return;
     }
-    onSave(parsed);
+    onSave(parsed.value);
   };
   return (
     <li className="text-sm">
@@ -77,7 +90,7 @@ const ValueRow = ({ run, value: rawValue, canEdit, editing, busy, onEdit, onSave
       {editing ? (
         <form onSubmit={submit} className="mt-1 flex flex-wrap items-center gap-2">
           <label htmlFor={inputId} className="sr-only">{`${tx('Nuevo valor de')} ${value.label}`}</label>
-          <input id={inputId} value={text} onChange={(e) => { setText(e.target.value); setError(''); }} className={`${INPUT} h-9 w-40`} />
+          <input id={inputId} value={text} aria-invalid={error ? 'true' : undefined} onChange={(e) => { setText(e.target.value); setError(''); }} className={`${INPUT} h-9 w-40`} />
           <button type="submit" disabled={busy} className={`${BTN_INFO} h-9 px-3 text-xs sm:h-9`}>{tx('Guardar')}</button>
           <button type="button" onClick={onCancel} className={`${BTN_SECONDARY} h-9 px-3 text-xs sm:h-9`}>{tx('Cancelar')}</button>
           {error ? <p role="alert" className="w-full text-xs text-error-text">{error}</p> : null}
@@ -132,6 +145,7 @@ const DamageReviewDetail = ({ damageId, canReview = false, readOnly = false, onC
   useTranslation();
   const [state, setState] = useState({ status: 'loading', data: null, error: '' });
   const [rejectingRun, setRejectingRun] = useState(null);
+  const [confirmRelease, setConfirmRelease] = useState(false);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false); // candado síncrono: el segundo clic no alcanza a ver `busy`
 
@@ -192,10 +206,25 @@ const DamageReviewDetail = ({ damageId, canReview = false, readOnly = false, onC
             )}
           </div>
           {enabled && data.releasable ? (
-            <button type="button" disabled={busy} className={BTN_PRIMARY} onClick={() => act((r) => r.release(damageId), tx('Daño liberado'))}>
+            <button type="button" disabled={busy} className={BTN_PRIMARY} onClick={() => setConfirmRelease(true)}>
               {tx('Liberar daño')}
             </button>
           ) : null}
+          {/* Liberar publica el daño al cliente: se confirma antes (el candado de `act` sigue cubriendo el doble clic) */}
+          <AlertDialog open={confirmRelease} onOpenChange={setConfirmRelease}>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>{tx('¿Liberar el daño?')}</AlertDialogTitle>
+                <AlertDialogDescription>{tx('El cliente lo verá en Reparaciones publicadas.')}</AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>{tx('Cancelar')}</AlertDialogCancel>
+                <AlertDialogAction disabled={busy} onClick={() => act((r) => r.release(damageId), tx('Daño liberado'))}>
+                  {tx('Liberar')}
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
           <RejectReasonDialog open={rejectingRun !== null} minLength={MIN_REASON} onOpenChange={(o) => !o && setRejectingRun(null)}
             onConfirm={(reason) => act((r) => r.reject(rejectingRun, reason), tx('Proceso rechazado'))} />
         </section>

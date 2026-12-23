@@ -137,6 +137,47 @@ describe('DamageReviewDetail', () => {
     await waitFor(() => expect(mocks.repo.correctValue).toHaveBeenCalledWith('r1', 'nota', 'bien'));
   });
 
+  const correct = async (label, typed, values) => {
+    setup(review({ processes: [run({ values })] }));
+    const card = await screen.findByRole('article', { name: /Laminación/ });
+    fireEvent.click(within(card).getByRole('button', { name: `Corregir ${label}` }));
+    fireEvent.change(within(card).getByLabelText(`Nuevo valor de ${label}`), { target: { value: typed } });
+    fireEvent.click(within(card).getByRole('button', { name: 'Guardar' }));
+    return card;
+  };
+
+  it('Corregir numérico: acepta coma decimal («38,5» → 38.5)', async () => {
+    await correct('Temp. de curado', '38,5', [{ key: 'temp_curado', label: 'Temp', unit: '°C', valueType: 'numeric', value: 38, correction: null }]);
+    await waitFor(() => expect(mocks.repo.correctValue).toHaveBeenCalledWith('r1', 'temp_curado', 38.5));
+  });
+
+  it('Corregir numérico: rechaza texto con unidad y no llama a la base', async () => {
+    const card = await correct('Temp. de curado', '40 °C', [{ key: 'temp_curado', label: 'Temp', unit: '°C', valueType: 'numeric', value: 38, correction: null }]);
+    expect(within(card).getByRole('alert')).toHaveTextContent('El valor debe ser numérico.');
+    expect(mocks.repo.correctValue).not.toHaveBeenCalled();
+  });
+
+  it('Corregir numérico sin tipo de catálogo: manda el valor original (número) y rechaza texto', async () => {
+    const card = await correct('Espesor', 'cuatro', run().values);
+    expect(within(card).getByRole('alert')).toHaveTextContent('El valor debe ser numérico.');
+    expect(mocks.repo.correctValue).not.toHaveBeenCalled();
+  });
+
+  it('Corregir entero: rechaza decimales y guarda enteros', async () => {
+    const values = [{ key: 'numero_capas', label: 'Capas', unit: 'capas', valueType: 'integer', value: 3, correction: null }];
+    const card = await correct('Número de capas', '3,5', values);
+    expect(within(card).getByRole('alert')).toHaveTextContent('El valor debe ser un número entero.');
+    expect(mocks.repo.correctValue).not.toHaveBeenCalled();
+    fireEvent.change(within(card).getByLabelText('Nuevo valor de Número de capas'), { target: { value: ' 4 ' } });
+    fireEvent.click(within(card).getByRole('button', { name: 'Guardar' }));
+    await waitFor(() => expect(mocks.repo.correctValue).toHaveBeenCalledWith('r1', 'numero_capas', 4));
+  });
+
+  it('Corregir texto de catálogo: manda texto aunque parezca número', async () => {
+    await correct('Secuencia de capas', '7', [{ key: 'descripcion_capas', label: 'Capas', unit: null, valueType: 'text', value: 'dos', correction: null }]);
+    await waitFor(() => expect(mocks.repo.correctValue).toHaveBeenCalledWith('r1', 'descripcion_capas', '7'));
+  });
+
   it('un proceso aprobado no muestra acciones ni Corregir', async () => {
     setup(review({ processes: [run({ status: 'APROBADO' })] }));
     await screen.findByRole('article', { name: /Laminación/ });
@@ -144,15 +185,31 @@ describe('DamageReviewDetail', () => {
     expect(screen.queryByRole('button', { name: /Corregir/ })).not.toBeInTheDocument();
   });
 
-  it('Liberar daño solo aparece si es liberable, llama release una vez y recarga', async () => {
+  it('Liberar daño pide confirmación: Cancelar no libera', async () => {
+    setup(review({ processes: [run({ status: 'APROBADO' })], releasable: true }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Liberar daño' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByText('¿Liberar el daño?')).toBeInTheDocument();
+    expect(within(dialog).getByText('El cliente lo verá en Reparaciones publicadas.')).toBeInTheDocument();
+    expect(mocks.repo.release).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    expect(mocks.repo.release).not.toHaveBeenCalled();
+  });
+
+  it('Liberar daño solo aparece si es liberable; al confirmar llama release una vez (aunque haya doble clic) y recarga', async () => {
     let resolve;
     const { onChanged } = setup(review({ processes: [run({ status: 'APROBADO' })], releasable: true }));
     mocks.repo.release = vi.fn(() => new Promise((r) => { resolve = r; }));
     const btn = await screen.findByRole('button', { name: 'Liberar daño' });
     fireEvent.click(btn);
-    fireEvent.click(btn);
+    const confirm = within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Liberar' });
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
     expect(mocks.repo.release).toHaveBeenCalledTimes(1);
     expect(mocks.repo.release).toHaveBeenCalledWith('d1');
+    // mientras se guarda, el botón no deja volver a abrir la confirmación
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Liberar daño' })).toBeDisabled());
     resolve();
     await waitFor(() => expect(onChanged).toHaveBeenCalled());
   });
