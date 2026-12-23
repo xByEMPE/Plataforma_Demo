@@ -10,10 +10,10 @@ import { cn } from '@/lib/utils';
 const MIN_REASON = 5;
 
 /**
- * Diálogo para rechazar con motivo obligatorio (mínimo 5 caracteres). `Esc` cierra; el foco queda atrapado.
- * @param {{ open: boolean, onOpenChange: (open: boolean) => void, onConfirm: (reason: string) => void, title?: string }} props
+ * Diálogo para rechazar con motivo obligatorio (mínimo 5 caracteres, o `minLength`). `Esc` cierra; el foco queda atrapado.
+ * @param {{ open: boolean, onOpenChange: (open: boolean) => void, onConfirm: (reason: string) => void, title?: string, minLength?: number }} props
  */
-const RejectReasonDialog = ({ open, onOpenChange, onConfirm, title }) => {
+const RejectReasonDialog = ({ open, onOpenChange, onConfirm, title, minLength = MIN_REASON }) => {
   useTranslation();
   const [reason, setReason] = useState('');
   const [error, setError] = useState('');
@@ -28,8 +28,8 @@ const RejectReasonDialog = ({ open, onOpenChange, onConfirm, title }) => {
 
   const confirm = () => {
     const text = reason.trim();
-    if (text.length < MIN_REASON) {
-      setError(tx('Escribe el motivo del rechazo (mínimo 5 caracteres).'));
+    if (text.length < minLength) {
+      setError(tx('Escribe el motivo del rechazo (mínimo {{n}} caracteres).', { n: minLength }));
       return;
     }
     onConfirm(text);
