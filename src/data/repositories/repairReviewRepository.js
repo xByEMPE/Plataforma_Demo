@@ -83,16 +83,41 @@ const sumMaterials = (rows) => {
   return [...acc.values()];
 };
 
+// Daños «listos para liberar»: finalizados, no archivados, con al menos un proceso, todos (salvo NO_REALIZADO) APROBADO
+// y sin firma calidad. Por páginas con orden estable (sin `.in()` gigante); la regla exacta se aplica aquí.
+const listReadyToRelease = async () => {
+  const rows = [];
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const page = unwrap(
+      await supabase
+        .from('repair_damages')
+        .select(`${DAMAGE_SELECT}, runs:process_runs!inner(status, collaborator_id, submitted_at, updated_at), signoffs:repair_damage_signoffs(signer_role)`)
+        .eq('status', 'finalizado')
+        .eq('is_archived', false)
+        .order('id')
+        .range(from, from + PAGE_SIZE - 1),
+    ) ?? [];
+    rows.push(...page);
+    if (page.length < PAGE_SIZE) break;
+  }
+  return rows.filter((d) => {
+    const runs = (d.runs ?? []).filter((r) => r.status !== 'NO_REALIZADO');
+    const signed = (d.signoffs ?? []).some((s) => s.signer_role === 'calidad');
+    return d.status === 'finalizado' && !d.is_archived && runs.length > 0 && runs.every((r) => r.status === 'APROBADO') && !signed;
+  });
+};
+
 const listQueue = async () => {
   // `submitted_at` registra el envío a Calidad; si faltara, se usa `updated_at`.
   const runs = unwrap(
     await supabase.from('process_runs').select('damage_id, collaborator_id, submitted_at, updated_at').eq('status', 'ENVIADO_A_CALIDAD'),
   ) ?? [];
-  if (!runs.length) return [];
+  const ready = await listReadyToRelease();
+  if (!runs.length && !ready.length) return [];
 
   const [damages, collabs] = await Promise.all([
-    fetchIn('repair_damages', DAMAGE_SELECT, 'id', uniq(runs.map((r) => r.damage_id))),
-    fetchCollaborators(uniq(runs.map((r) => r.collaborator_id))),
+    runs.length ? fetchIn('repair_damages', DAMAGE_SELECT, 'id', uniq(runs.map((r) => r.damage_id))) : [],
+    fetchCollaborators(uniq([...runs, ...ready.flatMap((d) => d.runs)].map((r) => r.collaborator_id))),
   ]);
   const damageMap = byId(damages, 'id');
 
@@ -108,24 +133,35 @@ const listQueue = async () => {
     groups.set(r.damage_id, g);
   });
 
-  return [...groups.entries()]
+  const item = (d, technicianId, lastSubmittedAt, pending) => ({
+    damageId: d.id,
+    projectCode: d.project?.code ?? null,
+    projectName: d.project?.name ?? null,
+    turbine: turbineName(d),
+    blade: d.blade_position ?? null,
+    location: d.location?.code ?? null,
+    damageType: d.damage_type?.name ?? null,
+    technician: collabs.get(technicianId)?.full_name ?? null,
+    lastSubmittedAt,
+    pending,
+    readyToRelease: pending === 0,
+  });
+  const byOldest = (a, b) => String(a.lastSubmittedAt).localeCompare(String(b.lastSubmittedAt));
+
+  const pendingItems = [...groups.entries()]
     .filter(([id]) => damageMap.has(id))
-    .map(([id, g]) => {
-      const d = damageMap.get(id);
-      return {
-        damageId: id,
-        projectCode: d.project?.code ?? null,
-        projectName: d.project?.name ?? null,
-        turbine: turbineName(d),
-        blade: d.blade_position ?? null,
-        location: d.location?.code ?? null,
-        damageType: d.damage_type?.name ?? null,
-        technician: collabs.get(g.last.collaborator_id)?.full_name ?? null,
-        lastSubmittedAt: g.lastAt,
-        pending: g.pending,
-      };
+    .map(([id, g]) => item(damageMap.get(id), g.last.collaborator_id, g.lastAt, g.pending))
+    .sort(byOldest);
+
+  // Los listos para liberar van después de los pendientes (cada grupo, del más viejo al más nuevo).
+  const readyItems = ready
+    .map((d) => {
+      const last = [...d.runs].sort((a, b) => String(a.submitted_at ?? a.updated_at).localeCompare(String(b.submitted_at ?? b.updated_at))).pop();
+      return item(d, last.collaborator_id, last.submitted_at ?? last.updated_at, 0);
     })
-    .sort((a, b) => String(a.lastSubmittedAt).localeCompare(String(b.lastSubmittedAt)));
+    .sort(byOldest);
+
+  return [...pendingItems, ...readyItems];
 };
 
 const getDamageReview = async (damageId) => {

@@ -66,17 +66,69 @@ describe('listQueue', () => {
     expect(q.map((i) => i.damageId)).toEqual(['d2', 'd1']);
     expect(q[1]).toEqual({
       damageId: 'd1', projectCode: 'PE-1-26', projectName: 'Proyecto Uno', turbine: 'WTG-07', blade: 'B',
-      location: 'root-LE', damageType: 'Erosión', technician: 'Luis', lastSubmittedAt: '2026-12-03T10:00:00Z', pending: 2,
+      location: 'root-LE', damageType: 'Erosión', technician: 'Luis', lastSubmittedAt: '2026-12-03T10:00:00Z', pending: 2, readyToRelease: false,
     });
     expect(q[0].technician).toBe('Ana');
     const runs = callsOf('process_runs')[0];
     expect(runs.ops.find((o) => o[0] === 'eq')).toEqual(['eq', 'status', 'ENVIADO_A_CALIDAD']);
   });
 
-  it('sin procesos enviados devuelve vacío sin más consultas', async () => {
+  it('sin procesos enviados ni daños listos devuelve vacío', async () => {
     state.responses.process_runs = ok([]);
+    state.responses.repair_damages = ok([]);
     expect(await repo.listQueue()).toEqual([]);
-    expect(callsOf('repair_damages')).toHaveLength(0);
+  });
+
+  const rr = (status, at = '2026-12-05T10:00:00Z') => ({ status, collaborator_id: 'c1', submitted_at: at, updated_at: at });
+  const readyRow = (id, runs, over = {}) => damageRow(id, { is_archived: false, runs, signoffs: [], ...over });
+  const readyQueue = async (rows) => {
+    state.responses.process_runs = ok([]);
+    state.responses.repair_damages = ok(rows);
+    state.responses.collaborators = ok([{ id: 'c1', full_name: 'Ana' }]);
+    return repo.listQueue();
+  };
+
+  it('daños listos para liberar: finalizado, todos APROBADO (NO_REALIZADO no cuenta), sin firma calidad', async () => {
+    const q = await readyQueue([
+      readyRow('ok', [rr('APROBADO'), rr('NO_REALIZADO')]),
+      readyRow('signed', [rr('APROBADO')], { signoffs: [{ signer_role: 'calidad' }] }),
+      readyRow('otra-firma', [rr('APROBADO')], { signoffs: [{ signer_role: 'coordinador' }] }),
+      readyRow('rechazado', [rr('APROBADO'), rr('RECHAZADO')]),
+      readyRow('enviado', [rr('APROBADO'), rr('ENVIADO_A_CALIDAD')]),
+      readyRow('borrador', [rr('APROBADO'), rr('BORRADOR')]),
+      readyRow('solo-no-realizado', [rr('NO_REALIZADO')]),
+      readyRow('sin-runs', []),
+      readyRow('archivado', [rr('APROBADO')], { is_archived: true }),
+      readyRow('no-finalizado', [rr('APROBADO')], { status: 'en_proceso' }),
+    ]);
+    expect(q.map((i) => i.damageId)).toEqual(['ok', 'otra-firma']);
+    expect(q[0]).toMatchObject({ pending: 0, readyToRelease: true, technician: 'Ana', projectCode: 'PE-1-26' });
+    const call = callsOf('repair_damages')[0];
+    expect(call.ops).toEqual(expect.arrayContaining([['eq', 'status', 'finalizado'], ['eq', 'is_archived', false]]));
+  });
+
+  it('los listos para liberar van después de los pendientes', async () => {
+    state.responses.process_runs = ok([{ damage_id: 'p1', collaborator_id: 'c1', submitted_at: '2026-12-09T10:00:00Z', updated_at: '2026-12-09T10:00:00Z' }]);
+    state.responses.repair_damages = (call) => (call.ops.some((o) => o[0] === 'in')
+      ? ok([damageRow('p1')])
+      : ok([readyRow('r1', [rr('APROBADO', '2026-12-01T10:00:00Z')])]));
+    state.responses.collaborators = ok([{ id: 'c1', full_name: 'Ana' }]);
+    const q = await repo.listQueue();
+    expect(q.map((i) => [i.damageId, i.readyToRelease])).toEqual([['p1', false], ['r1', true]]);
+  });
+
+  it('pagina los daños listos con orden estable', async () => {
+    const full = Array.from({ length: 1000 }, (_, i) => readyRow(`a${i}`, [rr('ENVIADO_A_CALIDAD')]));
+    let n = 0;
+    state.responses.process_runs = ok([]);
+    state.responses.repair_damages = () => ok(n++ === 0 ? full : [readyRow('z', [rr('APROBADO')])]);
+    state.responses.collaborators = ok([{ id: 'c1', full_name: 'Ana' }]);
+    const q = await repo.listQueue();
+    expect(q.map((i) => i.damageId)).toEqual(['z']);
+    const calls = callsOf('repair_damages');
+    expect(calls).toHaveLength(2);
+    expect(calls[0].ops).toEqual(expect.arrayContaining([['order', 'id'], ['range', 0, 999]]));
+    expect(calls[1].ops).toEqual(expect.arrayContaining([['range', 1000, 1999]]));
   });
 
   it('propaga el error de la base', async () => {

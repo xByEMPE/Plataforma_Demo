@@ -74,6 +74,32 @@ describe('Revisión de reparaciones (datos reales)', () => {
     await waitFor(() => expect(mocks.repo.listQueue).toHaveBeenCalledTimes(2));
   });
 
+  it('aprobar el último proceso de la última cola no desmonta el detalle: «Liberar daño» sigue al alcance', async () => {
+    mocks.repo.listQueue = vi.fn().mockResolvedValueOnce([item({ pending: 1 })]).mockResolvedValue([]);
+    mocks.repo.getDamageReview = vi.fn().mockResolvedValueOnce(detail).mockResolvedValue({
+      ...detail, releasable: true, processes: [{ ...detail.processes[0], status: 'APROBADO' }],
+    });
+    render(<RepairReviewPage canReview />);
+    fireEvent.click(within((await screen.findAllByRole('listitem'))[0]).getByRole('button', { name: 'Revisar' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Aprobar' }));
+    expect(await screen.findByRole('button', { name: 'Liberar daño' })).toBeInTheDocument();
+    await waitFor(() => expect(mocks.repo.listQueue).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole('button', { name: 'Liberar daño' })).toBeInTheDocument();
+  });
+
+  it('un daño listo para liberar aparece en la cola con «Listo para liberar» y se puede liberar', async () => {
+    mocks.repo.listQueue = vi.fn().mockResolvedValue([item({ pending: 0, readyToRelease: true })]);
+    mocks.repo.getDamageReview = vi.fn().mockResolvedValue({ ...detail, releasable: true, processes: [{ ...detail.processes[0], status: 'APROBADO' }] });
+    mocks.repo.release = vi.fn().mockResolvedValue(undefined);
+    render(<RepairReviewPage canReview />);
+    const row = (await screen.findAllByRole('listitem'))[0];
+    expect(row).toHaveTextContent('Listo para liberar');
+    expect(row).not.toHaveTextContent('por revisar');
+    fireEvent.click(within(row).getByRole('button', { name: 'Revisar' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Liberar daño' }));
+    await waitFor(() => expect(mocks.repo.release).toHaveBeenCalledWith('d1'));
+  });
+
   it('sin permiso de aprobar el detalle no tiene botones de acción', async () => {
     render(<RepairReviewPage canReview={false} />);
     fireEvent.click(within((await screen.findAllByRole('listitem'))[0]).getByRole('button', { name: 'Revisar' }));
