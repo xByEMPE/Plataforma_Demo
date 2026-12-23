@@ -1,4 +1,5 @@
--- cal_05_revision_de_procesos.sql  (APLICADO en avances-norm-db 2026-12-22; prueba 84 en verde)
+-- cal_05_revision_de_procesos.sql  (APLICADO en avances-norm-db 2026-12-22; reaplicado 2026-12-23 con las correcciones de la
+-- revisión final; prueba 84 en verde)
 -- Etapa 3, parte 1 de Calidad (spec docs/superpowers/specs/2026-12-22-revision-reparaciones-design.md; plan
 -- docs/superpowers/plans/2026-12-22-revision-reparaciones.md, tarea 1): revisión en el portal de los procesos que manda la app de
 -- campo, corrección de valores con rastro y liberación del daño. SOLO Docker (ensayo en avances-norm-db). Nunca se aplica en
@@ -23,11 +24,19 @@
 -- 3) public.review_process_run(p_run, p_approve, p_comment DEFAULT NULL): solo ENVIADO_A_CALIDAD. Rechazar exige motivo de 10+
 --    caracteres (sin espacios a los lados) y avisa al usuario del técnico (private.notify_user; si el técnico no tiene cuenta no
 --    avisa y no falla). Al aprobar, quality_comment queda con el comentario opcional (o NULL): así no se arrastra el motivo de un
---    rechazo anterior que la app reenvió.
+--    rechazo anterior que la app reenvió. quality_reviewed_by = el revisor si está en staff_members (la FK apunta ahí), si no NULL
+--    (como el guarda de app_02). (corrección de la revisión final) Rechazar un proceso de un daño ya finalizado (la app puede
+--    finalizar con procesos todavía enviados) lo devuelve a en_proceso en la misma transacción: si no, guard_finalized_damage_children
+--    no deja al técnico reenviar y el daño se pierde de todas las listas. finalized_at/finalized_by los limpia
+--    private.repair_damage_finalize y el cambio queda en audit_logs; el aviso al técnico lo dice. Un daño ya liberado
+--    (private.repair_released) no se rechaza: «El daño ya está liberado».
 -- 4) public.correct_process_run_value(p_run, p_key, p_value): solo ENVIADO_A_CALIDAD y solo una clave que ya existe en params.
---    p_value NULL (SQL) se guarda como JSON null. Si el valor no cambia no escribe nada.
--- 5) public.release_repair_damage(p_damage): daño finalizado; todos sus procesos distintos de NO_REALIZADO en APROBADO y al menos
---    uno; sin firma calidad previa. Escribe la firma 'calidad' (legacy_signer_id = auth.uid()::text, signed_by = auth.uid()).
+--    p_value NULL (SQL) se guarda como JSON null. Si el valor no cambia no escribe nada. (corrección de la revisión final) Si la
+--    clave está en repair_parameters, el valor (no null) debe ser del tipo de value_type: numeric → número («El valor debe ser
+--    numérico»), integer → número entero («El valor debe ser un número entero»), text → texto («El valor debe ser texto»).
+-- 5) public.release_repair_damage(p_damage): daño finalizado y no archivado («El daño está archivado»); todos sus procesos distintos
+--    de NO_REALIZADO en APROBADO y al menos uno; sin firma calidad previa. Escribe la firma 'calidad' (legacy_signer_id =
+--    auth.uid()::text, signed_by = auth.uid()).
 --    Bloquea la fila del daño (FOR UPDATE): dos liberaciones simultáneas dan una firma y un «ya está liberado».
 -- Errores: 42501 «Sin permiso para revisar este proceso» (revisar y corregir; también si el proceso no existe) y «Sin permiso para
 -- liberar este daño»; P0001 para las reglas de estado y motivo (textos en la prueba 84).
@@ -98,6 +107,7 @@ DECLARE
   v_user uuid;
   v_process text;
   v_project text;
+  v_reopen boolean := false;
 BEGIN
   SELECT * INTO v_run FROM public.process_runs WHERE id = p_run FOR UPDATE;
   IF NOT FOUND OR NOT (SELECT private.has_permission('repair_reviews', 'approve'))
@@ -110,14 +120,27 @@ BEGIN
   IF NOT v_approve AND coalesce(char_length(v_comment), 0) < 10 THEN
     RAISE EXCEPTION 'El motivo del rechazo debe tener al menos 10 caracteres' USING ERRCODE = 'P0001';
   END IF;
+  IF NOT v_approve THEN
+    -- un rechazo sobre un daño finalizado lo devuelve a en_proceso (si no, el técnico no puede reenviar); uno liberado no se toca
+    SELECT d.status = 'finalizado' INTO v_reopen FROM public.repair_damages d WHERE d.id = v_run.damage_id FOR UPDATE;
+    IF v_reopen AND private.repair_released(v_run.damage_id) THEN
+      RAISE EXCEPTION 'El daño ya está liberado' USING ERRCODE = 'P0001';
+    END IF;
+  END IF;
 
   UPDATE public.process_runs
      SET status = CASE WHEN v_approve THEN 'APROBADO' ELSE 'RECHAZADO' END,
          quality_comment = v_comment,
-         quality_reviewed_by = (SELECT auth.uid()),
+         -- la FK apunta a staff_members: un revisor que no es personal queda NULL (como el guarda de app_02)
+         quality_reviewed_by = (SELECT s.user_id FROM public.staff_members s WHERE s.user_id = (SELECT auth.uid())),
          quality_reviewed_at = now(),
          updated_at = now()
    WHERE id = p_run;
+
+  IF v_reopen THEN
+    -- private.repair_damage_finalize limpia finalized_at/finalized_by; audit_row_change deja el rastro
+    UPDATE public.repair_damages SET status = 'en_proceso', updated_at = now() WHERE id = v_run.damage_id;
+  END IF;
 
   IF NOT v_approve THEN
     SELECT c.user_id INTO v_user FROM public.collaborators c WHERE c.id = v_run.collaborator_id;
@@ -127,7 +150,8 @@ BEGIN
         FROM public.repair_damages d JOIN public.projects_backoffice p ON p.id = d.project_id
        WHERE d.id = v_run.damage_id;
       PERFORM private.notify_user(v_user, 'sistema', 'Proceso rechazado por Calidad',
-                                  concat_ws(' · ', v_process, v_project, v_comment), NULL);
+                                  concat_ws(' · ', v_process, v_project, v_comment,
+                                            CASE WHEN v_reopen THEN 'El daño volvió a en proceso' END), NULL);
     END IF;
   END IF;
 END $$;
@@ -146,6 +170,7 @@ AS $$
 DECLARE
   v_run public.process_runs%ROWTYPE;
   v_new jsonb := coalesce(p_value, 'null'::jsonb);
+  v_type text;
 BEGIN
   SELECT * INTO v_run FROM public.process_runs WHERE id = p_run FOR UPDATE;
   IF NOT FOUND OR NOT (SELECT private.has_permission('repair_reviews', 'approve'))
@@ -157,6 +182,19 @@ BEGIN
   END IF;
   IF p_key IS NULL OR NOT (v_run.params ? p_key) THEN
     RAISE EXCEPTION 'El valor no existe en el proceso' USING ERRCODE = 'P0001';
+  END IF;
+  -- el tipo del catálogo manda (claves fuera de repair_parameters, y el JSON null, pasan sin revisar)
+  SELECT p.value_type INTO v_type FROM public.repair_parameters p WHERE p.parameter_code = p_key;
+  IF jsonb_typeof(v_new) <> 'null' THEN
+    IF v_type IN ('numeric', 'integer') AND jsonb_typeof(v_new) <> 'number' THEN
+      RAISE EXCEPTION 'El valor debe ser numérico' USING ERRCODE = 'P0001';
+    END IF;
+    IF v_type = 'integer' AND (v_new #>> '{}')::numeric <> trunc((v_new #>> '{}')::numeric) THEN
+      RAISE EXCEPTION 'El valor debe ser un número entero' USING ERRCODE = 'P0001';
+    END IF;
+    IF v_type = 'text' AND jsonb_typeof(v_new) <> 'string' THEN
+      RAISE EXCEPTION 'El valor debe ser texto' USING ERRCODE = 'P0001';
+    END IF;
   END IF;
   IF v_run.params -> p_key = v_new THEN
     RETURN;
@@ -184,11 +222,15 @@ SET search_path TO ''
 AS $$
 DECLARE
   v_status text;
+  v_archived boolean;
 BEGIN
-  SELECT d.status INTO v_status FROM public.repair_damages d WHERE d.id = p_damage FOR UPDATE;
+  SELECT d.status, d.is_archived INTO v_status, v_archived FROM public.repair_damages d WHERE d.id = p_damage FOR UPDATE;
   IF NOT FOUND OR NOT (SELECT private.has_permission('repair_reviews', 'approve'))
      OR p_damage NOT IN (SELECT private.visible_damage_ids()) THEN
     RAISE EXCEPTION 'Sin permiso para liberar este daño' USING ERRCODE = '42501';
+  END IF;
+  IF v_archived THEN
+    RAISE EXCEPTION 'El daño está archivado' USING ERRCODE = 'P0001';
   END IF;
   IF v_status <> 'finalizado' THEN
     RAISE EXCEPTION 'El daño no está finalizado' USING ERRCODE = 'P0001';
