@@ -100,9 +100,10 @@ SELECT x.id, current_setting('t.p1')::uuid, current_setting('t.turbina')::uuid, 
 INSERT INTO public.process_runs (id, damage_id, process_id, collaborator_id, status, params, submitted_at)
 SELECT gen_random_uuid(), x.dano::uuid, (SELECT id FROM public.repair_processes WHERE code = x.proceso), current_setting('t.tec')::uuid,
        x.estado, x.params::jsonb, x.enviado
-  FROM (VALUES (current_setting('t.d1'), 'EPDR', 'APROBADO', '{"temp_curado": 38, "zz_libre": "ok"}', timestamptz '2026-12-20 03:00+00'),
+  -- extraccion_max_cw y espesor_nucleo son parámetros de EPDR y RN en el catálogo; zz_libre no, pero lo mandó la app
+  FROM (VALUES (current_setting('t.d1'), 'EPDR', 'APROBADO', '{"extraccion_max_cw": 38, "zz_libre": "ok"}', timestamptz '2026-12-20 03:00+00'),
                (current_setting('t.d1'), 'EN',   'APROBADO', '{}', timestamptz '2026-12-20 18:00+00'),
-               (current_setting('t.d1'), 'RN',   'APROBADO', '{"numero_capas": 2}', timestamptz '2026-12-21 18:00+00'),
+               (current_setting('t.d1'), 'RN',   'APROBADO', '{"espesor_nucleo": 2}', timestamptz '2026-12-21 18:00+00'),
                (current_setting('t.d1'), 'AR',   'NO_REALIZADO', '{}', NULL),
                (current_setting('t.d2'), 'EPDR', 'ENVIADO_A_CALIDAD', '{}', now()),
                (current_setting('t.d3'), 'EPDR', 'APROBADO', '{}', now()),
@@ -172,8 +173,8 @@ RESET ROLE;
 DO $$ BEGIN
   ASSERT (SELECT count(*) FROM public.service_reports WHERE repair_damage_id = current_setting('t.d1')::uuid) = 1
      AND EXISTS (SELECT 1 FROM public.service_reports WHERE id = current_setting('t.inf')::uuid AND report_type = 'reparacion'
-                    AND folio = 'A-INF-87-001' AND repair_damage_id = current_setting('t.d1')::uuid),
-         'T2 no quedó un solo informe de reparación con folio A-INF-87-001';
+                    AND folio = 'PE-0001-26/A-INF-87-001' AND repair_damage_id = current_setting('t.d1')::uuid),
+         'T2 no quedó un solo informe de reparación con folio PE-0001-26/A-INF-87-001';
   ASSERT (SELECT count(*) FROM public.service_report_drafts WHERE report_id = current_setting('t.inf')::uuid) = 1
      AND EXISTS (SELECT 1 FROM public.service_report_drafts WHERE report_id = current_setting('t.inf')::uuid AND holder = 'tecnico'
                     AND return_reason IS NULL AND updated_by = current_setting('t.tec_user')::uuid),
@@ -203,9 +204,9 @@ BEGIN
                                                      'name', (SELECT name FROM public.repair_processes WHERE code = 'EPDR'),
                                                      'sort_order', 1, 'date', '2026-12-19'),
          format('T3 cabecera del proceso EPDR (fecha en la zona del proyecto): %s', c #> '{processes,0}' - 'values' - 'materials' - 'photos');
-  ASSERT c #> '{processes,0,values}' = '[{"key": "temp_curado", "unit": "°C", "value": 38}, {"key": "zz_libre", "unit": null, "value": "ok"}]',
+  ASSERT c #> '{processes,0,values}' = '[{"key": "extraccion_max_cw", "unit": "mm", "value": 38}, {"key": "zz_libre", "unit": null, "value": "ok"}]',
          format('T3 valores de EPDR: %s', c #> '{processes,0,values}');
-  ASSERT c #> '{processes,2,values}' = '[{"key": "numero_capas", "unit": "capas", "value": 2}]', 'T3 valores de RN';
+  ASSERT c #> '{processes,2,values}' = '[{"key": "espesor_nucleo", "unit": "mm", "value": 2}]', 'T3 valores de RN';
   ASSERT c #> '{processes,1,values}' = '[]', 'T3 EN sin valores debe traer []';
   -- materiales por paso: sumados por material, lote y unidad; sin el anulado ni el General
   ASSERT c #> '{processes,0,materials}' = jsonb_build_array(jsonb_build_object('material_id', m1, 'name', n1, 'quantity', 3.5, 'unit', 'kg', 'lot', 'L-1')),
@@ -233,11 +234,13 @@ BEGIN
 END $$;
 
 -- T4 guardar el borrador: herramientas, quitar una foto, corregir un valor; lo que no se guarda ------------------------------------
--- Contenido corregido: herramientas tool1 y tool2, la foto «Estado final» de EPDR (f1, índice 1) excluida y temp_curado = 39
-SELECT set_config('t.c_bueno', jsonb_set(jsonb_set(jsonb_set(content, '{tool_ids}', jsonb_build_array(current_setting('t.tool1')::int,
-                                                                                                    current_setting('t.tool2')::int)),
-                                                  '{processes,0,photos,1,excluded}', 'true'),
-                                        '{processes,0,values,0,value}', '39')::text, true)
+-- Contenido corregido: herramientas tool1 y tool2, la foto «Estado final» de EPDR (f1, índice 1) excluida, extraccion_max_cw = 39
+-- y una unidad que miente («kg» en vez de mm: se guarda, pero la foto fija toma la del catálogo)
+SELECT set_config('t.c_bueno', jsonb_set(jsonb_set(jsonb_set(jsonb_set(content, '{tool_ids}', jsonb_build_array(current_setting('t.tool1')::int,
+                                                                                                              current_setting('t.tool2')::int)),
+                                                            '{processes,0,photos,1,excluded}', 'true'),
+                                                  '{processes,0,values,0,value}', '39'),
+                                        '{processes,0,values,0,unit}', '"kg"')::text, true)
   FROM public.service_report_drafts WHERE report_id = current_setting('t.inf')::uuid;
 DO $$
 DECLARE
@@ -276,7 +279,42 @@ BEGIN
       ('excluded en texto',      jsonb_set(bueno, '{processes,0,photos,0,excluded}', '"si"'),
                                  'P0001 Formato del informe no reconocido'),
       ('contenido nulo',         NULL::jsonb,
-                                 'P0001 Formato del informe no reconocido')
+                                 'P0001 Formato del informe no reconocido'),
+      ('lote que no es texto',   jsonb_set(bueno, '{consumables,0,lot}', '5'),
+                                 'P0001 Formato del informe no reconocido'),
+      -- corrección 1: no se quitan procesos; corrección 2: lista blanca y tipos
+      ('falta un proceso',       bueno #- '{processes,2}',
+                                 'P0001 El borrador debe incluir todos los procesos del daño'),
+      ('procesos vacíos',        jsonb_set(bueno, '{processes}', '[]'),
+                                 'P0001 El borrador debe incluir todos los procesos del daño'),
+      ('clave de más arriba',    bueno || '{"extra": 1}',
+                                 'P0001 El borrador tiene campos desconocidos'),
+      ('clave de más en proceso', jsonb_set(bueno, '{processes,0,extra}', '1'),
+                                 'P0001 El borrador tiene campos desconocidos'),
+      ('clave de más en valor',  jsonb_set(bueno, '{processes,0,values,0,nota}', '"x"'),
+                                 'P0001 El borrador tiene campos desconocidos'),
+      ('clave de más en material', jsonb_set(bueno, '{processes,0,materials,0,precio}', '5'),
+                                 'P0001 El borrador tiene campos desconocidos'),
+      ('clave de más en foto',   jsonb_set(bueno, '{processes,0,photos,0,nota}', '"x"'),
+                                 'P0001 El borrador tiene campos desconocidos'),
+      ('clave de más en consumible', jsonb_set(bueno, '{consumables,0,precio}', '5'),
+                                 'P0001 El borrador tiene campos desconocidos'),
+      ('fecha imposible',        jsonb_set(bueno, '{processes,0,date}', '"2026-13-40"'),
+                                 'P0001 Hay fechas de proceso no válidas'),
+      ('fecha con otro formato', jsonb_set(bueno, '{processes,0,date}', '"19/12/2026"'),
+                                 'P0001 Hay fechas de proceso no válidas'),
+      ('fecha numérica',         jsonb_set(bueno, '{processes,0,date}', '20261219'),
+                                 'P0001 Hay fechas de proceso no válidas'),
+      ('valor objeto',           jsonb_set(bueno, '{processes,0,values,0,value}', '{"a": 1}'),
+                                 'P0001 Hay valores que no son texto, número ni sí/no'),
+      ('valor arreglo',          jsonb_set(bueno, '{processes,0,values,0,value}', '[1]'),
+                                 'P0001 Hay valores que no son texto, número ni sí/no'),
+      ('valor de otro proceso',  jsonb_insert(bueno, '{processes,0,values,0}', '{"key": "temp_curado", "unit": "°C", "value": 40}'),
+                                 'P0001 Hay valores que no son de este proceso'),
+      ('valor inventado',        jsonb_insert(bueno, '{processes,0,values,0}', '{"key": "lo_que_sea", "unit": null, "value": 1}'),
+                                 'P0001 Hay valores que no son de este proceso'),
+      ('valor repetido',         jsonb_insert(bueno, '{processes,0,values,0}', '{"key": "extraccion_max_cw", "unit": "mm", "value": 1}'),
+                                 'P0001 Hay valores repetidos en un proceso')
     ) AS x(nombre, contenido, esperado)
   LOOP
     r := pg_temp.error_de('repairer@vindgroup.test',
@@ -297,6 +335,9 @@ END $$;
 
 SELECT pg_temp.como('repairer@vindgroup.test');
 SET LOCAL ROLE authenticated;
+-- una clave del catálogo del proceso que la app no mandó sí se acepta (extraccion_min_sw es parámetro de EPDR)
+SELECT public.save_repair_report_draft(current_setting('t.inf')::uuid,
+         jsonb_insert(current_setting('t.c_bueno')::jsonb, '{processes,0,values,0}', '{"key": "extraccion_min_sw", "unit": "mm", "value": 12}'));
 SELECT public.save_repair_report_draft(current_setting('t.inf')::uuid, current_setting('t.c_bueno')::jsonb);
 -- iniciar otra vez no borra lo guardado
 SELECT public.start_repair_report(current_setting('t.d1')::uuid);
@@ -338,6 +379,97 @@ BEGIN
          'T5 quedó una versión';
 END $$;
 
+-- T5b la foto fija es lista blanca aunque el borrador esté sucio (escrito como postgres, sin pasar por save) -------------------------
+-- Borrador sucio: sin RN, con claves de más (arriba, en EPDR y en un valor), fecha imposible, unidad falsa, un valor de otro proceso,
+-- uno con objeto, la foto f5 de otro daño, f2 repetida, f4 inactiva, f3 (de EN) metida en EPDR y herramientas «abc» y 32000.
+UPDATE public.service_report_drafts
+   SET content = (SELECT jsonb_set(jsonb_set(jsonb_set(jsonb_set(jsonb_set(
+                   (c #- '{processes,2}') || '{"extra": "x"}',
+                   '{processes,0,extra}', '"x"'),
+                   '{processes,0,date}', '"2026-13-40"'),
+                   '{processes,0,values}', (c #> '{processes,0,values}')
+                                           || '[{"key": "temp_curado", "unit": "°C", "value": 5},
+                                                {"key": "extraccion_min_sw", "unit": "mm", "value": {"a": 1}}]'::jsonb),
+                   '{processes,0,photos}', (c #> '{processes,0,photos}')
+                                           || jsonb_build_array(jsonb_build_object('photo_id', current_setting('t.f5')),
+                                                                jsonb_build_object('photo_id', current_setting('t.f2')),
+                                                                jsonb_build_object('photo_id', current_setting('t.f4')),
+                                                                jsonb_build_object('photo_id', current_setting('t.f3')))),
+                   '{tool_ids}', (c -> 'tool_ids') || '["abc", 32000]')
+                     FROM (SELECT current_setting('t.c_bueno')::jsonb AS c) x)
+ WHERE report_id = current_setting('t.inf')::uuid;
+UPDATE public.service_report_drafts
+   SET content = jsonb_set(content, '{processes,0,values,0,nota}', '"x"') WHERE report_id = current_setting('t.inf')::uuid;
+SELECT pg_temp.como('repairer@vindgroup.test');
+SET LOCAL ROLE authenticated;
+SELECT set_config('t.sucia', public.preview_repair_report(current_setting('t.inf')::uuid)::text, true);
+RESET ROLE;
+DO $$
+DECLARE s jsonb := current_setting('t.sucia')::jsonb; limpia jsonb := current_setting('t.previa')::jsonb;
+BEGIN
+  ASSERT (SELECT array_agg(k ORDER BY k) FROM jsonb_object_keys(s) k)
+         = ARRAY['blade', 'consumables', 'damage', 'format_version', 'processes', 'project', 'report', 'technician', 'tool_ids', 'tools', 'turbine'],
+         format('T5b claves de arriba: %s', (SELECT array_agg(k ORDER BY k) FROM jsonb_object_keys(s) k));
+  ASSERT (SELECT jsonb_agg(p ->> 'code' ORDER BY o) FROM jsonb_array_elements(s -> 'processes') WITH ORDINALITY x(p, o)) = '["EPDR", "EN", "RN"]',
+         'T5b el proceso RN que faltaba en el borrador no salió en la foto fija';
+  ASSERT s #> '{processes,2}' = (SELECT p FROM jsonb_array_elements(private.build_repair_report_content(current_setting('t.d1')::uuid) -> 'processes') p
+                                   WHERE p ->> 'code' = 'RN') #- '{photos}' || '{"photos": []}',
+         format('T5b RN no salió de los datos de campo: %s', s #> '{processes,2}');
+  ASSERT NOT EXISTS (SELECT 1 FROM jsonb_array_elements(s -> 'processes') p, jsonb_object_keys(p) k
+                      WHERE k NOT IN ('process_id', 'code', 'name', 'sort_order', 'date', 'values', 'materials', 'photos')),
+         'T5b quedó una clave de más en un proceso';
+  ASSERT s #>> '{processes,0,date}' = '2026-12-19', format('T5b fecha imposible: se esperaba la de campo y fue %s', s #> '{processes,0,date}');
+  ASSERT s #> '{processes,0,values}' = '[{"key": "extraccion_max_cw", "unit": "mm", "value": 39}, {"key": "zz_libre", "unit": null, "value": "ok"}]',
+         format('T5b valores de EPDR (unidad del catálogo, sin el ajeno, sin el objeto, sin clave de más): %s', s #> '{processes,0,values}');
+  ASSERT (SELECT jsonb_agg(f -> 'photo_id') FROM jsonb_array_elements(s #> '{processes,0,photos}') f) = jsonb_build_array(current_setting('t.f2')),
+         format('T5b fotos de EPDR (sin ajena, repetida, inactiva, de otro proceso ni excluida): %s', s #> '{processes,0,photos}');
+  ASSERT s -> 'tool_ids' = limpia -> 'tool_ids', format('T5b tool_ids: %s', s -> 'tool_ids');
+  -- sin lo sucio, es la misma foto fija que la del borrador limpio
+  ASSERT (s - 'processes') = (limpia - 'processes') AND s #> '{processes,0}' = limpia #> '{processes,0}'
+     AND s #> '{processes,1}' = limpia #> '{processes,1}',
+         'T5b fuera de lo sucio, la foto fija cambió';
+END $$;
+UPDATE public.service_report_drafts SET content = current_setting('t.c_bueno')::jsonb WHERE report_id = current_setting('t.inf')::uuid;
+
+-- T5c un proceso aprobado después de armar el borrador: sale en la foto fija, save exige incluirlo y start lo completa ------------
+INSERT INTO public.process_runs (id, damage_id, process_id, collaborator_id, status, params, submitted_at)
+VALUES ('87870000-0000-4000-8000-0000000000e9', current_setting('t.d1')::uuid, (SELECT id FROM public.repair_processes WHERE code = 'CL'),
+        current_setting('t.tec')::uuid, 'APROBADO', '{"temp_curado": 60}', timestamptz '2026-12-22 18:00+00');
+DO $$
+DECLARE s jsonb; r text; c jsonb;
+BEGIN
+  PERFORM pg_temp.como('repairer@vindgroup.test');
+  SET LOCAL ROLE authenticated;
+  s := public.preview_repair_report(current_setting('t.inf')::uuid);
+  RESET ROLE;
+  ASSERT (SELECT jsonb_agg(p ->> 'code' ORDER BY o) FROM jsonb_array_elements(s -> 'processes') WITH ORDINALITY x(p, o)) = '["EPDR", "EN", "RN", "CL"]'
+     AND s #> '{processes,3,values}' = '[{"key": "temp_curado", "unit": "°C", "value": 60}]',
+         format('T5c el proceso nuevo no salió en la foto fija con sus datos de campo: %s', s -> 'processes');
+  r := pg_temp.error_de('repairer@vindgroup.test',
+                        format('SELECT public.save_repair_report_draft(%L::uuid, %L::jsonb)', current_setting('t.inf'), current_setting('t.c_bueno')));
+  ASSERT r = 'P0001 El borrador debe incluir todos los procesos del daño', format('T5c se guardó un borrador sin el proceso nuevo («%s»)', r);
+  -- iniciar otra vez completa el borrador: CL de campo, lo corregido de los demás se queda
+  PERFORM pg_temp.como('repairer@vindgroup.test');
+  SET LOCAL ROLE authenticated;
+  PERFORM public.start_repair_report(current_setting('t.d1')::uuid);
+  RESET ROLE;
+  c := (SELECT content FROM public.service_report_drafts WHERE report_id = current_setting('t.inf')::uuid);
+  ASSERT (SELECT jsonb_agg(p ->> 'code' ORDER BY o) FROM jsonb_array_elements(c -> 'processes') WITH ORDINALITY x(p, o)) = '["EPDR", "EN", "RN", "CL"]'
+     AND c #> '{processes,0}' = current_setting('t.c_bueno')::jsonb #> '{processes,0}'
+     AND (c - 'processes') = (current_setting('t.c_bueno')::jsonb - 'processes'),
+         'T5c start no completó el borrador con CL sin tocar lo corregido';
+END $$;
+-- (arreglo del escenario: CL deja de existir; start vuelve a quitarlo y el borrador queda como el limpio)
+DELETE FROM public.process_runs WHERE id = '87870000-0000-4000-8000-0000000000e9';
+SELECT pg_temp.como('repairer@vindgroup.test');
+SET LOCAL ROLE authenticated;
+SELECT public.start_repair_report(current_setting('t.d1')::uuid);
+RESET ROLE;
+DO $$ BEGIN
+  ASSERT (SELECT content FROM public.service_report_drafts WHERE report_id = current_setting('t.inf')::uuid) = current_setting('t.c_bueno')::jsonb,
+         'T5c al quitar CL el borrador no volvió a ser el limpio';
+END $$;
+
 -- T6 el técnico envía: versión 1 con su foto fija; ya no está en sus manos -----------------------------------------------------
 SELECT pg_temp.como('repairer@vindgroup.test');
 SET LOCAL ROLE authenticated;
@@ -377,7 +509,7 @@ BEGIN
   ASSERT (SELECT array_agg(k ORDER BY k) FROM jsonb_object_keys(s) k)
          = ARRAY['blade', 'consumables', 'damage', 'format_version', 'processes', 'project', 'report', 'technician', 'tool_ids', 'tools', 'turbine'],
          format('T6 claves de la foto fija: %s', (SELECT array_agg(k ORDER BY k) FROM jsonb_object_keys(s) k));
-  ASSERT s -> 'report' @> jsonb_build_object('folio', 'A-INF-87-001', 'code', 'VND-F01-COP-OPE-PRO-002', 'version_no', 1)
+  ASSERT s -> 'report' @> jsonb_build_object('folio', 'PE-0001-26/A-INF-87-001', 'code', 'A-INF-87-001', 'version_no', 1)
      AND s #>> '{report,generated_at}' IS NOT NULL,
          format('T6 cabecera report: %s', s -> 'report');
   ASSERT s -> 'damage' = jsonb_build_object('repair_number', 'INF-87-001', 'blade_serial', 'SN-87', 'repair_type', 'Estructural',
@@ -413,18 +545,18 @@ BEGIN
          format('T6 fotos de EPDR en la foto fija: %s', fotos);
   ASSERT NOT EXISTS (SELECT 1 FROM jsonb_array_elements(s -> 'processes') p, jsonb_array_elements(p -> 'photos') f WHERE f ? 'excluded'),
          'T6 la foto fija conserva la marca excluded';
-  ASSERT s #> '{processes,0,values,0}' = '{"key": "temp_curado", "unit": "°C", "value": 39}', 'T6 el valor corregido no llegó a la foto fija';
+  ASSERT s #> '{processes,0,values,0}' = '{"key": "extraccion_max_cw", "unit": "mm", "value": 39}', 'T6 el valor corregido (con la unidad del catálogo) no llegó a la foto fija';
   ASSERT s -> 'consumables' = current_setting('t.c_bueno')::jsonb -> 'consumables', 'T6 consumibles de la foto fija';
   -- aviso al coordinador del proyecto (también es su planner: un solo aviso)
   ASSERT (SELECT count(*) FROM public.notifications WHERE title = 'Informe de reparación por revisar'
-             AND body = 'A-INF-87-001 · PE-0001-26 · Versión 1') = 1
+             AND body = 'PE-0001-26/A-INF-87-001 · Versión 1') = 1
      AND EXISTS (SELECT 1 FROM public.notifications WHERE user_id = current_setting('t.coord_user')::uuid AND kind = 'sistema'
-                    AND title = 'Informe de reparación por revisar' AND body = 'A-INF-87-001 · PE-0001-26 · Versión 1'),
+                    AND title = 'Informe de reparación por revisar' AND body = 'PE-0001-26/A-INF-87-001 · Versión 1'),
          'T6 el coordinador no recibió un solo aviso «Informe de reparación por revisar»';
 END $$;
 
 -- T7 lo que pasa después en la base no cambia la foto fija -------------------------------------------------------------------
-UPDATE public.process_runs SET params = '{"temp_curado": 41, "zz_libre": "otro"}'
+UPDATE public.process_runs SET params = '{"extraccion_max_cw": 41, "zz_libre": "otro"}'
  WHERE damage_id = current_setting('t.d1')::uuid AND process_id = (SELECT id FROM public.repair_processes WHERE code = 'EPDR');
 INSERT INTO public.repair_material_consumptions (id, project_id, turbine_id, damage_id, material_id, quantity, unit, recorded_by, recorded_at, process_id)
 VALUES (gen_random_uuid(), current_setting('t.p1')::uuid, current_setting('t.turbina')::uuid, current_setting('t.d1')::uuid,
@@ -532,7 +664,7 @@ BEGIN
   ASSERT s #>> '{report,version_no}' = '2' AND s -> 'technician' = jsonb_build_object('name', current_setting('t.tec_nombre')),
          'T9 la versión 2 no lleva su número o cambió el técnico responsable';
   -- la foto fija se arma con los datos de ese momento (catálogos), pero el contenido es el del borrador corregido
-  ASSERT s #> '{processes,0,values,0}' = '{"key": "temp_curado", "unit": "°C", "value": 39}',
+  ASSERT s #> '{processes,0,values,0}' = '{"key": "extraccion_max_cw", "unit": "mm", "value": 39}',
          'T9 la versión 2 tomó el valor de campo en vez del del borrador';
   ASSERT (SELECT count(*) FROM jsonb_array_elements(s -> 'tools') t WHERE (t ->> 'used')::boolean) = 1, 'T9 herramientas marcadas en la v2';
   ASSERT (SELECT snapshot FROM public.service_report_versions WHERE report_id = current_setting('t.inf')::uuid AND version_no = 1)
@@ -544,7 +676,7 @@ BEGIN
      AND NOT EXISTS (SELECT 1 FROM public.user_roles ur WHERE ur.role_key = 'quality'
                         AND NOT EXISTS (SELECT 1 FROM public.notifications n WHERE n.user_id = ur.user_id AND n.kind = 'sistema'
                                            AND n.title = 'Informe de reparación por aceptar'
-                                           AND n.body = 'A-INF-87-001 · PE-0001-26 · Versión 2')),
+                                           AND n.body = 'PE-0001-26/A-INF-87-001 · Versión 2')),
          'T9 Calidad no recibió (solo) el aviso «Informe de reparación por aceptar»';
   r := pg_temp.error_de('coord_palas@vindgroup.test', format('SELECT public.submit_repair_report(%L::uuid)', current_setting('t.inf')));
   ASSERT r = '42501 El informe no está en tus manos', format('T9 el coordinador envió dos veces («%s»)', r);
@@ -576,7 +708,8 @@ BEGIN
     ASSERT (SELECT prosecdef FROM pg_proc WHERE oid = f::regprocedure), format('T11 %s no es SECURITY DEFINER', f);
     ASSERT (SELECT proconfig FROM pg_proc WHERE oid = f::regprocedure) = ARRAY['search_path=""'], format('T11 %s sin search_path vacío', f);
   END LOOP;
-  FOREACH f IN ARRAY ARRAY['private.build_repair_report_content(uuid)', 'private.build_repair_report_snapshot(uuid)']
+  FOREACH f IN ARRAY ARRAY['private.build_repair_report_content(uuid)', 'private.build_repair_report_snapshot(uuid)',
+                           'private.repair_value_key_allowed(uuid, numeric, text)']
   LOOP
     ASSERT NOT has_function_privilege('authenticated', f, 'EXECUTE') AND NOT has_function_privilege('anon', f, 'EXECUTE'),
            format('T11 %s lo ejecuta una cuenta (salta la RLS)', f);
@@ -605,6 +738,44 @@ BEGIN
     ASSERT false, 'T11 se insertó una versión de reparación sin foto fija';
   EXCEPTION WHEN check_violation THEN NULL;
   END;
+END $$;
+
+-- T12 folio por proyecto: el mismo número de reparación en otro proyecto también inicia; en el mismo proyecto, error claro --------
+-- repairer@ entra al equipo demo de PE-0004-26; D5 en PE-0004-26 y D6 en PE-0001-26, los dos con INF-87-001 (como D1)
+SELECT set_config('t.p4', 'f0f00000-0000-4000-8000-000000000004', true),
+       set_config('t.d5', '87870000-0000-4000-8000-0000000000d5', true),
+       set_config('t.d6', '87870000-0000-4000-8000-0000000000d6', true);
+INSERT INTO public.project_technicians (project_id, collaborator_id, team_id, is_active)
+VALUES (current_setting('t.p4')::uuid, current_setting('t.tec')::uuid,
+        (SELECT id FROM public.project_teams WHERE project_id = current_setting('t.p4')::uuid ORDER BY id LIMIT 1), true)
+ON CONFLICT (project_id, collaborator_id) DO UPDATE SET team_id = EXCLUDED.team_id, is_active = true;
+INSERT INTO public.repair_damages (id, project_id, turbine_id, blade_id, blade_position, status, repair_number, finalized_by)
+SELECT x.id::uuid, x.proyecto::uuid, current_setting('t.turbina')::uuid, current_setting('t.pala')::uuid, 'A', 'finalizado', 'INF-87-001',
+       current_setting('t.tec')::uuid
+  FROM (VALUES (current_setting('t.d5'), current_setting('t.p4')), (current_setting('t.d6'), current_setting('t.p1'))) AS x(id, proyecto);
+INSERT INTO public.process_runs (id, damage_id, process_id, collaborator_id, status, params, submitted_at)
+SELECT gen_random_uuid(), x.dano::uuid, (SELECT id FROM public.repair_processes WHERE code = 'EPDR'), current_setting('t.tec')::uuid,
+       'APROBADO', '{}', now()
+  FROM (VALUES (current_setting('t.d5')), (current_setting('t.d6'))) AS x(dano);
+DO $$
+DECLARE r text; inf uuid;
+BEGIN
+  ASSERT (SELECT code FROM public.projects_backoffice WHERE id = current_setting('t.p4')::uuid) = 'PE-0004-26', 'datos: PE-0004-26';
+  PERFORM pg_temp.como('repairer@vindgroup.test');
+  SET LOCAL ROLE authenticated;
+  inf := public.start_repair_report(current_setting('t.d5')::uuid);
+  RESET ROLE;
+  ASSERT (SELECT folio FROM public.service_reports WHERE id = inf) = 'PE-0004-26/A-INF-87-001',
+         'T12 el mismo número en otro proyecto no inició con su folio';
+  r := pg_temp.error_de('repairer@vindgroup.test', format('SELECT public.start_repair_report(%L::uuid)', current_setting('t.d6')));
+  ASSERT r = 'P0001 Otro daño ya usa el folio PE-0001-26/A-INF-87-001', format('T12 mismo número en el mismo proyecto («%s»)', r);
+  ASSERT NOT EXISTS (SELECT 1 FROM public.service_reports WHERE repair_damage_id = current_setting('t.d6')::uuid),
+         'T12 el folio repetido dejó informe';
+  -- report.code sale del daño, no del folio
+  PERFORM pg_temp.como('repairer@vindgroup.test');
+  SET LOCAL ROLE authenticated;
+  ASSERT public.preview_repair_report(inf) #>> '{report,code}' = 'A-INF-87-001', 'T12 report.code no es A-<número de reparación>';
+  RESET ROLE;
 END $$;
 
 SELECT 'OK: todas las pruebas de cal_07 parte 1 (borrador y foto fija del informe PRO-002) pasaron' AS resultado;
