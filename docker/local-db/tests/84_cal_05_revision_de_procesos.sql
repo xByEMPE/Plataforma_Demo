@@ -14,6 +14,8 @@
 --   D4 en PE-0001-26 finalizado, con solo un proceso NO_REALIZADO (no se libera: hace falta al menos un proceso aprobado).
 --   (más adelante, cada uno en su sección) D7 (T8), D8 finalizado y archivado (T3), D9 y la cuenta revisor84@ sin staff (T9).
 -- Lo esperado se lee aparte, como postgres (sin RLS).
+-- Desde cal_07 (tarea 3 del informe PRO-002) release_repair_damage no lo ejecuta authenticated (la firma calidad la escribe la
+-- aceptación del informe): sus casos se corren como postgres con la sesión (request.jwt.claims) de quality@.
 
 BEGIN;
 
@@ -292,9 +294,10 @@ INSERT INTO public.process_runs (id, damage_id, process_id, collaborator_id, sta
 VALUES (gen_random_uuid(), current_setting('t.d8')::uuid, current_setting('t.proc_epdr')::smallint, current_setting('t.tec')::uuid,
         'APROBADO', '{}', now());
 UPDATE public.repair_damages SET status = 'finalizado' WHERE id = current_setting('t.d1')::uuid;
+-- (cal_07) release_repair_damage ya no lo ejecuta authenticated: aquí se llama como postgres con la sesión de quality@ (sus
+-- reglas de permiso y estado siguen leyendo auth.uid())
 SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.quality'), 'email', 'quality@vindgroup.test',
                                                           'role', 'authenticated')::text, true);
-SET LOCAL ROLE authenticated;
 DO $$
 DECLARE caso record; estado text; msg text;
 BEGIN
@@ -313,7 +316,6 @@ BEGIN
            format('T3 (%s) se esperaba %s «%s» y fue %s «%s»', caso.nombre, caso.estado, caso.mensaje, estado, coalesce(msg, 'sin error'));
   END LOOP;
 END $$;
-RESET ROLE;
 DO $$ BEGIN
   ASSERT NOT EXISTS (SELECT 1 FROM public.repair_damage_signoffs WHERE damage_id IN (current_setting('t.d1')::uuid, current_setting('t.d4')::uuid,
                        current_setting('t.d5')::uuid, current_setting('t.d6')::uuid, current_setting('t.d8')::uuid)),
@@ -382,10 +384,9 @@ BEGIN
 END $$;
 RESET ROLE;
 
--- T3d con el daño en_proceso no se libera
+-- T3d con el daño en_proceso no se libera (como postgres con la sesión de quality@, ver T3)
 SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.quality'), 'email', 'quality@vindgroup.test',
                                                           'role', 'authenticated')::text, true);
-SET LOCAL ROLE authenticated;
 DO $$
 DECLARE estado text; msg text;
 BEGIN
@@ -393,7 +394,6 @@ BEGIN
   ASSERT estado = 'P0001' AND msg = 'El daño no está finalizado',
          format('T3d (en_proceso) se esperaba «El daño no está finalizado» y fue %s «%s»', estado, coalesce(msg, 'sin error'));
 END $$;
-RESET ROLE;
 
 -- T3e la app vuelve a finalizar; Calidad aprueba LFV con el daño finalizado (aprobar no lo reabre) y libera
 SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.tec_user'), 'email', 'repairer@vindgroup.test',
@@ -406,19 +406,22 @@ RESET ROLE;
 SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('t.quality'), 'email', 'quality@vindgroup.test',
                                                           'role', 'authenticated')::text, true);
 SET LOCAL ROLE authenticated;
-DO $$
-DECLARE estado text; msg text;
-BEGIN
+DO $$ BEGIN
   PERFORM public.review_process_run(current_setting('t.r_lfv')::uuid, true);
   ASSERT (SELECT status FROM public.repair_damages WHERE id = current_setting('t.d1')::uuid) = 'finalizado',
          'T3e aprobar reabrió el daño';
+END $$;
+RESET ROLE;
+-- liberar: como postgres con la sesión de quality@ (ver T3)
+DO $$
+DECLARE estado text; msg text;
+BEGIN
   -- EPDR y LFV APROBADO, AR NO_REALIZADO (no cuenta)
   PERFORM public.release_repair_damage(current_setting('t.d1')::uuid);
   BEGIN PERFORM public.release_repair_damage(current_setting('t.d1')::uuid); EXCEPTION WHEN OTHERS THEN estado := SQLSTATE; msg := SQLERRM; END;
   ASSERT estado = 'P0001' AND msg = 'El daño ya está liberado',
          format('T3e (liberar otra vez) se esperaba «El daño ya está liberado» y fue %s «%s»', estado, coalesce(msg, 'sin error'));
 END $$;
-RESET ROLE;
 
 DO $$ BEGIN
   ASSERT EXISTS (SELECT 1 FROM public.process_runs WHERE id = current_setting('t.r_lfv')::uuid AND status = 'APROBADO' AND attempt = 3
@@ -508,7 +511,8 @@ BEGIN
                      'Sin permiso para revisar este proceso'),
         ('corregir', format('SELECT public.correct_process_run_value(%L::uuid, %L, %L::jsonb)', cuenta.proceso, 'espesor_mm', '9'),
                      'Sin permiso para revisar este proceso'),
-        ('liberar',  format('SELECT public.release_repair_damage(%L::uuid)', cuenta.dano), 'Sin permiso para liberar este daño')
+        -- (cal_07) liberar ya no lo ejecuta ninguna cuenta
+        ('liberar',  format('SELECT public.release_repair_damage(%L::uuid)', cuenta.dano), 'permission denied for function release_repair_damage')
       ) AS x(nombre, sentencia, mensaje)
     LOOP
       estado := NULL; msg := NULL;
@@ -540,14 +544,15 @@ BEGIN
   PERFORM set_config('request.jwt.claims', '', true);
 END $$;
 
--- T6 permisos: solo authenticated ejecuta; la bitácora solo se lee -----------------------------------------------------------------
+-- T6 permisos: solo authenticated ejecuta (release_repair_damage, desde cal_07, nadie); la bitácora solo se lee ------------------
 DO $$
 DECLARE f text; estado text;
 BEGIN
   FOREACH f IN ARRAY ARRAY['public.review_process_run(uuid, boolean, text)', 'public.correct_process_run_value(uuid, text, jsonb)',
                            'public.release_repair_damage(uuid)']
   LOOP
-    ASSERT has_function_privilege('authenticated', f, 'EXECUTE'), format('T6 authenticated no ejecuta %s', f);
+    ASSERT has_function_privilege('authenticated', f, 'EXECUTE') = (f <> 'public.release_repair_damage(uuid)'),
+           format('T6 authenticated %s ejecutar %s', CASE WHEN f = 'public.release_repair_damage(uuid)' THEN 'no debe' ELSE 'debe' END, f);
     ASSERT NOT has_function_privilege('anon', f, 'EXECUTE'), format('T6 anon ejecuta %s', f);
     ASSERT (SELECT prosecdef FROM pg_proc WHERE oid = f::regprocedure), format('T6 %s no es SECURITY DEFINER', f);
     ASSERT (SELECT proconfig FROM pg_proc WHERE oid = f::regprocedure) = ARRAY['search_path=""'],

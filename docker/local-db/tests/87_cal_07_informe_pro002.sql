@@ -6,7 +6,8 @@
 --   docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < docker/local-db/tests/87_cal_07_informe_pro002.sql
 -- Cuentas del seed ficticio (@vindgroup.test): repairer@ (técnico 00000000-…-0000000000a1, equipo demo de PE-0001-26),
 -- auxiliar@ (técnico …-0000000000a2; aquí sale del equipo de PE-0001-26 y hace de «otro técnico»), coord_palas@ (coordinador
--- …-0000000000c2 de PE-0001-26, también su planner), planner_palas@, quality@ y client@.
+-- …-0000000000c2 de PE-0001-26, también su planner), planner_palas@, quality@, ti_dev@, supervisor@ y client@; y
+-- cliente01@cliente.test (cliente de otra empresa).
 -- Datos propios (ids 87870000-…) con la turbina y la pala del daño del seed 1b000000-…-0000000004d2, en PE-0001-26:
 --   D1 finalizado: EPDR, EN y RN APROBADO (EN va antes que RN en el catálogo aunque su id es mayor) y AR NO_REALIZADO; fotos,
 --      consumos por paso, uno «General» (sin paso) y uno anulado.
@@ -35,6 +36,36 @@ BEGIN
   END;
   RESET ROLE;
   RETURN r;
+END $$;
+-- Devuelve «N filas» (o «SQLSTATE mensaje») de p_sql ejecutada como p_email con el rol authenticated
+CREATE FUNCTION pg_temp.filas_de(p_email text, p_sql text) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE r text; n bigint;
+BEGIN
+  PERFORM pg_temp.como(p_email);
+  BEGIN
+    SET LOCAL ROLE authenticated;
+    EXECUTE p_sql;
+    GET DIAGNOSTICS n = ROW_COUNT;
+    r := n || ' filas';
+  EXCEPTION WHEN OTHERS THEN r := SQLSTATE || ' ' || SQLERRM;
+  END;
+  RESET ROLE;
+  RETURN r;
+END $$;
+-- Cuentas de Calidad: las que tienen quality:write por alguno de sus roles
+CREATE FUNCTION pg_temp.calidad() RETURNS SETOF uuid LANGUAGE sql AS $$
+  SELECT DISTINCT ur.user_id FROM public.user_roles ur JOIN public.role_permissions rp ON rp.role_key = ur.role_key
+   WHERE rp.module_code = 'quality' AND rp.action = 'write';
+$$;
+-- Cuántas filas de p_sql ve p_email (con el rol authenticated)
+CREATE FUNCTION pg_temp.cuantas(p_email text, p_sql text) RETURNS bigint LANGUAGE plpgsql AS $$
+DECLARE n bigint;
+BEGIN
+  PERFORM pg_temp.como(p_email);
+  SET LOCAL ROLE authenticated;
+  EXECUTE 'SELECT count(*) FROM (' || p_sql || ') x' INTO n;
+  RESET ROLE;
+  RETURN n;
 END $$;
 
 SELECT set_config('t.p1', 'f0f00000-0000-4000-8000-000000000001', true),
@@ -431,7 +462,9 @@ BEGIN
 END $$;
 UPDATE public.service_report_drafts SET content = current_setting('t.c_bueno')::jsonb WHERE report_id = current_setting('t.inf')::uuid;
 
--- T5c un proceso aprobado después de armar el borrador: sale en la foto fija, save exige incluirlo y start lo completa ------------
+-- T5c un proceso aprobado después de armar el borrador: sale en la foto fija; guardar lo agrega (tarea 3) y start lo completa ------
+-- (tarea 3, punto 4 de la revisión: guardar agrega con sus datos de campo los procesos que ni el borrador guardado ni lo enviado
+-- conocen; así el coordinador, que no llama a start, también puede guardar. Quitar un proceso que el borrador ya tenía sigue fallando.)
 INSERT INTO public.process_runs (id, damage_id, process_id, collaborator_id, status, params, submitted_at)
 VALUES ('87870000-0000-4000-8000-0000000000e9', current_setting('t.d1')::uuid, (SELECT id FROM public.repair_processes WHERE code = 'CL'),
         current_setting('t.tec')::uuid, 'APROBADO', '{"temp_curado": 60}', timestamptz '2026-12-22 18:00+00');
@@ -445,19 +478,30 @@ BEGIN
   ASSERT (SELECT jsonb_agg(p ->> 'code' ORDER BY o) FROM jsonb_array_elements(s -> 'processes') WITH ORDINALITY x(p, o)) = '["EPDR", "EN", "RN", "CL"]'
      AND s #> '{processes,3,values}' = '[{"key": "temp_curado", "unit": "°C", "value": 60}]',
          format('T5c el proceso nuevo no salió en la foto fija con sus datos de campo: %s', s -> 'processes');
+  -- quitar un proceso que el borrador ya tenía sigue fallando
   r := pg_temp.error_de('repairer@vindgroup.test',
-                        format('SELECT public.save_repair_report_draft(%L::uuid, %L::jsonb)', current_setting('t.inf'), current_setting('t.c_bueno')));
-  ASSERT r = 'P0001 El borrador debe incluir todos los procesos del daño', format('T5c se guardó un borrador sin el proceso nuevo («%s»)', r);
-  -- iniciar otra vez completa el borrador: CL de campo, lo corregido de los demás se queda
+                        format('SELECT public.save_repair_report_draft(%L::uuid, %L::jsonb)', current_setting('t.inf'),
+                               current_setting('t.c_bueno')::jsonb #- '{processes,2}'));
+  ASSERT r = 'P0001 El borrador debe incluir todos los procesos del daño', format('T5c se guardó un borrador sin RN («%s»)', r);
+  -- guardar sin el proceso nuevo lo agrega: CL de campo, lo enviado de los demás se queda
   PERFORM pg_temp.como('repairer@vindgroup.test');
   SET LOCAL ROLE authenticated;
-  PERFORM public.start_repair_report(current_setting('t.d1')::uuid);
+  PERFORM public.save_repair_report_draft(current_setting('t.inf')::uuid, current_setting('t.c_bueno')::jsonb);
   RESET ROLE;
   c := (SELECT content FROM public.service_report_drafts WHERE report_id = current_setting('t.inf')::uuid);
   ASSERT (SELECT jsonb_agg(p ->> 'code' ORDER BY o) FROM jsonb_array_elements(c -> 'processes') WITH ORDINALITY x(p, o)) = '["EPDR", "EN", "RN", "CL"]'
      AND c #> '{processes,0}' = current_setting('t.c_bueno')::jsonb #> '{processes,0}'
+     AND c #> '{processes,3}' = (SELECT p FROM jsonb_array_elements(private.build_repair_report_content(current_setting('t.d1')::uuid) -> 'processes') p
+                                  WHERE p ->> 'code' = 'CL')
      AND (c - 'processes') = (current_setting('t.c_bueno')::jsonb - 'processes'),
-         'T5c start no completó el borrador con CL sin tocar lo corregido';
+         format('T5c guardar no agregó CL de campo sin tocar lo enviado: %s', c -> 'processes');
+  -- iniciar otra vez no cambia nada (CL ya está)
+  PERFORM pg_temp.como('repairer@vindgroup.test');
+  SET LOCAL ROLE authenticated;
+  PERFORM public.start_repair_report(current_setting('t.d1')::uuid);
+  RESET ROLE;
+  ASSERT (SELECT content FROM public.service_report_drafts WHERE report_id = current_setting('t.inf')::uuid) = c,
+         'T5c start cambió el borrador ya completo';
 END $$;
 -- (arreglo del escenario: CL deja de existir; start vuelve a quitarlo y el borrador queda como el limpio)
 DELETE FROM public.process_runs WHERE id = '87870000-0000-4000-8000-0000000000e9';
@@ -671,13 +715,14 @@ BEGIN
          = current_setting('t.previa')::jsonb, 'T9 la versión 1 cambió';
   ASSERT (SELECT return_reason FROM public.service_report_drafts WHERE report_id = current_setting('t.inf')::uuid) IS NULL,
          'T9 el motivo de la devolución sigue en el borrador tras el envío';
+  -- (tarea 3, punto 5: Calidad = las cuentas con quality:write, no solo el rol quality)
   ASSERT (SELECT count(*) FROM public.notifications) = current_setting('t.avisos_t9')::bigint
-                                                       + (SELECT count(*) FROM public.user_roles WHERE role_key = 'quality')
-     AND NOT EXISTS (SELECT 1 FROM public.user_roles ur WHERE ur.role_key = 'quality'
-                        AND NOT EXISTS (SELECT 1 FROM public.notifications n WHERE n.user_id = ur.user_id AND n.kind = 'sistema'
+                                                       + (SELECT count(*) FROM pg_temp.calidad())
+     AND NOT EXISTS (SELECT 1 FROM pg_temp.calidad() q(user_id)
+                      WHERE NOT EXISTS (SELECT 1 FROM public.notifications n WHERE n.user_id = q.user_id AND n.kind = 'sistema'
                                            AND n.title = 'Informe de reparación por aceptar'
                                            AND n.body = 'PE-0001-26/A-INF-87-001 · Versión 2')),
-         'T9 Calidad no recibió (solo) el aviso «Informe de reparación por aceptar»';
+         'T9 Calidad (quality:write) no recibió (solo) el aviso «Informe de reparación por aceptar»';
   r := pg_temp.error_de('coord_palas@vindgroup.test', format('SELECT public.submit_repair_report(%L::uuid)', current_setting('t.inf')));
   ASSERT r = '42501 El informe no está en tus manos', format('T9 el coordinador envió dos veces («%s»)', r);
   ASSERT (SELECT count(*) FROM public.service_report_versions WHERE report_id = current_setting('t.inf')::uuid) = 2, 'T9 versiones de más';
@@ -778,6 +823,521 @@ BEGIN
   RESET ROLE;
 END $$;
 
-SELECT 'OK: todas las pruebas de cal_07 parte 1 (borrador y foto fija del informe PRO-002) pasaron' AS resultado;
+-- ═══ Parte 2 (tarea 3): revisión, devoluciones, aceptación y firma ═══════════════════════════════════════════════════════════
+-- Estado al llegar: el informe de D1 tiene v1 y v2 RECHAZADO, el borrador (t.c_coord) en manos del técnico y D1 en_proceso (T10).
+-- cliente01@cliente.test es cliente de otra empresa (Cliente Uno); client@ es el cliente de PE-0001-26.
+UPDATE public.repair_damages SET status = 'finalizado' WHERE id = current_setting('t.d1')::uuid;
+UPDATE public.repair_damages SET finalized_by = current_setting('t.tec')::uuid WHERE id = current_setting('t.d1')::uuid;
+SELECT set_config('t.cliente_user', (SELECT id::text FROM auth.users WHERE email = 'client@vindgroup.test'), true),
+       set_config('t.quality_user', (SELECT id::text FROM auth.users WHERE email = 'quality@vindgroup.test'), true),
+       set_config('t.planner_user', (SELECT id::text FROM auth.users WHERE email = 'planner_palas@vindgroup.test'), true),
+       set_config('t.ruta_f1', 'prueba-87/' || current_setting('t.f1') || '.jpg', true),
+       set_config('t.ruta_f2', 'prueba-87/' || current_setting('t.f2') || '.jpg', true),
+       set_config('t.ruta_f5', 'prueba-87/' || current_setting('t.f5') || '.jpg', true),
+       set_config('t.ruta_f6', 'prueba-87/' || current_setting('t.f6') || '.jpg', true);
+-- los archivos de las fotos en Storage: f2 va en la foto fija; f1 está excluida, f5 es de otro daño y f6 no está en el borrador
+INSERT INTO storage.objects (bucket_id, name)
+SELECT 'field-photos', x FROM unnest(ARRAY[current_setting('t.ruta_f1'), current_setting('t.ruta_f2'), current_setting('t.ruta_f5'),
+                                           current_setting('t.ruta_f6')]) x;
+-- Las versiones, observaciones, fotos y daños liberados que ve una cuenta
+SELECT set_config('t.q_versiones', format('SELECT 1 FROM public.service_report_versions WHERE report_id = %L', current_setting('t.inf')), true),
+       set_config('t.q_informe', format('SELECT 1 FROM public.service_reports WHERE id = %L', current_setting('t.inf')), true),
+       set_config('t.q_observaciones', format('SELECT 1 FROM public.service_report_observations WHERE report_id = %L', current_setting('t.inf')), true),
+       set_config('t.q_borrador', format('SELECT 1 FROM public.service_report_drafts WHERE report_id = %L', current_setting('t.inf')), true),
+       set_config('t.q_liberados', format('SELECT 1 FROM public.client_released_damages WHERE id = %L', current_setting('t.d1')), true),
+       set_config('t.q_fotos', format('SELECT 1 FROM storage.objects WHERE bucket_id = ''field-photos'' AND name LIKE ''prueba-87/%%''', ''), true);
+DO $$ BEGIN
+  ASSERT current_setting('t.cliente_user') <> '' AND private.is_project_client(current_setting('t.p1')::uuid) IS NOT NULL,
+         'datos: falta client@';
+  ASSERT EXISTS (SELECT 1 FROM public.company_contacts cc JOIN public.projects_backoffice p ON p.client_id = cc.company_id
+                  WHERE cc.user_id = current_setting('t.cliente_user')::uuid AND cc.is_active AND p.id = current_setting('t.p1')::uuid),
+         'datos: client@ no es contacto de la empresa de PE-0001-26';
+  ASSERT EXISTS (SELECT 1 FROM public.company_contacts cc JOIN auth.users u ON u.id = cc.user_id
+                  WHERE u.email = 'cliente01@cliente.test' AND cc.is_active
+                    AND cc.company_id IS DISTINCT FROM (SELECT client_id FROM public.projects_backoffice WHERE id = current_setting('t.p1')::uuid)),
+         'datos: cliente01@cliente.test no es contacto de otra empresa';
+  ASSERT (SELECT count(*) FROM pg_temp.calidad()) >= 2, 'datos: hacen falta al menos dos cuentas con quality:write';
+  ASSERT current_setting('t.quality_user')::uuid IN (SELECT pg_temp.calidad()), 'datos: quality@ no tiene quality:write';
+END $$;
+
+-- T13 el técnico envía la versión 3; quién no revisa; motivo corto; el planner la devuelve con motivo -------------------------
+SELECT pg_temp.como('repairer@vindgroup.test');
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN
+  ASSERT public.submit_repair_report(current_setting('t.inf')::uuid) = 3, 'T13 el envío del técnico no devolvió la versión 3';
+END $$;
+RESET ROLE;
+DO $$
+DECLARE caso record; r text;
+BEGIN
+  FOR caso IN SELECT * FROM (VALUES
+      ('supervisor',             'supervisor@vindgroup.test',    current_setting('t.inf'), 3, true,  NULL, '42501 Sin permiso para revisar este informe'),
+      ('cliente',                'client@vindgroup.test',        current_setting('t.inf'), 3, true,  NULL, '42501 Sin permiso para revisar este informe'),
+      ('otro técnico',           'auxiliar@vindgroup.test',      current_setting('t.inf'), 3, true,  NULL, '42501 Sin permiso para revisar este informe'),
+      ('el técnico',             'repairer@vindgroup.test',      current_setting('t.inf'), 3, true,  NULL, '42501 Sin permiso para revisar este informe'),
+      ('Calidad en el paso del coordinador', 'quality@vindgroup.test', current_setting('t.inf'), 3, true, NULL,
+                                 '42501 Sin permiso para revisar este informe'),
+      ('informe inexistente',    'coord_palas@vindgroup.test',   '87870000-0000-4000-8000-0000000000ff', 1, true, NULL,
+                                 '42501 Sin permiso para revisar este informe'),
+      ('motivo corto',           'coord_palas@vindgroup.test',   current_setting('t.inf'), 3, false, 'corto',
+                                 'P0001 El motivo debe tener al menos 10 caracteres'),
+      ('motivo con relleno',     'coord_palas@vindgroup.test',   current_setting('t.inf'), 3, false, '   corto      ',
+                                 'P0001 El motivo debe tener al menos 10 caracteres'),
+      ('sin motivo',             'coord_palas@vindgroup.test',   current_setting('t.inf'), 3, false, NULL,
+                                 'P0001 El motivo debe tener al menos 10 caracteres'),
+      ('versión inexistente',    'coord_palas@vindgroup.test',   current_setting('t.inf'), 9, true,  NULL, 'P0001 La versión ya no está en revisión'),
+      ('versión ya decidida',    'coord_palas@vindgroup.test',   current_setting('t.inf'), 1, true,  NULL, 'P0001 La versión ya no está en revisión')
+    ) AS x(nombre, cuenta, informe, version, aprobar, motivo, esperado)
+  LOOP
+    r := pg_temp.error_de(caso.cuenta, format('SELECT public.review_repair_report(%L::uuid, %s::smallint, %L::boolean, %L)',
+                                              caso.informe, caso.version, caso.aprobar, caso.motivo));
+    ASSERT r = caso.esperado, format('T13 (%s) se esperaba «%s» y fue «%s»', caso.nombre, caso.esperado, r);
+  END LOOP;
+  ASSERT (SELECT status FROM public.service_report_versions WHERE report_id = current_setting('t.inf')::uuid AND version_no = 3) = 'ENVIADO_A_REVISION'
+     AND NOT EXISTS (SELECT 1 FROM public.service_report_observations WHERE report_id = current_setting('t.inf')::uuid),
+         'T13 un intento rechazado cambió la versión 3 o dejó observación';
+END $$;
+SELECT set_config('t.avisos_t13', (SELECT count(*)::text FROM public.notifications), true);
+SELECT pg_temp.como('planner_palas@vindgroup.test');
+SET LOCAL ROLE authenticated;
+SELECT public.review_repair_report(current_setting('t.inf')::uuid, 3::smallint, false, '  Falta la foto final del laminado  ');
+RESET ROLE;
+DO $$
+DECLARE r text;
+BEGIN
+  ASSERT EXISTS (SELECT 1 FROM public.service_report_versions WHERE report_id = current_setting('t.inf')::uuid AND version_no = 3
+                    AND status = 'RECHAZADO' AND coordinator_approved_by IS NULL AND released_at IS NULL),
+         'T13 la versión 3 no quedó RECHAZADO (sin aprobación ni liberación)';
+  ASSERT EXISTS (SELECT 1 FROM public.audit_logs WHERE table_name = 'public.service_report_versions' AND action = 'UPDATE'
+                    AND new_data ->> 'report_id' = current_setting('t.inf') AND new_data ->> 'version_no' = '3'
+                    AND new_data ->> 'status' = 'REVISION_COORDINADOR'),
+         'T13 la devolución no pasó por REVISION_COORDINADOR';
+  ASSERT (SELECT count(*) FROM public.service_report_observations WHERE report_id = current_setting('t.inf')::uuid AND version_no = 3) = 1
+     AND EXISTS (SELECT 1 FROM public.service_report_observations WHERE report_id = current_setting('t.inf')::uuid AND version_no = 3
+                    AND comment = 'Falta la foto final del laminado' AND raised_by = current_setting('t.planner_user')::uuid),
+         'T13 no quedó la observación con el motivo (sin espacios a los lados) del planner';
+  ASSERT EXISTS (SELECT 1 FROM public.service_report_drafts WHERE report_id = current_setting('t.inf')::uuid AND holder = 'tecnico'
+                    AND return_reason = 'Falta la foto final del laminado'),
+         'T13 el borrador no volvió al técnico con el motivo';
+  ASSERT (SELECT count(*) FROM public.notifications) = current_setting('t.avisos_t13')::bigint + 1
+     AND EXISTS (SELECT 1 FROM public.notifications WHERE user_id = current_setting('t.tec_user')::uuid AND kind = 'sistema'
+                    AND title = 'Informe devuelto por el coordinador'
+                    AND body = 'PE-0001-26/A-INF-87-001 · Versión 3 · Falta la foto final del laminado'),
+         'T13 el técnico no recibió (solo) el aviso «Informe devuelto por el coordinador» con el motivo';
+  -- doble clic: la segunda vez la versión ya no está en revisión
+  r := pg_temp.error_de('planner_palas@vindgroup.test',
+                        format('SELECT public.review_repair_report(%L::uuid, 3::smallint, false, %L)', current_setting('t.inf'), 'Otro motivo bastante largo'));
+  ASSERT r = 'P0001 La versión ya no está en revisión', format('T13 segunda devolución («%s»)', r);
+END $$;
+
+-- T14 el técnico envía la versión 4; el coordinador la aprueba (pasa a Calidad, con su nombre) --------------------------------
+SELECT pg_temp.como('repairer@vindgroup.test');
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN
+  ASSERT public.submit_repair_report(current_setting('t.inf')::uuid) = 4, 'T14 el envío del técnico no devolvió la versión 4';
+END $$;
+RESET ROLE;
+SELECT set_config('t.avisos_t14', (SELECT count(*)::text FROM public.notifications), true);
+SELECT pg_temp.como('coord_palas@vindgroup.test');
+SET LOCAL ROLE authenticated;
+SELECT public.review_repair_report(current_setting('t.inf')::uuid, 4::smallint, true, NULL);
+RESET ROLE;
+DO $$
+DECLARE r text;
+BEGIN
+  ASSERT EXISTS (SELECT 1 FROM public.service_report_versions WHERE report_id = current_setting('t.inf')::uuid AND version_no = 4
+                    AND status = 'ENVIADO_A_CALIDAD' AND created_by = current_setting('t.tec_user')::uuid
+                    AND coordinator_approved_by = current_setting('t.coord_user')::uuid AND coordinator_approved_at IS NOT NULL
+                    AND coordinator_name = current_setting('t.coord_nombre') AND released_at IS NULL),
+         'T14 la versión 4 no quedó ENVIADO_A_CALIDAD con la aprobación y el nombre del coordinador';
+  ASSERT EXISTS (SELECT 1 FROM public.audit_logs WHERE table_name = 'public.service_report_versions' AND action = 'UPDATE'
+                    AND new_data ->> 'report_id' = current_setting('t.inf') AND new_data ->> 'version_no' = '4'
+                    AND new_data ->> 'status' = 'REVISION_COORDINADOR'),
+         'T14 la aprobación no pasó por REVISION_COORDINADOR';
+  ASSERT (SELECT count(*) FROM public.notifications) = current_setting('t.avisos_t14')::bigint + (SELECT count(*) FROM pg_temp.calidad())
+     AND NOT EXISTS (SELECT 1 FROM pg_temp.calidad() q(user_id)
+                      WHERE NOT EXISTS (SELECT 1 FROM public.notifications n WHERE n.user_id = q.user_id AND n.kind = 'sistema'
+                                           AND n.title = 'Informe de reparación por aceptar'
+                                           AND n.body = 'PE-0001-26/A-INF-87-001 · Versión 4')),
+         'T14 Calidad (quality:write) no recibió (solo) el aviso «Informe de reparación por aceptar»';
+  r := pg_temp.error_de('coord_palas@vindgroup.test',
+                        format('SELECT public.review_repair_report(%L::uuid, 4::smallint, true, NULL)', current_setting('t.inf')));
+  ASSERT r = 'P0001 La versión ya no está en revisión', format('T14 el coordinador aprobó dos veces («%s»)', r);
+  -- el coordinador no hace el paso de Calidad: para él la versión ya no está en revisión
+  r := pg_temp.error_de('coord_palas@vindgroup.test',
+                        format('SELECT public.review_repair_report(%L::uuid, 4::smallint, false, %L)', current_setting('t.inf'), 'Motivo suficientemente largo'));
+  ASSERT r = 'P0001 La versión ya no está en revisión', format('T14 el coordinador hizo el paso de Calidad («%s»)', r);
+  ASSERT (SELECT status FROM public.service_report_versions WHERE report_id = current_setting('t.inf')::uuid AND version_no = 4) = 'ENVIADO_A_CALIDAD'
+     AND NOT EXISTS (SELECT 1 FROM public.service_report_observations WHERE report_id = current_setting('t.inf')::uuid AND version_no = 4),
+         'T14 un intento del coordinador cambió la versión 4';
+  -- el cliente todavía no ve nada
+  ASSERT pg_temp.cuantas('client@vindgroup.test', current_setting('t.q_versiones')) = 0
+     AND pg_temp.cuantas('client@vindgroup.test', current_setting('t.q_informe')) = 0
+     AND pg_temp.cuantas('client@vindgroup.test', current_setting('t.q_liberados')) = 0
+     AND pg_temp.cuantas('client@vindgroup.test', current_setting('t.q_fotos')) = 0,
+         'T14 el cliente ve el informe, el daño o las fotos antes de que Calidad acepte';
+END $$;
+
+-- T15 nadie cambia a mano una versión del informe de reparación (estado ni columnas), ni el informe ---------------------------
+DO $$
+DECLARE caso record; cuenta text; r text;
+BEGIN
+  FOREACH cuenta IN ARRAY ARRAY['coord_palas@vindgroup.test', 'quality@vindgroup.test', 'repairer@vindgroup.test'] LOOP
+    FOR caso IN SELECT * FROM (VALUES
+        ('pasar a REVISION_CALIDAD', format('UPDATE public.service_report_versions SET status = ''REVISION_CALIDAD'' WHERE report_id = %L AND version_no = 4',
+                                            current_setting('t.inf'))),
+        ('aceptar',                  format('UPDATE public.service_report_versions SET status = ''ACEPTADO'', released_at = now() WHERE report_id = %L AND version_no = 4',
+                                            current_setting('t.inf'))),
+        ('rechazar',                 format('UPDATE public.service_report_versions SET status = ''RECHAZADO'' WHERE report_id = %L AND version_no = 4',
+                                            current_setting('t.inf'))),
+        ('cambiar el nombre',        format('UPDATE public.service_report_versions SET coordinator_name = ''Otro'' WHERE report_id = %L AND version_no = 4',
+                                            current_setting('t.inf'))),
+        ('cambiar el folio',         format('UPDATE public.service_reports SET folio = ''PE-0001-26/A-OTRO'' WHERE id = %L', current_setting('t.inf'))),
+        ('cambiar el daño',          format('UPDATE public.service_reports SET repair_damage_id = %L WHERE id = %L', current_setting('t.d2'), current_setting('t.inf')))
+      ) AS x(nombre, sentencia)
+    LOOP
+      r := pg_temp.filas_de(cuenta, caso.sentencia);
+      ASSERT r = '0 filas' OR r LIKE '42501 %', format('T15 %s pudo %s directo («%s»)', cuenta, caso.nombre, r);
+    END LOOP;
+  END LOOP;
+  ASSERT EXISTS (SELECT 1 FROM public.service_report_versions WHERE report_id = current_setting('t.inf')::uuid AND version_no = 4
+                    AND status = 'ENVIADO_A_CALIDAD' AND coordinator_name = current_setting('t.coord_nombre') AND released_at IS NULL),
+         'T15 un UPDATE directo cambió la versión 4';
+  ASSERT EXISTS (SELECT 1 FROM public.service_reports WHERE id = current_setting('t.inf')::uuid AND folio = 'PE-0001-26/A-INF-87-001'
+                    AND repair_damage_id = current_setting('t.d1')::uuid),
+         'T15 un UPDATE directo cambió el informe';
+END $$;
+
+-- T16 Calidad devuelve la versión 4: el borrador pasa al coordinador con el motivo y aviso ------------------------------------
+SELECT set_config('t.avisos_t16', (SELECT count(*)::text FROM public.notifications), true);
+DO $$
+DECLARE r text;
+BEGIN
+  r := pg_temp.error_de('quality@vindgroup.test',
+                        format('SELECT public.review_repair_report(%L::uuid, 4::smallint, false, %L)', current_setting('t.inf'), '  nueve    '));
+  ASSERT r = 'P0001 El motivo debe tener al menos 10 caracteres', format('T16 motivo corto de Calidad («%s»)', r);
+END $$;
+SELECT pg_temp.como('quality@vindgroup.test');
+SET LOCAL ROLE authenticated;
+SELECT public.review_repair_report(current_setting('t.inf')::uuid, 4::smallint, false, 'La foto final no muestra el borde de ataque');
+RESET ROLE;
+DO $$
+DECLARE r text;
+BEGIN
+  ASSERT EXISTS (SELECT 1 FROM public.service_report_versions WHERE report_id = current_setting('t.inf')::uuid AND version_no = 4
+                    AND status = 'RECHAZADO' AND released_at IS NULL AND coordinator_approved_by = current_setting('t.coord_user')::uuid),
+         'T16 la versión 4 no quedó RECHAZADO';
+  ASSERT EXISTS (SELECT 1 FROM public.audit_logs WHERE table_name = 'public.service_report_versions' AND action = 'UPDATE'
+                    AND new_data ->> 'report_id' = current_setting('t.inf') AND new_data ->> 'version_no' = '4'
+                    AND new_data ->> 'status' = 'REVISION_CALIDAD'),
+         'T16 la devolución no pasó por REVISION_CALIDAD';
+  ASSERT EXISTS (SELECT 1 FROM public.service_report_observations WHERE report_id = current_setting('t.inf')::uuid AND version_no = 4
+                    AND comment = 'La foto final no muestra el borde de ataque' AND raised_by = current_setting('t.quality_user')::uuid),
+         'T16 no quedó la observación de Calidad';
+  ASSERT EXISTS (SELECT 1 FROM public.service_report_drafts WHERE report_id = current_setting('t.inf')::uuid AND holder = 'coordinador'
+                    AND return_reason = 'La foto final no muestra el borde de ataque'),
+         'T16 el borrador no pasó al coordinador con el motivo';
+  -- el coordinador del proyecto (también su planner y quien aprobó): un solo aviso
+  ASSERT (SELECT count(*) FROM public.notifications) = current_setting('t.avisos_t16')::bigint + 1
+     AND EXISTS (SELECT 1 FROM public.notifications WHERE user_id = current_setting('t.coord_user')::uuid AND kind = 'sistema'
+                    AND title = 'Informe devuelto por Calidad'
+                    AND body = 'PE-0001-26/A-INF-87-001 · Versión 4 · La foto final no muestra el borde de ataque'),
+         'T16 el coordinador no recibió (solo) el aviso «Informe devuelto por Calidad»';
+  r := pg_temp.error_de('repairer@vindgroup.test',
+                        format('SELECT public.save_repair_report_draft(%L::uuid, %L::jsonb)', current_setting('t.inf'), current_setting('t.c_coord')));
+  ASSERT r = '42501 El informe no está en tus manos', format('T16 el técnico guardó el borrador del coordinador («%s»)', r);
+  r := pg_temp.error_de('quality@vindgroup.test',
+                        format('SELECT public.review_repair_report(%L::uuid, 4::smallint, true, NULL)', current_setting('t.inf')));
+  ASSERT r = 'P0001 La versión ya no está en revisión', format('T16 Calidad aceptó lo que devolvió («%s»)', r);
+END $$;
+
+-- T17 el coordinador con el borrador: un proceso nuevo (CL) se agrega al guardar; lo regresa al técnico; ciclo hasta reenviar ---
+INSERT INTO public.process_runs (id, damage_id, process_id, collaborator_id, status, params, submitted_at)
+VALUES ('87870000-0000-4000-8000-0000000000e9', current_setting('t.d1')::uuid, (SELECT id FROM public.repair_processes WHERE code = 'CL'),
+        current_setting('t.tec')::uuid, 'APROBADO', '{"temp_curado": 60}', timestamptz '2026-12-22 18:00+00');
+DO $$
+DECLARE r text; c jsonb;
+BEGIN
+  -- quitar un proceso que el borrador ya tenía no se puede; guardar sin el nuevo lo agrega y respeta lo del coordinador
+  r := pg_temp.error_de('coord_palas@vindgroup.test',
+                        format('SELECT public.save_repair_report_draft(%L::uuid, %L::jsonb)', current_setting('t.inf'),
+                               current_setting('t.c_coord')::jsonb #- '{processes,1}'));
+  ASSERT r = 'P0001 El borrador debe incluir todos los procesos del daño', format('T17 el coordinador quitó un proceso («%s»)', r);
+  r := pg_temp.error_de('coord_palas@vindgroup.test',
+                        format('SELECT public.save_repair_report_draft(%L::uuid, %L::jsonb)', current_setting('t.inf'),
+                               jsonb_set(current_setting('t.c_coord')::jsonb, '{processes,0,values,0,value}', '40')));
+  ASSERT r = 'sin error', format('T17 el coordinador no pudo guardar con un proceso nuevo en el daño («%s»)', r);
+  c := (SELECT content FROM public.service_report_drafts WHERE report_id = current_setting('t.inf')::uuid);
+  ASSERT (SELECT jsonb_agg(p ->> 'code' ORDER BY o) FROM jsonb_array_elements(c -> 'processes') WITH ORDINALITY x(p, o)) = '["EPDR", "EN", "RN", "CL"]'
+     AND c #> '{processes,0,values,0,value}' = '40'
+     AND c #> '{processes,3}' = (SELECT p FROM jsonb_array_elements(private.build_repair_report_content(current_setting('t.d1')::uuid) -> 'processes') p
+                                  WHERE p ->> 'code' = 'CL')
+     AND (c - 'processes') = (current_setting('t.c_coord')::jsonb - 'processes'),
+         format('T17 el borrador del coordinador no quedó con lo suyo más CL de campo: %s', c -> 'processes');
+  ASSERT (SELECT holder FROM public.service_report_drafts WHERE report_id = current_setting('t.inf')::uuid) = 'coordinador',
+         'T17 guardar cambió quién tiene el borrador';
+  -- regresarlo al técnico: solo quien lo tiene, con motivo
+  r := pg_temp.error_de('repairer@vindgroup.test',
+                        format('SELECT public.return_repair_report_to_technician(%L::uuid, %L)', current_setting('t.inf'), 'Motivo suficientemente largo'));
+  ASSERT r = '42501 El informe no está en tus manos', format('T17 el técnico se regresó el borrador («%s»)', r);
+  r := pg_temp.error_de('quality@vindgroup.test',
+                        format('SELECT public.return_repair_report_to_technician(%L::uuid, %L)', current_setting('t.inf'), 'Motivo suficientemente largo'));
+  ASSERT r = '42501 El informe no está en tus manos', format('T17 Calidad regresó el borrador al técnico («%s»)', r);
+  r := pg_temp.error_de('coord_palas@vindgroup.test',
+                        format('SELECT public.return_repair_report_to_technician(%L::uuid, %L)', current_setting('t.inf'), 'corto'));
+  ASSERT r = 'P0001 El motivo debe tener al menos 10 caracteres', format('T17 regresar con motivo corto («%s»)', r);
+END $$;
+SELECT set_config('t.avisos_t17', (SELECT count(*)::text FROM public.notifications), true);
+SELECT pg_temp.como('coord_palas@vindgroup.test');
+SET LOCAL ROLE authenticated;
+SELECT public.return_repair_report_to_technician(current_setting('t.inf')::uuid, ' Agrega la medición del curado ');
+RESET ROLE;
+DO $$
+DECLARE r text;
+BEGIN
+  ASSERT EXISTS (SELECT 1 FROM public.service_report_drafts WHERE report_id = current_setting('t.inf')::uuid AND holder = 'tecnico'
+                    AND return_reason = 'Agrega la medición del curado'),
+         'T17 el borrador no pasó al técnico con el motivo';
+  ASSERT (SELECT count(*) FROM public.notifications) = current_setting('t.avisos_t17')::bigint + 1
+     AND EXISTS (SELECT 1 FROM public.notifications WHERE user_id = current_setting('t.tec_user')::uuid AND kind = 'sistema'
+                    AND title = 'Informe devuelto por el coordinador'
+                    AND body = 'PE-0001-26/A-INF-87-001 · Agrega la medición del curado'),
+         'T17 el técnico no recibió (solo) el aviso de la devolución del coordinador';
+  r := pg_temp.error_de('coord_palas@vindgroup.test',
+                        format('SELECT public.return_repair_report_to_technician(%L::uuid, %L)', current_setting('t.inf'), 'Motivo suficientemente largo'));
+  ASSERT r = '42501 El informe no está en tus manos', format('T17 el coordinador lo regresó dos veces («%s»)', r);
+END $$;
+-- el técnico envía la v5 (con CL); el coordinador la aprueba; Calidad la devuelve; el coordinador la reenvía: v6 directo a Calidad
+SELECT pg_temp.como('repairer@vindgroup.test');
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN
+  ASSERT public.submit_repair_report(current_setting('t.inf')::uuid) = 5, 'T17 el envío del técnico no devolvió la versión 5';
+END $$;
+RESET ROLE;
+SELECT pg_temp.como('coord_palas@vindgroup.test');
+SET LOCAL ROLE authenticated;
+SELECT public.review_repair_report(current_setting('t.inf')::uuid, 5::smallint, true, NULL);
+RESET ROLE;
+SELECT pg_temp.como('quality@vindgroup.test');
+SET LOCAL ROLE authenticated;
+SELECT public.review_repair_report(current_setting('t.inf')::uuid, 5::smallint, false, 'Falta el lote del consumible general');
+RESET ROLE;
+SELECT pg_temp.como('coord_palas@vindgroup.test');
+SET LOCAL ROLE authenticated;
+DO $$ BEGIN
+  ASSERT public.submit_repair_report(current_setting('t.inf')::uuid) = 6, 'T17 el reenvío del coordinador no devolvió la versión 6';
+END $$;
+RESET ROLE;
+DO $$ BEGIN
+  ASSERT (SELECT jsonb_agg(p ->> 'code' ORDER BY o) FROM jsonb_array_elements((SELECT snapshot FROM public.service_report_versions
+           WHERE report_id = current_setting('t.inf')::uuid AND version_no = 5) -> 'processes') WITH ORDINALITY x(p, o)) = '["EPDR", "EN", "RN", "CL"]',
+         'T17 la versión 5 no lleva CL';
+  ASSERT EXISTS (SELECT 1 FROM public.service_report_versions WHERE report_id = current_setting('t.inf')::uuid AND version_no = 5 AND status = 'RECHAZADO'
+                    AND coordinator_approved_by = current_setting('t.coord_user')::uuid)
+     AND EXISTS (SELECT 1 FROM public.service_report_versions WHERE report_id = current_setting('t.inf')::uuid AND version_no = 6
+                    AND status = 'ENVIADO_A_CALIDAD' AND created_by = current_setting('t.coord_user')::uuid
+                    AND coordinator_approved_by = current_setting('t.coord_user')::uuid),
+         'T17 la versión 5 no quedó RECHAZADO o la 6 no quedó ENVIADO_A_CALIDAD aprobada por el coordinador';
+  ASSERT (SELECT holder FROM public.service_report_drafts WHERE report_id = current_setting('t.inf')::uuid) = 'coordinador'
+     AND (SELECT return_reason FROM public.service_report_drafts WHERE report_id = current_setting('t.inf')::uuid) IS NULL,
+         'T17 tras el reenvío del coordinador el borrador no quedó de su lado y sin motivo';
+END $$;
+
+-- T18 quien aprobó como coordinador no acepta, aunque también tenga quality:write ----------------------------------------------
+INSERT INTO public.user_roles (user_id, role_key) VALUES (current_setting('t.coord_user')::uuid, 'quality');
+DO $$
+DECLARE r text;
+BEGIN
+  r := pg_temp.error_de('coord_palas@vindgroup.test',
+                        format('SELECT public.review_repair_report(%L::uuid, 6::smallint, true, NULL)', current_setting('t.inf')));
+  ASSERT r = 'P0001 Quien acepta no puede ser quien aprobó como coordinador', format('T18 el coordinador aceptó lo que aprobó («%s»)', r);
+  ASSERT (SELECT status FROM public.service_report_versions WHERE report_id = current_setting('t.inf')::uuid AND version_no = 6) = 'ENVIADO_A_CALIDAD',
+         'T18 la versión 6 cambió';
+END $$;
+DELETE FROM public.user_roles WHERE user_id = current_setting('t.coord_user')::uuid AND role_key = 'quality';
+
+-- T19 Calidad acepta la versión 6: ACEPTADO, firma calidad única, daño liberado, avisos al técnico y al cliente ------------------
+SELECT set_config('t.avisos_t19', (SELECT count(*)::text FROM public.notifications), true);
+SELECT pg_temp.como('quality@vindgroup.test');
+SET LOCAL ROLE authenticated;
+SELECT public.review_repair_report(current_setting('t.inf')::uuid, 6::smallint, true, NULL);
+RESET ROLE;
+DO $$
+DECLARE caso record; r text;
+BEGIN
+  ASSERT EXISTS (SELECT 1 FROM public.service_report_versions WHERE report_id = current_setting('t.inf')::uuid AND version_no = 6
+                    AND status = 'ACEPTADO' AND released_by = current_setting('t.quality_user')::uuid AND released_at IS NOT NULL
+                    AND client_signed_at IS NULL),
+         'T19 la versión 6 no quedó ACEPTADO, liberada por quality@';
+  ASSERT EXISTS (SELECT 1 FROM public.audit_logs WHERE table_name = 'public.service_report_versions' AND action = 'UPDATE'
+                    AND new_data ->> 'report_id' = current_setting('t.inf') AND new_data ->> 'version_no' = '6'
+                    AND new_data ->> 'status' = 'REVISION_CALIDAD'),
+         'T19 la aceptación no pasó por REVISION_CALIDAD';
+  ASSERT (SELECT count(*) FROM public.repair_damage_signoffs WHERE damage_id = current_setting('t.d1')::uuid AND signer_role = 'calidad') = 1
+     AND EXISTS (SELECT 1 FROM public.repair_damage_signoffs WHERE damage_id = current_setting('t.d1')::uuid AND signer_role = 'calidad'
+                    AND signed_by = current_setting('t.quality_user')::uuid AND legacy_signer_id = current_setting('t.quality_user')),
+         'T19 no quedó una sola firma calidad de quality@';
+  ASSERT private.repair_released(current_setting('t.d1')::uuid), 'T19 el daño no quedó liberado';
+  ASSERT (SELECT count(*) FROM public.notifications) = current_setting('t.avisos_t19')::bigint + 2
+     AND EXISTS (SELECT 1 FROM public.notifications WHERE user_id = current_setting('t.tec_user')::uuid AND kind = 'sistema'
+                    AND title = 'Informe de reparación disponible' AND body = 'PE-0001-26/A-INF-87-001 · Versión 6')
+     AND EXISTS (SELECT 1 FROM public.notifications WHERE user_id = current_setting('t.cliente_user')::uuid AND kind = 'sistema'
+                    AND title = 'Informe de reparación disponible' AND body = 'PE-0001-26/A-INF-87-001 · Versión 6'),
+         'T19 el técnico y el cliente no recibieron (solo) el aviso «Informe de reparación disponible»';
+  -- doble clic: una sola aceptación y una sola firma
+  r := pg_temp.error_de('quality@vindgroup.test',
+                        format('SELECT public.review_repair_report(%L::uuid, 6::smallint, true, NULL)', current_setting('t.inf')));
+  ASSERT r = 'P0001 La versión ya no está en revisión', format('T19 segunda aceptación («%s»)', r);
+  ASSERT (SELECT count(*) FROM public.repair_damage_signoffs WHERE damage_id = current_setting('t.d1')::uuid AND signer_role = 'calidad') = 1,
+         'T19 dos aceptaciones dejaron dos firmas';
+  -- aceptado: ya nadie tiene el borrador
+  FOR caso IN SELECT * FROM (VALUES ('repairer@vindgroup.test'), ('coord_palas@vindgroup.test')) AS x(cuenta) LOOP
+    r := pg_temp.error_de(caso.cuenta, format('SELECT public.submit_repair_report(%L::uuid)', current_setting('t.inf')));
+    ASSERT r = '42501 El informe no está en tus manos', format('T19 %s envió un informe aceptado («%s»)', caso.cuenta, r);
+  END LOOP;
+END $$;
+
+-- T20 qué ve el cliente: su versión aceptada y sus fotos; nada de observaciones ni borradores; el de otra empresa, nada ----------
+DO $$
+DECLARE n bigint; v jsonb;
+BEGIN
+  ASSERT pg_temp.cuantas('client@vindgroup.test', current_setting('t.q_versiones')) = 1, 'T20 el cliente no ve solo la versión aceptada';
+  PERFORM pg_temp.como('client@vindgroup.test');
+  SET LOCAL ROLE authenticated;
+  v := (SELECT snapshot FROM public.service_report_versions WHERE report_id = current_setting('t.inf')::uuid AND version_no = 6);
+  RESET ROLE;
+  ASSERT v = (SELECT snapshot FROM public.service_report_versions WHERE report_id = current_setting('t.inf')::uuid AND version_no = 6),
+         'T20 el cliente no lee la foto fija de la versión aceptada';
+  ASSERT pg_temp.cuantas('client@vindgroup.test', current_setting('t.q_informe')) = 1, 'T20 el cliente no ve el informe';
+  ASSERT pg_temp.cuantas('client@vindgroup.test', current_setting('t.q_liberados')) = 1, 'T20 el cliente no ve el daño liberado';
+  ASSERT pg_temp.cuantas('client@vindgroup.test', current_setting('t.q_observaciones')) = 0, 'T20 el cliente lee observaciones';
+  ASSERT pg_temp.cuantas('client@vindgroup.test', current_setting('t.q_borrador')) = 0, 'T20 el cliente lee el borrador';
+  PERFORM pg_temp.como('client@vindgroup.test');
+  SET LOCAL ROLE authenticated;
+  n := (SELECT count(*) FROM storage.objects WHERE bucket_id = 'field-photos' AND name = current_setting('t.ruta_f2'));
+  v := (SELECT jsonb_agg(name ORDER BY name) FROM storage.objects WHERE bucket_id = 'field-photos' AND name LIKE 'prueba-87/%');
+  RESET ROLE;
+  ASSERT n = 1 AND v = jsonb_build_array(current_setting('t.ruta_f2')),
+         format('T20 el cliente no ve solo la foto que lleva la versión aceptada: %s', v);
+  FOR v IN SELECT to_jsonb(x) FROM unnest(ARRAY['q_versiones', 'q_informe', 'q_liberados', 'q_observaciones', 'q_borrador', 'q_fotos']) x LOOP
+    n := pg_temp.cuantas('cliente01@cliente.test', current_setting('t.' || (v #>> '{}')));
+    ASSERT n = 0, format('T20 el cliente de otra empresa ve %s filas de %s', n, v #>> '{}');
+  END LOOP;
+END $$;
+
+-- T21 el cliente firma una vez; nadie más firma ---------------------------------------------------------------------------------
+DO $$
+DECLARE caso record; r text;
+BEGIN
+  FOR caso IN SELECT * FROM (VALUES
+      ('cliente de otra empresa', 'cliente01@cliente.test', 6, '42501 Solo el cliente del proyecto firma el informe'),
+      ('coordinador',             'coord_palas@vindgroup.test', 6, '42501 Solo el cliente del proyecto firma el informe'),
+      ('Calidad',                 'quality@vindgroup.test', 6, '42501 Solo el cliente del proyecto firma el informe'),
+      ('versión rechazada',       'client@vindgroup.test', 5, 'P0001 El cliente firma solo lo liberado'),
+      ('versión inexistente',     'client@vindgroup.test', 9, 'P0001 El cliente firma solo lo liberado')
+    ) AS x(nombre, cuenta, version, esperado)
+  LOOP
+    r := pg_temp.error_de(caso.cuenta, format('SELECT public.sign_repair_report(%L::uuid, %s::smallint)', current_setting('t.inf'), caso.version));
+    ASSERT r = caso.esperado, format('T21 (%s) se esperaba «%s» y fue «%s»', caso.nombre, caso.esperado, r);
+  END LOOP;
+  r := pg_temp.error_de('client@vindgroup.test', 'SELECT public.sign_repair_report(''87870000-0000-4000-8000-0000000000ff''::uuid, 1::smallint)');
+  ASSERT r = '42501 Solo el cliente del proyecto firma el informe', format('T21 informe inexistente («%s»)', r);
+  ASSERT (SELECT client_signed_at FROM public.service_report_versions WHERE report_id = current_setting('t.inf')::uuid AND version_no = 6) IS NULL,
+         'T21 un intento rechazado firmó';
+END $$;
+SELECT pg_temp.como('client@vindgroup.test');
+SET LOCAL ROLE authenticated;
+SELECT public.sign_repair_report(current_setting('t.inf')::uuid, 6::smallint);
+RESET ROLE;
+DO $$
+DECLARE r text;
+BEGIN
+  ASSERT EXISTS (SELECT 1 FROM public.service_report_versions WHERE report_id = current_setting('t.inf')::uuid AND version_no = 6
+                    AND status = 'ACEPTADO' AND client_signed_by = current_setting('t.cliente_user')::uuid AND client_signed_at IS NOT NULL
+                    AND client_signer_name = (SELECT name FROM public.company_contacts WHERE user_id = current_setting('t.cliente_user')::uuid)
+                    AND client_signature_file_id IS NULL),
+         'T21 la firma electrónica no quedó (quién, cuándo y el nombre del contacto, sin archivo)';
+  r := pg_temp.error_de('client@vindgroup.test', format('SELECT public.sign_repair_report(%L::uuid, 6::smallint)', current_setting('t.inf')));
+  ASSERT r = 'P0001 Esta versión ya está firmada', format('T21 segunda firma («%s»)', r);
+END $$;
+
+-- T22 los informes de reparación no se escriben directo; los de inspección siguen igual ---------------------------------------
+DO $$
+DECLARE r text;
+BEGIN
+  r := pg_temp.error_de('quality@vindgroup.test',
+                        format('INSERT INTO public.service_reports (repair_damage_id, report_type, folio) VALUES (%L, ''reparacion'', ''PE-0001-26/A-CUALQUIERA'')',
+                               current_setting('t.d2')));
+  ASSERT r LIKE '42501 %', format('T22 Calidad insertó un informe de reparación a mano («%s»)', r);
+  r := pg_temp.error_de('repairer@vindgroup.test',
+                        format('INSERT INTO public.service_reports (repair_damage_id, report_type, folio) VALUES (%L, ''reparacion'', ''PE-0001-26/A-CUALQUIERA'')',
+                               current_setting('t.d2')));
+  ASSERT r LIKE '42501 %', format('T22 el técnico insertó un informe de reparación a mano («%s»)', r);
+  ASSERT NOT EXISTS (SELECT 1 FROM public.service_reports WHERE repair_damage_id = current_setting('t.d2')::uuid OR folio = 'PE-0001-26/A-CUALQUIERA'),
+         'T22 quedó un informe de reparación insertado a mano';
+  r := pg_temp.error_de('quality@vindgroup.test',
+                        format('INSERT INTO public.service_reports (project_id, report_type, folio) VALUES (%L, ''inspeccion'', ''INSP-87-001'')',
+                               current_setting('t.p1')));
+  ASSERT r = 'sin error', format('T22 Calidad ya no inserta un informe de inspección («%s»)', r);
+  r := pg_temp.filas_de('quality@vindgroup.test', 'UPDATE public.service_reports SET due_on = date ''2027-01-15'' WHERE folio = ''INSP-87-001''');
+  ASSERT r = '1 filas', format('T22 Calidad ya no cambia un informe de inspección («%s»)', r);
+END $$;
+
+-- T23 quién lee las versiones de reparación: coordinador/planner solo de daños que ve; Calidad todas -------------------------------
+-- D5 (PE-0004-26, MANTENIMIENTO, del T12): el técnico envía su versión 1
+SELECT set_config('t.inf5', (SELECT id::text FROM public.service_reports WHERE repair_damage_id = current_setting('t.d5')::uuid), true);
+SELECT pg_temp.como('repairer@vindgroup.test');
+SET LOCAL ROLE authenticated;
+SELECT public.submit_repair_report(current_setting('t.inf5')::uuid);
+RESET ROLE;
+DO $$
+DECLARE caso record; n bigint; q text := format('SELECT 1 FROM public.service_report_versions WHERE report_id = %L', current_setting('t.inf5'));
+        vis boolean;
+BEGIN
+  -- planner_palas@ (alcance por línea PALAS; tiene projects:write = registro «proyectos») no ve D5; coord_palas@ (sin regla de
+  -- alcance) sí
+  FOR caso IN SELECT * FROM (VALUES ('coord_palas@vindgroup.test', true), ('planner_palas@vindgroup.test', false)) AS x(cuenta, esperado) LOOP
+    PERFORM pg_temp.como(caso.cuenta);
+    SET LOCAL ROLE authenticated;
+    vis := current_setting('t.d5')::uuid IN (SELECT private.visible_damage_ids());
+    RESET ROLE;
+    ASSERT vis = caso.esperado, format('datos: %s %s D5 (PE-0004-26)', caso.cuenta, CASE WHEN vis THEN 've' ELSE 'no ve' END);
+  END LOOP;
+  PERFORM pg_temp.como('planner_palas@vindgroup.test');
+  ASSERT private.can_access_registry('proyectos'), 'datos: planner_palas@ ya no tiene el registro «proyectos» (projects:write)';
+  FOR caso IN SELECT * FROM (VALUES ('coord_palas@vindgroup.test', 1), ('planner_palas@vindgroup.test', 0), ('quality@vindgroup.test', 1),
+                                    ('ti_dev@vindgroup.test', 1), ('repairer@vindgroup.test', 1), ('client@vindgroup.test', 0)) AS x(cuenta, esperado)
+  LOOP
+    n := pg_temp.cuantas(caso.cuenta, q);
+    ASSERT n = caso.esperado, format('T23 %s lee %s versiones de D5 (se esperaba %s)', caso.cuenta, n, caso.esperado);
+  END LOOP;
+  -- del daño que sí ven, todas
+  ASSERT pg_temp.cuantas('coord_palas@vindgroup.test', current_setting('t.q_versiones')) = 6
+     AND pg_temp.cuantas('planner_palas@vindgroup.test', current_setting('t.q_versiones')) = 6,
+         'T23 el coordinador o el planner no leen las versiones del daño que ven';
+END $$;
+
+-- T24 permisos de las funciones de la parte 2; release_repair_damage ya no es de authenticated ---------------------------------
+DO $$
+DECLARE f text; r text;
+BEGIN
+  FOREACH f IN ARRAY ARRAY['public.review_repair_report(uuid, smallint, boolean, text)', 'public.return_repair_report_to_technician(uuid, text)',
+                           'public.sign_repair_report(uuid, smallint)']
+  LOOP
+    ASSERT has_function_privilege('authenticated', f, 'EXECUTE'), format('T24 authenticated no ejecuta %s', f);
+    ASSERT NOT has_function_privilege('anon', f, 'EXECUTE'), format('T24 anon ejecuta %s', f);
+    ASSERT (SELECT prosecdef FROM pg_proc WHERE oid = f::regprocedure), format('T24 %s no es SECURITY DEFINER', f);
+    ASSERT (SELECT proconfig FROM pg_proc WHERE oid = f::regprocedure) = ARRAY['search_path=""'], format('T24 %s sin search_path vacío', f);
+  END LOOP;
+  ASSERT NOT has_function_privilege('authenticated', 'public.release_repair_damage(uuid)', 'EXECUTE')
+     AND NOT has_function_privilege('anon', 'public.release_repair_damage(uuid)', 'EXECUTE'),
+         'T24 una cuenta ejecuta release_repair_damage';
+  r := pg_temp.error_de('quality@vindgroup.test', format('SELECT public.release_repair_damage(%L::uuid)', current_setting('t.d2')));
+  ASSERT r LIKE '42501 permission denied%', format('T24 quality@ llamó release_repair_damage («%s»)', r);
+  ASSERT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'storage' AND tablename = 'objects' AND policyname = 'field_photos_client_report_select'),
+         'T24 falta la política de fotos del cliente';
+END $$;
+
+SELECT 'OK: todas las pruebas de cal_07 (borrador, foto fija, revisión, aceptación y firma del informe PRO-002) pasaron' AS resultado;
 
 ROLLBACK;

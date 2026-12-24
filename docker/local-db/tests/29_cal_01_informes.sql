@@ -96,13 +96,11 @@ SET LOCAL ROLE authenticated;
 DO $$
 DECLARE r uuid; dano uuid := current_setting('t.dano')::uuid; proy uuid := current_setting('t.proy')::uuid;
 BEGIN
-  INSERT INTO public.service_reports (repair_damage_id, report_type, folio) VALUES (dano, 'reparacion', 'PRUEBA-CAL-001');
-  BEGIN INSERT INTO public.service_reports (project_id, report_type, folio) VALUES (proy, 'reparacion', 'PRUEBA-CAL-002');
-    ASSERT false, 'T2 un informe de reparación sin daño';
-  EXCEPTION WHEN check_violation THEN NULL; END;
-  BEGIN INSERT INTO public.service_reports (repair_damage_id, report_type, folio) VALUES (dano, 'reparacion', 'PRUEBA-CAL-003');
-    ASSERT false, 'T2 dos informes del mismo daño';
-  EXCEPTION WHEN unique_violation THEN NULL; END;
+  -- cal_07 (tarea 3): un informe de reparación ya no se inserta a mano (lo crea start_repair_report; prueba 87). Las reglas de
+  -- la tabla (sin daño, dos del mismo daño) se prueban abajo como postgres.
+  BEGIN INSERT INTO public.service_reports (repair_damage_id, report_type, folio) VALUES (dano, 'reparacion', 'PRUEBA-CAL-001');
+    ASSERT false, 'T2 se insertó a mano un informe de reparación';
+  EXCEPTION WHEN insufficient_privilege THEN NULL; END;
   -- cal_07: la versión de un informe de reparación solo la crea submit_repair_report (con su foto fija; prueba 87). El circuito
   -- genérico de cal_01 se recorre con un informe de inspección del mismo proyecto.
   INSERT INTO public.service_reports (project_id, report_type, folio) VALUES (proy, 'inspeccion', 'PRUEBA-CAL-007') RETURNING id INTO r;
@@ -123,6 +121,18 @@ BEGIN
   INSERT INTO storage.objects (bucket_id, name) VALUES ('service-reports', r || '/1/informe.pdf');
 END $$;
 RESET ROLE;
+-- (como postgres, ver arriba) reglas de la tabla para los informes de reparación
+DO $$
+DECLARE dano uuid := current_setting('t.dano')::uuid; proy uuid := current_setting('t.proy')::uuid;
+BEGIN
+  INSERT INTO public.service_reports (repair_damage_id, report_type, folio) VALUES (dano, 'reparacion', 'PRUEBA-CAL-001');
+  BEGIN INSERT INTO public.service_reports (project_id, report_type, folio) VALUES (proy, 'reparacion', 'PRUEBA-CAL-002');
+    ASSERT false, 'T2 un informe de reparación sin daño';
+  EXCEPTION WHEN check_violation THEN NULL; END;
+  BEGIN INSERT INTO public.service_reports (repair_damage_id, report_type, folio) VALUES (dano, 'reparacion', 'PRUEBA-CAL-003');
+    ASSERT false, 'T2 dos informes del mismo daño';
+  EXCEPTION WHEN unique_violation THEN NULL; END;
+END $$;
 
 SELECT set_config('request.jwt.claims', '{"sub":"4ba6c96a-ad72-0eb6-f06d-d19dc62c93f6","email":"repairer@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;

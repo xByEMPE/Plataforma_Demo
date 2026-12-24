@@ -1,5 +1,5 @@
 -- cal_07_informe_pro002.sql  (parte 1 APLICADA en avances-norm-db el 2026-12-24, reaplicada con la corrección 1 de la revisión;
--- prueba 87 parte 1 en verde)
+-- parte 2 APLICADA el 2026-12-24; pruebas 87 (partes 1 y 2), 84 y 29 en verde)
 -- Etapa 3, parte 2 de Calidad: informe de reparación VND-F01-COP-OPE-PRO-002 (spec
 -- docs/superpowers/specs/2026-12-23-informe-reparacion-pro002-design.md; plan 2026-12-24-informe-reparacion-pro002, tareas 2 y 3).
 -- SOLO Docker (ensayo en avances-norm-db). Nunca se aplica en Supabase nube.
@@ -95,6 +95,9 @@
 --    existentes y activas (números) → «Hay herramientas que no existen o no están activas»; materiales existentes → «Hay
 --    materiales que no existen»; cantidades numéricas > 0 → «Las cantidades deben ser mayores que cero». No toca los datos de
 --    campo. (La unidad de un valor no se valida: la foto fija la toma del catálogo.)
+--    (tarea 3) Antes de validar, private.complete_repair_report_processes agrega con sus datos de campo los procesos del daño que
+--    ni lo enviado ni el borrador guardado conocen (aprobados después de armarlo): así quien lo tiene, también el coordinador (que
+--    no llama a start), puede guardar. Quitar un proceso que el borrador ya tenía sigue dando «…todos los procesos del daño».
 -- 8) public.submit_repair_report(p_report) → número de versión. Bloquea primero el daño (FOR SHARE: no se reabre mientras se
 --    congela) y luego el borrador (FOR UPDATE; dos envíos a la vez: una versión y un «El informe no está en tus manos»); mismo
 --    orden que start. Solo quien lo tiene; revalida el daño (las mismas reglas que start: si lo reabrieron no se envía).
@@ -102,7 +105,8 @@
 --    · el técnico → ENVIADO_A_REVISION; aviso «Informe de reparación por revisar» al coordinador y al planner del proyecto
 --      (projects_backoffice.coordinator_id / planner_id con cuenta; uno por persona).
 --    · el coordinador (tras una devolución de Calidad) → ENVIADO_A_CALIDAD con coordinator_approved_by/at y coordinator_name
---      (su nombre de colaborador o de personal); aviso «Informe de reparación por aceptar» a las cuentas con rol quality.
+--      (su nombre de colaborador o de personal); aviso «Informe de reparación por aceptar» a las cuentas con quality:write
+--      (tarea 3; antes, solo el rol quality).
 --    Cuerpo del aviso: «<folio> · Versión <N>» (el folio ya lleva el código del proyecto); sin liga (pantallas de la tarea 6).
 --    Limpia return_reason del borrador.
 --    guard_report_version (cal_01) es INVOKER y deja pasar a postgres: estas funciones validan todo por su cuenta.
@@ -111,7 +115,71 @@
 --    el cliente. Si no: 42501 «Sin permiso para ver este informe». No valida el estado del daño (eso lo hace el envío).
 -- Los constructores (4 y 5) no los ejecuta ninguna cuenta: leen todo sin RLS.
 --
--- Pruebas: docker/local-db/tests/87_cal_07_informe_pro002.sql
+-- ── Parte 2 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+-- Por qué: el circuito de cal_01 dejaba mover el estado de la versión con un PATCH (sin motivo, sin aviso, sin sellar al
+-- coordinador, sin firma calidad). En reparación cada paso lo da una función SECURITY DEFINER que valida permiso, estado y
+-- motivo, bloquea la fila (doble clic = un solo paso) y escribe todo junto. Máquina de estados de la versión (reparación):
+--   técnico envía ─→ ENVIADO_A_REVISION ─(coordinador aprueba)─→ [REVISION_COORDINADOR] ─→ ENVIADO_A_CALIDAD
+--                                       └(coordinador devuelve)→ [REVISION_COORDINADOR] ─→ RECHAZADO   (borrador → técnico)
+--   coordinador reenvía ─→ ENVIADO_A_CALIDAD (con su aprobación; parte 1)
+--   ENVIADO_A_CALIDAD ─(Calidad acepta)─→ [REVISION_CALIDAD] ─→ ACEPTADO (+ firma calidad del daño = liberado)
+--                     └(Calidad devuelve)→ [REVISION_CALIDAD] ─→ RECHAZADO   (borrador → coordinador)
+--   borrador del coordinador ─(return_repair_report_to_technician)→ borrador del técnico (sin versión nueva)
+--   ACEPTADO ─(sign_repair_report)→ ACEPTADO firmado (client_signed_*)
+--   Los estados entre corchetes son de paso: la misma acción los recorre (quedan en audit_logs).
+--
+-- 10) Ayudas: private.quality_writer_ids() (cuentas con quality:write por cualquiera de sus roles: los avisos a Calidad, también el
+--     de submit de la parte 1, van a ellas y no solo al rol quality); private.repair_report_person_name(cuenta) (nombre de
+--     colaborador o de personal); private.repair_report_technician_user(informe) (quien envió la última versión del lado del
+--     técnico; si no hay, el colaborador que finalizó el daño).
+-- 11) public.review_repair_report(p_report, p_version, p_approve, p_reason). Revisa la versión p_version:
+--     · ENVIADO_A_REVISION → paso del coordinador: coord_palas / planner_palas con el daño visible
+--       (private.is_repair_report_coordinator). Aprobar → ENVIADO_A_CALIDAD con coordinator_approved_by/at/name y aviso
+--       «Informe de reparación por aceptar» a Calidad. Devolver → RECHAZADO, observación con el motivo, borrador holder 'tecnico'
+--       con return_reason y aviso «Informe devuelto por el coordinador» al técnico.
+--     · ENVIADO_A_CALIDAD → paso de Calidad (quality:write). Aceptar → ACEPTADO con released_by/at, la firma 'calidad' del daño
+--       (si no existe; legacy_signer_id y signed_by = quien acepta) y aviso «Informe de reparación disponible» al técnico y a los
+--       clientes del proyecto (contactos activos de la empresa con cuenta de rol client). Devolver → RECHAZADO, observación,
+--       borrador holder 'coordinador' con return_reason y aviso «Informe devuelto por Calidad» al coordinador y al planner del
+--       proyecto y a quien aprobó la versión (uno por persona).
+--     Cuerpo de los avisos: «<folio> · Versión <N>» (y « · <motivo>» en las devoluciones).
+--     Orden de validación: sin permiso de ninguno de los dos pasos (o cliente, o informe inexistente) → 42501 «Sin permiso para
+--     revisar este informe»; versión inexistente o fuera de ENVIADO_A_REVISION / ENVIADO_A_CALIDAD → P0001 «La versión ya no está
+--     en revisión» (doble clic); Calidad sin rol de coordinador ante una versión ENVIADO_A_REVISION → 42501 «Sin permiso…» (no ha
+--     llegado a su paso); el coordinador sin quality:write ante una ENVIADO_A_CALIDAD → P0001 «La versión ya no está en revisión»
+--     (ya pasó por él: así responde el doble clic en Aprobar); devolver con motivo de menos de 10 caracteres (sin
+--     espacios a los lados; NULL en p_approve cuenta como devolver) → P0001 «El motivo debe tener al menos 10 caracteres»; aceptar
+--     quien aprobó esa versión como coordinador → P0001 «Quien acepta no puede ser quien aprobó como coordinador»; aceptar con el
+--     daño reabierto o archivado → los mensajes de start (assert_repair_report_ready); con observaciones abiertas en la versión →
+--     P0001 «Hay observaciones abiertas: no se acepta (RN-CAL-02)» (regla D3 de cal_01).
+--     Candados: daño FOR UPDATE (mismo orden que submit y que review_process_run al reabrir), versión FOR UPDATE, borrador.
+-- 12) public.return_repair_report_to_technician(p_report, p_reason): solo el coordinador/planner con el borrador en sus manos
+--     (holder 'coordinador' y private.holds_repair_report; si no, 42501 «El informe no está en tus manos»); motivo de 10+ →
+--     holder 'tecnico', return_reason y aviso «Informe devuelto por el coordinador» («<folio> · <motivo>»). No crea versión.
+-- 13) public.sign_repair_report(p_report, p_version): firma electrónica del cliente del proyecto (42501 «Solo el cliente del
+--     proyecto firma el informe»; también si el informe no es de reparación o no existe) sobre una versión ACEPTADO (P0001 «El
+--     cliente firma solo lo liberado»), una vez (P0001 «Esta versión ya está firmada»; FOR UPDATE). Sella client_signed_by/at y
+--     client_signer_name = nombre del contacto ligado (company_contacts.user_id, cal_01 D8) o el correo. Sin archivo: el CHECK
+--     de cal_01 (firma ⇔ archivo) se cambia por service_report_versions_client_signature_check, que deja firmar sin archivo solo
+--     una versión con foto fija. sign_service_report (cal_01, con archivo) no se toca.
+-- 14) private.can_read_report_of: en un informe de reparación, quien tiene repair_reviews:approve o el registro «proyectos» solo lo
+--     lee si ve el daño (private.visible_damage_ids()); quality:read lee todos; el equipo del proyecto y el cliente (lo aceptado)
+--     como antes. Aplica a service_reports, service_report_versions (la foto fija) y service_report_observations. Los informes
+--     de inspección y mantenimiento quedan como per_08.
+-- 15) Sin escrituras directas de reparación: service_reports_insert / _update ya no dejan crear, cambiar folio ni daño de un informe
+--     de reparación (lo crea start_repair_report); service_report_versions_update no deja ver esas versiones para cambiarlas
+--     (estado, columnas) y el guarda private.guard_repair_report_version lo frena también (42501 «El informe de reparación cambia
+--     solo con sus funciones»). Inspección y mantenimiento no cambian.
+-- 16) Storage: política field_photos_client_report_select en field-photos para el cliente: solo las rutas de
+--     private.client_report_photo_paths() = storage_path de las fotos que lista la foto fija de una versión ACEPTADO de un informe
+--     de reparación de sus proyectos (photos.storage_path es el nombre del objeto en el bucket).
+-- 17) public.release_repair_damage: REVOKE EXECUTE de authenticated. La firma calidad ya solo la escribe la aceptación (el botón
+--     «Liberar daño» de la parte 1 deja de funcionar; la tarea 7 lo quita). La prueba 84 la llama como postgres.
+-- Cambios de la parte 1 por la revisión de la tarea 2: save_repair_report_draft completa procesos nuevos (ver 7), submit avisa a
+-- quality:write (ver 8) y el guarda de la versión frena el UPDATE directo de authenticated (ver 2).
+--
+-- Pruebas: docker/local-db/tests/87_cal_07_informe_pro002.sql (parte 1: T1–T12; parte 2: T13–T24) y
+-- docker/local-db/tests/84_cal_05_revision_de_procesos.sql (liberar como postgres)
 
 BEGIN;
 
@@ -571,16 +639,49 @@ BEGIN
   END IF;
 END $$;
 
+-- (tarea 3) Procesos que ni lo enviado ni el borrador guardado conocen (se aprobaron después de armarlo): se agregan con sus datos
+-- de campo, en el orden del catálogo. Lo enviado no cambia; un proceso que el borrador guardado ya tenía y no viene sigue faltando
+-- (y la validación lo rechaza). Si no hay nada que agregar, o la forma no es la esperada, devuelve p_content tal cual.
+CREATE OR REPLACE FUNCTION private.complete_repair_report_processes(p_report uuid, p_content jsonb) RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO '' AS $$
+DECLARE
+  v_known jsonb;
+  v_new jsonb;
+BEGIN
+  IF jsonb_typeof(p_content) IS DISTINCT FROM 'object' OR jsonb_typeof(p_content -> 'processes') IS DISTINCT FROM 'array' THEN
+    RETURN p_content;
+  END IF;
+  SELECT (p_content -> 'processes') || private.json_array_or_empty(dr.content -> 'processes') INTO v_known
+    FROM public.service_report_drafts dr WHERE dr.report_id = p_report;
+  SELECT jsonb_agg(fp.e ORDER BY fp.o) INTO v_new
+    FROM jsonb_array_elements(private.build_repair_report_content(private.report_damage_id(p_report)) -> 'processes') WITH ORDINALITY fp(e, o)
+   WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(v_known, p_content -> 'processes')) y(p)
+                      WHERE CASE WHEN jsonb_typeof(y.p -> 'process_id') = 'number'
+                                 THEN (y.p ->> 'process_id')::numeric = (fp.e ->> 'process_id')::numeric ELSE false END);
+  IF v_new IS NULL THEN
+    RETURN p_content;
+  END IF;
+  RETURN jsonb_set(p_content, '{processes}', (
+    SELECT jsonb_agg(x.p ORDER BY coalesce((SELECT rp.sort_order FROM public.repair_processes rp
+                                             WHERE CASE WHEN jsonb_typeof(x.p -> 'process_id') = 'number'
+                                                        THEN rp.id::numeric = (x.p ->> 'process_id')::numeric ELSE false END),
+                                            2147483647), x.o)
+      FROM jsonb_array_elements((p_content -> 'processes') || v_new) WITH ORDINALITY x(p, o)));
+END $$;
+
 CREATE OR REPLACE FUNCTION public.save_repair_report_draft(p_report uuid, p_content jsonb) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $$
+DECLARE
+  v_content jsonb;
 BEGIN
   PERFORM 1 FROM public.service_report_drafts dr WHERE dr.report_id = p_report FOR UPDATE;
   IF NOT FOUND OR NOT private.holds_repair_report(p_report) THEN
     RAISE EXCEPTION 'El informe no está en tus manos' USING ERRCODE = '42501';
   END IF;
-  PERFORM private.assert_repair_report_content(private.report_damage_id(p_report), p_content);
+  v_content := private.complete_repair_report_processes(p_report, p_content);   -- (tarea 3) procesos nuevos del daño
+  PERFORM private.assert_repair_report_content(private.report_damage_id(p_report), v_content);
   UPDATE public.service_report_drafts
-     SET content = p_content, updated_by = (SELECT auth.uid()), updated_at = now()
+     SET content = v_content, updated_by = (SELECT auth.uid()), updated_at = now()
    WHERE report_id = p_report;
 END $$;
 
@@ -612,9 +713,7 @@ BEGIN
   ELSE
     INSERT INTO public.service_report_versions (report_id, version_no, status, created_by, snapshot, coordinator_approved_by,
                                                 coordinator_approved_at, coordinator_name)
-    VALUES (p_report, v_next, 'ENVIADO_A_CALIDAD', v_uid, v_snapshot, v_uid, now(),
-            coalesce((SELECT c.full_name FROM public.collaborators c WHERE c.user_id = v_uid),
-                     (SELECT s.full_name FROM public.staff_members s WHERE s.user_id = v_uid)));
+    VALUES (p_report, v_next, 'ENVIADO_A_CALIDAD', v_uid, v_snapshot, v_uid, now(), private.repair_report_person_name(v_uid));
   END IF;
 
   UPDATE public.service_report_drafts SET return_reason = NULL, updated_by = v_uid, updated_at = now() WHERE report_id = p_report;
@@ -626,8 +725,9 @@ BEGIN
                JOIN public.collaborators c ON c.id IN (p.coordinator_id, p.planner_id)
               WHERE p.id = private.damage_project_id(v_damage) AND c.user_id IS NOT NULL) u;
   ELSE
-    PERFORM private.notify_user(u.user_id, 'sistema', 'Informe de reparación por aceptar', v_body, NULL)
-       FROM (SELECT DISTINCT ur.user_id FROM public.user_roles ur WHERE ur.role_key = 'quality') u;
+    -- (tarea 3) Calidad = las cuentas con quality:write (private.quality_writer_ids, parte 2)
+    PERFORM private.notify_user(u.id, 'sistema', 'Informe de reparación por aceptar', v_body, NULL)
+       FROM private.quality_writer_ids() u(id);
   END IF;
   RETURN v_next;
 END $$;
@@ -654,6 +754,11 @@ BEGIN
   IF TG_OP = 'UPDATE' THEN
     IF NEW.snapshot IS DISTINCT FROM OLD.snapshot THEN
       RAISE EXCEPTION 'La foto fija de una versión no cambia' USING ERRCODE = '42501';
+    END IF;
+    -- (tarea 3) una cuenta no cambia a mano una versión de reparación: solo las funciones (dueño postgres). La política
+    -- service_report_versions_update ya no le deja ver esas filas; esto es la segunda barrera.
+    IF current_user = 'authenticated' AND private.report_damage_id(OLD.report_id) IS NOT NULL THEN
+      RAISE EXCEPTION 'El informe de reparación cambia solo con sus funciones' USING ERRCODE = '42501';
     END IF;
     RETURN NEW;
   END IF;
@@ -683,6 +788,7 @@ ALTER FUNCTION private.json_array_or_empty(jsonb) OWNER TO postgres;
 ALTER FUNCTION private.json_string_or_null(jsonb) OWNER TO postgres;
 ALTER FUNCTION private.is_iso_date(jsonb) OWNER TO postgres;
 ALTER FUNCTION private.repair_value_key_allowed(uuid, numeric, text) OWNER TO postgres;
+ALTER FUNCTION private.complete_repair_report_processes(uuid, jsonb) OWNER TO postgres;
 ALTER FUNCTION public.start_repair_report(uuid) OWNER TO postgres;
 ALTER FUNCTION public.save_repair_report_draft(uuid, jsonb) OWNER TO postgres;
 ALTER FUNCTION public.submit_repair_report(uuid) OWNER TO postgres;
@@ -692,7 +798,8 @@ ALTER FUNCTION public.preview_repair_report(uuid) OWNER TO postgres;
 REVOKE ALL ON FUNCTION private.report_damage_id(uuid), private.is_repair_report_coordinator(uuid), private.holds_repair_report(uuid),
   private.assert_repair_report_ready(uuid), private.assert_repair_report_content(uuid, jsonb), private.build_repair_report_content(uuid),
   private.build_repair_report_snapshot(uuid), private.guard_repair_report_version(), private.json_array_or_empty(jsonb),
-  private.json_string_or_null(jsonb), private.is_iso_date(jsonb), private.repair_value_key_allowed(uuid, numeric, text)
+  private.json_string_or_null(jsonb), private.is_iso_date(jsonb), private.repair_value_key_allowed(uuid, numeric, text),
+  private.complete_repair_report_processes(uuid, jsonb)
   FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION private.report_damage_id(uuid), private.is_repair_report_coordinator(uuid) TO authenticated;
 REVOKE ALL ON FUNCTION public.start_repair_report(uuid), public.save_repair_report_draft(uuid, jsonb), public.submit_repair_report(uuid),
@@ -749,6 +856,297 @@ END $$;
 
 -- ═══ Parte 2: revisión, devoluciones, aceptación y firma (tarea 3) ═══════════════════════════════════════════════════════════
 
+-- 10) Ayudas: quién es Calidad, el técnico del informe y el nombre de una persona --------------------------------------------------
+-- Calidad = las cuentas con quality:write por alguno de sus roles (quality, ti_dev, ti_lead hoy)
+CREATE OR REPLACE FUNCTION private.quality_writer_ids() RETURNS SETOF uuid
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $$
+  SELECT DISTINCT ur.user_id FROM public.user_roles ur JOIN public.role_permissions rp ON rp.role_key = ur.role_key
+   WHERE rp.module_code = 'quality' AND rp.action = 'write';
+$$;
+
+-- Nombre de colaborador o de personal de una cuenta
+CREATE OR REPLACE FUNCTION private.repair_report_person_name(p_user uuid) RETURNS text
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $$
+  SELECT coalesce((SELECT c.full_name FROM public.collaborators c WHERE c.user_id = p_user ORDER BY c.id LIMIT 1),
+                  (SELECT s.full_name FROM public.staff_members s WHERE s.user_id = p_user));
+$$;
+
+-- Cuenta del técnico del informe: quien envió la última versión del lado del técnico (la que no creó el coordinador que la
+-- aprobó); si no hay, el colaborador que finalizó el daño.
+CREATE OR REPLACE FUNCTION private.repair_report_technician_user(p_report uuid) RETURNS uuid
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $$
+  SELECT coalesce(
+    (SELECT v.created_by FROM public.service_report_versions v
+      WHERE v.report_id = p_report AND v.coordinator_approved_by IS DISTINCT FROM v.created_by
+      ORDER BY v.version_no DESC LIMIT 1),
+    (SELECT c.user_id FROM public.repair_damages d JOIN public.collaborators c ON c.id = d.finalized_by
+      WHERE d.id = private.report_damage_id(p_report)));
+$$;
+
+-- 11) Revisar una versión: paso del coordinador o de Calidad -----------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.review_repair_report(p_report uuid, p_version smallint, p_approve boolean, p_reason text)
+RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $$
+DECLARE
+  v_uid uuid := (SELECT auth.uid());
+  v_damage uuid := private.report_damage_id(p_report);
+  v_client boolean := (SELECT private.has_role('client'));
+  v_coord boolean;
+  v_quality boolean;
+  v_approve boolean := coalesce(p_approve, false);   -- NULL no aprueba: se trata como devolución (y exige motivo)
+  v_reason text := nullif(btrim(p_reason), '');
+  v_ver public.service_report_versions%ROWTYPE;
+  v_folio text;
+  v_body text;
+BEGIN
+  v_coord := v_damage IS NOT NULL AND NOT v_client AND private.is_repair_report_coordinator(v_damage);
+  v_quality := v_damage IS NOT NULL AND NOT v_client AND (SELECT private.has_permission('quality', 'write'));
+  IF NOT (v_coord OR v_quality) THEN
+    RAISE EXCEPTION 'Sin permiso para revisar este informe' USING ERRCODE = '42501';
+  END IF;
+
+  -- candados: el daño (como submit: nadie envía ni lo reabre mientras se decide), la versión y el borrador
+  PERFORM 1 FROM public.repair_damages d WHERE d.id = v_damage FOR UPDATE;
+  SELECT * INTO v_ver FROM public.service_report_versions v WHERE v.report_id = p_report AND v.version_no = p_version FOR UPDATE;
+  IF NOT FOUND OR v_ver.status NOT IN ('ENVIADO_A_REVISION', 'ENVIADO_A_CALIDAD') THEN
+    RAISE EXCEPTION 'La versión ya no está en revisión' USING ERRCODE = 'P0001';
+  END IF;
+  -- Calidad (sin rol de coordinador) ante una versión que no ha pasado por el coordinador: no es su paso. El coordinador (sin
+  -- quality:write) ante una versión que ya está en Calidad: para él ya no está en revisión (p. ej. el doble clic en Aprobar).
+  IF v_ver.status = 'ENVIADO_A_REVISION' AND NOT v_coord THEN
+    RAISE EXCEPTION 'Sin permiso para revisar este informe' USING ERRCODE = '42501';
+  END IF;
+  IF v_ver.status = 'ENVIADO_A_CALIDAD' AND NOT v_quality THEN
+    RAISE EXCEPTION 'La versión ya no está en revisión' USING ERRCODE = 'P0001';
+  END IF;
+  IF NOT v_approve AND coalesce(char_length(v_reason), 0) < 10 THEN
+    RAISE EXCEPTION 'El motivo debe tener al menos 10 caracteres' USING ERRCODE = 'P0001';
+  END IF;
+  IF v_ver.status = 'ENVIADO_A_CALIDAD' AND v_approve THEN
+    IF v_ver.coordinator_approved_by = v_uid THEN
+      RAISE EXCEPTION 'Quien acepta no puede ser quien aprobó como coordinador' USING ERRCODE = 'P0001';
+    END IF;
+    PERFORM private.assert_repair_report_ready(v_damage);   -- si reabrieron el daño, no se acepta
+    IF EXISTS (SELECT 1 FROM public.service_report_observations o
+                WHERE o.report_id = p_report AND o.version_no = p_version AND o.resolved_at IS NULL) THEN
+      RAISE EXCEPTION 'Hay observaciones abiertas: no se acepta (RN-CAL-02)' USING ERRCODE = 'P0001';
+    END IF;
+  END IF;
+  PERFORM 1 FROM public.service_report_drafts dr WHERE dr.report_id = p_report FOR UPDATE;
+
+  SELECT r.folio INTO v_folio FROM public.service_reports r WHERE r.id = p_report;
+  v_body := concat_ws(' · ', v_folio, 'Versión ' || p_version, CASE WHEN NOT v_approve THEN v_reason END);
+
+  IF v_ver.status = 'ENVIADO_A_REVISION' THEN
+    -- paso del coordinador: pasa por REVISION_COORDINADOR (queda en audit_logs)
+    UPDATE public.service_report_versions SET status = 'REVISION_COORDINADOR' WHERE report_id = p_report AND version_no = p_version;
+    IF v_approve THEN
+      UPDATE public.service_report_versions
+         SET status = 'ENVIADO_A_CALIDAD', coordinator_approved_by = v_uid, coordinator_approved_at = now(),
+             coordinator_name = private.repair_report_person_name(v_uid)
+       WHERE report_id = p_report AND version_no = p_version;
+      PERFORM private.notify_user(u.id, 'sistema', 'Informe de reparación por aceptar', v_body, NULL)
+         FROM private.quality_writer_ids() u(id);
+    ELSE
+      UPDATE public.service_report_versions SET status = 'RECHAZADO' WHERE report_id = p_report AND version_no = p_version;
+      INSERT INTO public.service_report_observations (report_id, version_no, comment, raised_by)
+      VALUES (p_report, p_version, v_reason, v_uid);
+      UPDATE public.service_report_drafts
+         SET holder = 'tecnico', return_reason = v_reason, updated_by = v_uid, updated_at = now()
+       WHERE report_id = p_report;
+      PERFORM private.notify_user(private.repair_report_technician_user(p_report), 'sistema', 'Informe devuelto por el coordinador',
+                                  v_body, NULL);
+    END IF;
+  ELSE
+    -- paso de Calidad: pasa por REVISION_CALIDAD
+    UPDATE public.service_report_versions SET status = 'REVISION_CALIDAD' WHERE report_id = p_report AND version_no = p_version;
+    IF v_approve THEN
+      UPDATE public.service_report_versions
+         SET status = 'ACEPTADO', released_at = now(),
+             -- la FK apunta a staff_members (como en review_process_run)
+             released_by = (SELECT s.user_id FROM public.staff_members s WHERE s.user_id = v_uid)
+       WHERE report_id = p_report AND version_no = p_version;
+      -- aceptar = liberar: la firma calidad del daño en la misma transacción (si ya estaba, se queda la que había)
+      INSERT INTO public.repair_damage_signoffs (damage_id, signer_role, legacy_signer_id, signed_by)
+      VALUES (v_damage, 'calidad', v_uid::text, v_uid)
+      ON CONFLICT (damage_id, signer_role) DO NOTHING;
+      PERFORM private.notify_user(u.id, 'sistema', 'Informe de reparación disponible', v_body, NULL)
+         FROM (SELECT private.repair_report_technician_user(p_report) AS id
+               UNION
+               SELECT cc.user_id FROM public.company_contacts cc
+                 JOIN public.projects_backoffice p ON p.client_id = cc.company_id
+                 JOIN public.user_roles ur ON ur.user_id = cc.user_id AND ur.role_key = 'client'
+                WHERE p.id = private.report_project_id(p_report) AND cc.is_active) u;
+    ELSE
+      UPDATE public.service_report_versions SET status = 'RECHAZADO' WHERE report_id = p_report AND version_no = p_version;
+      INSERT INTO public.service_report_observations (report_id, version_no, comment, raised_by)
+      VALUES (p_report, p_version, v_reason, v_uid);
+      UPDATE public.service_report_drafts
+         SET holder = 'coordinador', return_reason = v_reason, updated_by = v_uid, updated_at = now()
+       WHERE report_id = p_report;
+      PERFORM private.notify_user(u.id, 'sistema', 'Informe devuelto por Calidad', v_body, NULL)
+         FROM (SELECT c.user_id AS id FROM public.projects_backoffice p
+                 JOIN public.collaborators c ON c.id IN (p.coordinator_id, p.planner_id)
+                WHERE p.id = private.report_project_id(p_report) AND c.user_id IS NOT NULL
+               UNION
+               SELECT v_ver.coordinator_approved_by WHERE v_ver.coordinator_approved_by IS NOT NULL) u;
+    END IF;
+  END IF;
+END $$;
+
+-- 12) El coordinador regresa al técnico el borrador que tiene en sus manos --------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.return_repair_report_to_technician(p_report uuid, p_reason text) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $$
+DECLARE
+  v_uid uuid := (SELECT auth.uid());
+  v_reason text := nullif(btrim(p_reason), '');
+  v_holder text;
+BEGIN
+  PERFORM 1 FROM public.repair_damages d WHERE d.id = private.report_damage_id(p_report) FOR SHARE;
+  SELECT dr.holder INTO v_holder FROM public.service_report_drafts dr WHERE dr.report_id = p_report FOR UPDATE;
+  IF NOT FOUND OR v_holder IS DISTINCT FROM 'coordinador' OR NOT private.holds_repair_report(p_report) THEN
+    RAISE EXCEPTION 'El informe no está en tus manos' USING ERRCODE = '42501';
+  END IF;
+  IF coalesce(char_length(v_reason), 0) < 10 THEN
+    RAISE EXCEPTION 'El motivo debe tener al menos 10 caracteres' USING ERRCODE = 'P0001';
+  END IF;
+  UPDATE public.service_report_drafts
+     SET holder = 'tecnico', return_reason = v_reason, updated_by = v_uid, updated_at = now()
+   WHERE report_id = p_report;
+  PERFORM private.notify_user(private.repair_report_technician_user(p_report), 'sistema', 'Informe devuelto por el coordinador',
+                              concat_ws(' · ', (SELECT r.folio FROM public.service_reports r WHERE r.id = p_report), v_reason), NULL);
+END $$;
+
+-- 13) Firma electrónica del cliente -------------------------------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.sign_repair_report(p_report uuid, p_version smallint) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $$
+DECLARE
+  v_uid uuid := (SELECT auth.uid());
+  v_ver public.service_report_versions%ROWTYPE;
+BEGIN
+  IF private.report_damage_id(p_report) IS NULL OR NOT private.is_project_client(private.report_project_id(p_report)) THEN
+    RAISE EXCEPTION 'Solo el cliente del proyecto firma el informe' USING ERRCODE = '42501';
+  END IF;
+  SELECT * INTO v_ver FROM public.service_report_versions v WHERE v.report_id = p_report AND v.version_no = p_version FOR UPDATE;
+  IF NOT FOUND OR v_ver.status <> 'ACEPTADO' THEN
+    RAISE EXCEPTION 'El cliente firma solo lo liberado' USING ERRCODE = 'P0001';
+  END IF;
+  IF v_ver.client_signed_at IS NOT NULL THEN
+    RAISE EXCEPTION 'Esta versión ya está firmada' USING ERRCODE = 'P0001';
+  END IF;
+  UPDATE public.service_report_versions
+     SET client_signed_by = v_uid, client_signed_at = now(),
+         client_signer_name = coalesce((SELECT nullif(btrim(cc.name), '') FROM public.company_contacts cc
+                                         WHERE cc.id = private.client_contact_id()),
+                                       (SELECT u.email FROM auth.users u WHERE u.id = v_uid))
+   WHERE report_id = p_report AND version_no = p_version;
+END $$;
+
+-- La firma electrónica no lleva archivo: en una versión con foto fija (reparación) la firma puede ir sin client_signature_file_id
+-- (cal_01 exigía archivo y firma juntos). Un archivo sigue sin poder ir sin firma.
+ALTER TABLE public.service_report_versions DROP CONSTRAINT IF EXISTS service_report_versions_check2;
+ALTER TABLE public.service_report_versions DROP CONSTRAINT IF EXISTS service_report_versions_client_signature_check;
+ALTER TABLE public.service_report_versions ADD CONSTRAINT service_report_versions_client_signature_check
+  CHECK ((client_signed_at IS NULL) = (client_signature_file_id IS NULL)
+         OR (client_signature_file_id IS NULL AND client_signed_at IS NOT NULL AND snapshot IS NOT NULL));
+
+-- 14) Quién lee los informes: en los de reparación, coordinador/planner (approve) o el portal (registro «proyectos») solo de los
+--     daños que ve; Calidad (quality:read) todos; el equipo del proyecto; el cliente lo aceptado de su empresa. Los demás informes
+--     siguen como per_08 (que quitó «cualquier gerencia» del cal_01).
+--     OJO: volver a correr cal_01 o per_08 después de cal_07 regresaría la lectura amplia; correr cal_07 otra vez.
+CREATE OR REPLACE FUNCTION private.can_read_report_of(p_project uuid, p_report uuid) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $$
+  -- per_08: sin «cualquier gerencia»; cal_07: en reparación, quien revisa o administra proyectos solo ve los daños que ve
+  SELECT private.is_project_team_member(p_project) OR private.has_permission('quality', 'read')
+      OR (CASE WHEN x.damage IS NULL
+               THEN private.can_access_registry('proyectos') OR private.has_permission('repair_reviews', 'approve')
+               ELSE (private.can_access_registry('proyectos') OR private.has_permission('repair_reviews', 'approve'))
+                    AND x.damage IN (SELECT private.visible_damage_ids()) END)
+      OR (private.is_project_client(p_project)
+          AND EXISTS (SELECT 1 FROM public.service_report_versions v WHERE v.report_id = p_report AND v.status = 'ACEPTADO'))
+    FROM (SELECT private.report_damage_id(p_report) AS damage) x;
+$$;
+
+-- 15) Sin escrituras directas en los informes de reparación (los crea start, los mueven las funciones) --------------------------
+--     Inspección y mantenimiento siguen con las políticas de cal_01/per_08.
+ALTER POLICY service_reports_insert ON public.service_reports
+  WITH CHECK (report_type <> 'reparacion' AND private.can_author_report(coalesce(project_id, private.damage_project_id(repair_damage_id))));
+ALTER POLICY service_reports_update ON public.service_reports
+  USING (report_type <> 'reparacion'
+         AND ((SELECT private.has_permission('quality', 'write')) OR (SELECT private.has_permission('projects', 'write'))))
+  WITH CHECK (report_type <> 'reparacion'
+              AND ((SELECT private.has_permission('quality', 'write')) OR (SELECT private.has_permission('projects', 'write'))));
+ALTER POLICY service_report_versions_update ON public.service_report_versions
+  USING (private.report_damage_id(report_id) IS NULL AND private.can_read_report(report_id) AND NOT (SELECT private.has_role('client')))
+  WITH CHECK (private.report_damage_id(report_id) IS NULL AND private.can_read_report(report_id) AND NOT (SELECT private.has_role('client')));
+
+-- 16) Fotos del informe para el cliente: en field-photos, solo las rutas que lista la foto fija de una versión ACEPTADO de un
+--     informe de reparación de sus proyectos (photos.storage_path = nombre del objeto en el bucket)
+CREATE OR REPLACE FUNCTION private.client_report_photo_paths() RETURNS SETOF text
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $$
+  SELECT DISTINCT ph ->> 'storage_path'
+    FROM public.service_reports r
+    JOIN public.repair_damages d ON d.id = r.repair_damage_id
+    JOIN public.service_report_versions v ON v.report_id = r.id AND v.status = 'ACEPTADO'
+    CROSS JOIN LATERAL jsonb_array_elements(private.json_array_or_empty(v.snapshot -> 'processes')) p
+    CROSS JOIN LATERAL jsonb_array_elements(private.json_array_or_empty(p -> 'photos')) ph
+   WHERE d.project_id IN (SELECT private.client_project_ids())   -- ya exige rol client y contacto activo
+     AND ph ->> 'storage_path' IS NOT NULL;
+$$;
+DROP POLICY IF EXISTS field_photos_client_report_select ON storage.objects;
+CREATE POLICY field_photos_client_report_select ON storage.objects FOR SELECT TO authenticated
+  USING (bucket_id = 'field-photos' AND (SELECT private.has_role('client')) AND name IN (SELECT private.client_report_photo_paths()));
+
+-- 17) Liberar ya no es directo: la firma calidad la escribe la aceptación del informe ------------------------------------------
+--     OJO: cal_05 hace GRANT EXECUTE … TO authenticated; volver a correr cal_05 después de cal_07 lo devolvería: correr cal_07 otra vez.
+REVOKE EXECUTE ON FUNCTION public.release_repair_damage(uuid) FROM PUBLIC, anon, authenticated;
+
+-- Dueño, ejecución -----------------------------------------------------------------------------------------------------------------
+ALTER FUNCTION private.quality_writer_ids() OWNER TO postgres;
+ALTER FUNCTION private.repair_report_person_name(uuid) OWNER TO postgres;
+ALTER FUNCTION private.repair_report_technician_user(uuid) OWNER TO postgres;
+ALTER FUNCTION private.client_report_photo_paths() OWNER TO postgres;
+ALTER FUNCTION private.can_read_report_of(uuid, uuid) OWNER TO postgres;
+ALTER FUNCTION public.review_repair_report(uuid, smallint, boolean, text) OWNER TO postgres;
+ALTER FUNCTION public.return_repair_report_to_technician(uuid, text) OWNER TO postgres;
+ALTER FUNCTION public.sign_repair_report(uuid, smallint) OWNER TO postgres;
+
+REVOKE ALL ON FUNCTION private.quality_writer_ids(), private.repair_report_person_name(uuid), private.repair_report_technician_user(uuid),
+  private.client_report_photo_paths() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION private.client_report_photo_paths() TO authenticated;   -- la usa la política de Storage (filtra por auth.uid())
+REVOKE ALL ON FUNCTION public.review_repair_report(uuid, smallint, boolean, text), public.return_repair_report_to_technician(uuid, text),
+  public.sign_repair_report(uuid, smallint) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.review_repair_report(uuid, smallint, boolean, text), public.return_repair_report_to_technician(uuid, text),
+  public.sign_repair_report(uuid, smallint) TO authenticated;
+
+-- Seguros de la parte 2 ------------------------------------------------------------------------------------------------------------
+DO $$
+DECLARE f text;
+BEGIN
+  FOREACH f IN ARRAY ARRAY['public.review_repair_report(uuid, smallint, boolean, text)', 'public.return_repair_report_to_technician(uuid, text)',
+                           'public.sign_repair_report(uuid, smallint)']
+  LOOP
+    ASSERT has_function_privilege('authenticated', f, 'EXECUTE') AND NOT has_function_privilege('anon', f, 'EXECUTE'),
+           format('cal_07: %s debe ejecutarlo solo authenticated', f);
+    ASSERT (SELECT prosecdef AND proconfig = ARRAY['search_path=""'] FROM pg_proc WHERE oid = f::regprocedure),
+           format('cal_07: %s debe ser SECURITY DEFINER con search_path vacío', f);
+  END LOOP;
+  ASSERT NOT has_function_privilege('authenticated', 'public.release_repair_damage(uuid)', 'EXECUTE'),
+         'cal_07: authenticated todavía ejecuta release_repair_damage (la firma calidad la escribe la aceptación)';
+  ASSERT (SELECT with_check LIKE '%report_type <> ''reparacion''%' FROM pg_policies
+           WHERE schemaname = 'public' AND tablename = 'service_reports' AND policyname = 'service_reports_insert')
+     AND (SELECT qual LIKE '%report_type <> ''reparacion''%' AND with_check LIKE '%report_type <> ''reparacion''%' FROM pg_policies
+           WHERE schemaname = 'public' AND tablename = 'service_reports' AND policyname = 'service_reports_update')
+     AND (SELECT qual LIKE '%report_damage_id(report_id) IS NULL%' FROM pg_policies
+           WHERE schemaname = 'public' AND tablename = 'service_report_versions' AND policyname = 'service_report_versions_update'),
+         'cal_07: una política deja escribir directo un informe de reparación';
+  ASSERT NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename IN ('service_reports', 'service_report_versions')
+                        AND cmd IN ('INSERT', 'UPDATE', 'ALL')
+                        AND policyname NOT IN ('service_reports_insert', 'service_reports_update', 'service_report_versions_insert',
+                                               'service_report_versions_update')),
+         'cal_07: otra política de escritura en service_reports o service_report_versions';
+END $$;
+
 COMMIT;
 
 -- Reversa (solo Docker), parte 1:
@@ -760,8 +1158,29 @@ COMMIT;
 --     private.build_repair_report_snapshot(uuid), private.build_repair_report_content(uuid), private.assert_repair_report_ready(uuid),
 --     private.holds_repair_report(uuid), private.is_repair_report_coordinator(uuid), private.report_damage_id(uuid),
 --     private.repair_value_key_allowed(uuid, numeric, text), private.is_iso_date(jsonb), private.json_string_or_null(jsonb),
---     private.json_array_or_empty(jsonb);
+--     private.json_array_or_empty(jsonb), private.complete_repair_report_processes(uuid, jsonb), private.quality_writer_ids();
 --   ALTER TABLE public.service_report_versions DROP COLUMN snapshot, DROP COLUMN coordinator_approved_by,
 --     DROP COLUMN coordinator_approved_at, DROP COLUMN coordinator_name, DROP COLUMN client_signer_name;
+-- COMMIT;
+-- Reversa (solo Docker), parte 2 (antes que la parte 1):
+-- BEGIN;
+--   DROP POLICY field_photos_client_report_select ON storage.objects;
+--   DROP FUNCTION public.sign_repair_report(uuid, smallint), public.return_repair_report_to_technician(uuid, text),
+--     public.review_repair_report(uuid, smallint, boolean, text), private.client_report_photo_paths(),
+--     private.repair_report_technician_user(uuid), private.repair_report_person_name(uuid);
+--   -- (private.quality_writer_ids() la usa submit_repair_report: se va con la parte 1)
+--   ALTER TABLE public.service_report_versions DROP CONSTRAINT service_report_versions_client_signature_check;
+--   ALTER TABLE public.service_report_versions ADD CONSTRAINT service_report_versions_check2
+--     CHECK ((client_signed_at IS NULL) = (client_signature_file_id IS NULL));   -- falla si ya hay firmas electrónicas
+--   ALTER POLICY service_reports_insert ON public.service_reports
+--     WITH CHECK (private.can_author_report(coalesce(project_id, private.damage_project_id(repair_damage_id))));
+--   ALTER POLICY service_reports_update ON public.service_reports
+--     USING ((SELECT private.has_permission('quality', 'write')) OR (SELECT private.has_permission('projects', 'write')))
+--     WITH CHECK ((SELECT private.has_permission('quality', 'write')) OR (SELECT private.has_permission('projects', 'write')));
+--   ALTER POLICY service_report_versions_update ON public.service_report_versions
+--     USING (private.can_read_report(report_id) AND NOT (SELECT private.has_role('client')))
+--     WITH CHECK (private.can_read_report(report_id) AND NOT (SELECT private.has_role('client')));
+--   -- can_read_report_of: volver a correr su definición de per_08
+--   GRANT EXECUTE ON FUNCTION public.release_repair_damage(uuid) TO authenticated;
 -- COMMIT;
 -- Antes de revertir en la base, revertir también el front del informe (tareas 4 a 7), que llama a estas funciones.
