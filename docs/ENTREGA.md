@@ -48,6 +48,8 @@ docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -
 docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < docker/local-db/seed_ficticio_etapa1b.sql
 docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < docker/local-db/seed_ficticio_etapa2.sql
 docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < docker/local-db/seed_ficticio_etapa3_revision.sql
+docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < docker/local-db/seed_ficticio_etapa3_informe.sql
+docker exec avances-norm-db psql -U postgres -d postgres -c "notify pgrst, 'reload schema'"
 ```
 
 1. `seed_ficticio_base_limpia.sql`: 4 colaboradores ficticios (supervisor, coordinador de palas, 2 técnicos) y 6 proyectos de ACCIONA en DOLORES (`PE-0001-26`…`PE-0006-26`).
@@ -55,11 +57,12 @@ docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -
 3. `seed_ficticio_etapa1b.sql`: datos para los paneles de la etapa 1b. HSE: partes con trabajo en los 3 días laborables anteriores a hoy en `PE-0004-26` (pendientes del mes). Gestor documental: técnicos de `PE-0001-26` y `PE-0002-26` sin estatus, enviados al cliente y rechazados, con fecha límite del cliente. Almacén: una asignación de esta semana al equipo demo de `PE-0001-26`. Cliente: en `PE-0001-26` un daño liberado y otro en proceso. Las fechas son relativas al día en que se corre.
 4. `seed_ficticio_etapa2.sql`: datos de Almacén de la etapa 2. Una asignación inicial de 3 materiales (hace 10 días) al equipo demo de `PE-0001-26` y 5 consumos de campo en sus daños, repartidos en la semana actual y la anterior, uno que excede lo asignado. Requiere la propuesta alm_06 aplicada.
 5. `seed_ficticio_etapa3_revision.sql`: datos para revisar reparaciones (etapa 3, parte 1), en `PE-0001-26` sobre el aerogenerador 12 de DOLORES, con el técnico `repairer@`. Daño `3a000000-…-04d1` en proceso (EPDR y LFV enviados a Calidad, AR no realizado, 2 fotos ficticias) y daño `3a000000-…-04d2` finalizado con todos sus procesos aprobados (listo para liberar). Requiere la propuesta cal_05. Volver a correrlo borra y recrea solo esos ids, así que regresa ambos daños a su estado inicial (deshace aprobaciones, rechazos y liberaciones hechas sobre ellos).
+6. `seed_ficticio_etapa3_informe.sql`: datos del informe de reparación PRO-002 (etapa 3, parte 2), en `PE-0001-26` con el técnico `repairer@`; ids `3b000000-…`, folios `PE-0001-26/A-E3-001`…`004`. **E3-001** (`…-04d1`): finalizado con EPDR, EGCL, LFV y AP aprobados, valores, 10 fotos de los 4 tipos de reparación, consumos por paso, «General» y uno anulado; sin informe (listo para generar). **E3-002** (`…-04d2`): versión 1 devuelta por el coordinador (borrador en el técnico con el motivo). **E3-003** (`…-04d3`): versión 1 aprobada por el coordinador y devuelta por Calidad (borrador en el coordinador). **E3-004** (`…-04d4`): versión 1 aceptada por Calidad (liberado), sin firma del cliente. Los informes se arman con las funciones de cal_07 suplantando a repairer@, coord_palas@ y quality@. Las fotos son rutas ficticias (no hay imagen). Requiere cal_05, cal_06, app_06 y cal_07. Volver a correrlo regresa E3-001…004 a su estado inicial (borra el informe, versiones, borrador, observaciones, firmas y avisos de esos folios).
 
 ## 4. Pruebas
 
 ```
-npx vitest run          # 124 archivos, 1880 pruebas en verde al 23-dic
+npx vitest run          # 131 archivos, 2018 pruebas en verde al 24-dic
 npm run lint            # 0 errores
 npx vite build          # en Windows, `npm run build` no llega a vite (falla el `|| true` en cmd): correr vite build aparte
 ```
@@ -70,7 +73,7 @@ Pruebas de la base (cada archivo hace BEGIN…ROLLBACK, salvo la 16, que escribe
 docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < docker/local-db/tests/77_ops_04_acceso_y_marca_segun_modelo.sql
 ```
 
-De la 18 a la 81 (corridas el 22-dic, ya aplicadas) pasan **45**, y la 82 (alm_06), la 83 y la 84 (cal_05, 23-dic) también pasan (78, 81, 82 y 83 siguen pasando tras cal_05); las otras 19 fallan por datos que ya no están, no por regresiones (agrupadas por la causa de su primer error):
+De la 18 a la 81 (corridas el 22-dic, ya aplicadas) pasan **45**, y la 82 (alm_06), la 83 y la 84 (cal_05, 23-dic) también pasan (78, 81, 82 y 83 siguen pasando tras cal_05). El 24-dic pasan la 84 (ajustada: libera como postgres), la 85 (cal_06), la 86 (app_06) y la 87 (cal_07); la 29 (ajustada: recorre el circuito con un informe de inspección) pasa sin los informes del seed del informe, pero con `seed_ficticio_etapa3_informe.sql` corrido falla en T6 («el cliente ve informes de otros»: cuenta todos los informes aceptados de la empresa y E3-004 es de ACCIONA). Las otras 19 fallan por datos que ya no están, no por regresiones (agrupadas por la causa de su primer error):
 
 - **Datos borrados o sustituidos el 21-dic** (respaldos de `legacy_archive` vacíos, 3 inspecciones, 2 daños, `wtgmFile` vacía, seed ficticio): 18, 21, 22, 23, 39, 45, 52, 53, 57, 58, 60, 61, 62, 73, 74, 75, 77 (22, 39 y 61 también usan cuentas borradas). La 22 aprueba con UPDATE directo en `process_runs`, que cal_05 ya bloquea para los revisores: al revivirla debe usar `review_process_run`.
 - **Cuentan cuentas de prueba**: 19, 20.
@@ -80,7 +83,7 @@ Las cuentas reales se borraron de Docker el 22-dic (respaldo `norm_antes_borrar_
 
 La 76 omite T3–T4b con un aviso (no hay segunda empresa cliente en el seed).
 
-Propuesta nueva = `supabase/proposals/<area>_NN_<tema>.sql` + `docker/local-db/tests/NN_<tema>.sql` (siguiente número: **85**). Se prueba en seco antes de aplicar:
+Propuesta nueva = `supabase/proposals/<area>_NN_<tema>.sql` + `docker/local-db/tests/NN_<tema>.sql` (siguiente número: **88**). Se prueba en seco antes de aplicar:
 
 ```
 (sed 's/^COMMIT;$/-- (en seco)/' supabase/proposals/X.sql; sed '' docker/local-db/tests/NN_X.sql) | docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f -
@@ -95,7 +98,7 @@ Origen: la solicitud de correcciones del usuario (Etapa 1 → 5).
 | 1 | Menús y permisos por rol, avance dentro de Proyectos, coordenadas en el asistente, lista de parques, Calidad unificada, edición de proyecto | **Hecha**, revisada y probada rol por rol en Docker | `specs/2026-12-19-portal-correcciones-etapa1-design.md`, `plans/2026-12-20-portal-correcciones-etapa1.md` |
 | 1b | Paneles de Mi panel por rol, cliente sin estados internos, datos de inspección, aprobación comercial real, edición de técnicos y equipos | **Hecha** (rama `feat/portal-etapa1b`, 22-dic) | `specs/2026-12-21-portal-correcciones-etapa1b-design.md`, `plans/2026-12-22-portal-correcciones-etapa1b.md` |
 | 2 | Almacén (Excel y lo demás) | **Hecha** (rama `feat/portal-etapa1b`, 22-dic) | `specs/2026-12-22-almacen-consumo-design.md`, `plans/2026-12-22-almacen-etapa2.md` |
-| 3 | Reportes y Revisión con datos reales, informe de reparación automático (uno por daño, sin procesos NA, herramientas editables, firmas técnico/coordinador/cliente). Propuesta: sumar aquí la cuadrícula de Cumplimiento mensual HSE | Parte 1 (revisión de reparaciones) **hecha** (rama `feat/portal-etapa1b`, 23-dic). Pendiente: parte 2 (informe VND-F01-COP-OPE-PRO-002; el formato en PDF ya lo entregó el usuario el 23-dic) y parte 3 (reportes diarios/semanales) | `specs/2026-12-22-revision-reparaciones-design.md`, `plans/2026-12-22-revision-reparaciones.md` |
+| 3 | Reportes y Revisión con datos reales, informe de reparación automático (uno por daño, sin procesos NA, herramientas editables, firmas técnico/coordinador/cliente). Propuesta: sumar aquí la cuadrícula de Cumplimiento mensual HSE | Parte 1 (revisión de reparaciones) **hecha** (rama `feat/portal-etapa1b`, 23-dic). Parte 2 (informe VND-F01-COP-OPE-PRO-002) **hecha** (misma rama, 24-dic). Pendiente: parte 3 (reportes diarios/semanales) | `specs/2026-12-22-revision-reparaciones-design.md`, `plans/2026-12-22-revision-reparaciones.md`, `specs/2026-12-23-informe-reparacion-pro002-design.md`, `plans/2026-12-24-informe-reparacion-pro002.md` |
 | 4 | Gantt automático | Pendiente | — |
 | 5 | Mi panel del cliente | Pendiente (la 1b adelanta parte) | — |
 
@@ -130,6 +133,27 @@ La etapa 3, parte 1 entrega (revisión de reparaciones con datos reales; propues
 - Pendiente (no hecho): los mensajes de error de la base salen solo en español aunque la pantalla esté en inglés; la cola es una lista plana (no agrupada proyecto → aerogenerador); la fecha de liberación que ve el cliente (`finalized_at`) y la del Archivo (`signed_at`) pueden no coincidir; `listQueue` usa `.in()` con los ids de daños pendientes (límite de URL arriba de ~200); la consulta de «listos para liberar» debe pasar a un anti-join o una vista antes del volumen de producción.
 - Etiquetas cortas de parámetros en `src/pages/operations/review/parameterLabels.js`. `DetailTemplate` ya no reserva la columna lateral si no hay aside; las colas anchas y el árbol dividen en xl (a 1024 px la revisión apila a todo el ancho; a 1440 divide lista y detalle).
 - Verificado en navegador el 23-dic (Docker): quality@ vio la cola, aprobó EPDR, corrigió la temp. media del curado de 40 a 38.5 (queda «Corregido por Calidad (antes: 40)»), el motivo de 5 letras se bloqueó, rechazó LFV con motivo y liberó el daño listo («Liberado el 23 dic 2026»), que apareció en Archivo ACCIONA → 2026 → Diciembre. repairer@ recibió en la campana «Proceso rechazado por Calidad» con el motivo. client@ ve el daño liberado en «Reparaciones publicadas».
+
+La etapa 3, parte 2 entrega (informe de reparación VND-F01-COP-OPE-PRO-002; spec `docs/superpowers/specs/2026-12-23-informe-reparacion-pro002-design.md`, plan `docs/superpowers/plans/2026-12-24-informe-reparacion-pro002.md`; aplicada solo en Docker):
+- Base:
+  - **app_06** = `supabase/proposals/app_06_paso_del_consumo.sql` (prueba 86): `repair_material_consumptions.process_id` (el paso del consumo; nulo = «General»), la misma columna que manda la app, idempotente.
+  - **cal_06** = `supabase/proposals/cal_06_catalogo_de_herramientas.sql` (prueba 85): catálogo `public.tools` con las 39 herramientas del formato.
+  - **cal_07** = `supabase/proposals/cal_07_informe_pro002.sql` (prueba 87): borrador editable por informe (`service_report_drafts`, en manos del técnico o del coordinador), foto fija (`snapshot`) inmutable en cada versión, revisión del coordinador (aprobar o devolver con motivo), devolución al técnico, aceptación de Calidad = liberación del daño con la firma `calidad`, firma electrónica del cliente (`sign_repair_report`), fotos del informe aceptado visibles para el cliente en `field-photos`, y escritura directa cerrada (informes, versiones y observaciones de reparación solo por sus funciones; `release_repair_damage` ya no la ejecuta `authenticated`).
+  - Ajustes: la prueba 29 recorre el circuito de cal_01 con un informe de inspección; la 84 libera como postgres.
+- Front:
+  - Técnico: «Mis informes de reparación» con el editor del borrador (valores, materiales, fotos, herramientas), la vista previa y el envío.
+  - Calidad → Reportes de reparación: pestaña «Informes» para el coordinador/planner y para Calidad (aprobar, devolver, aceptar; el coordinador corrige el borrador que Calidad le devolvió o lo regresa al técnico).
+  - Se quitó «Liberar daño»: liberar es aceptar el informe.
+  - Cliente: «Reparaciones publicadas» con «Ver informe» y «Firmar informe».
+  - PDF con jsPDF en `src/pages/repairReport/pdf/` (una función por sección, armado desde la foto fija de la versión).
+- **Advertencia:** volver a correr cal_01, app_02, per_06 o per_07 después de cal_05/cal_07 regresa reglas viejas; correr cal_05 y cal_07 otra vez.
+- La app de campo todavía no envía consumos: los informes reales saldrán sin materiales hasta la parte 2 de su conexión.
+- Para llevar la parte 2 a la nube (cuando se apruebe):
+  - [ ] Los pasos de cal_05 de arriba.
+  - [ ] Subir cal_06, app_06 (o el cambio equivalente de la app) y cal_07, en ese orden.
+  - [ ] Primero la base y después el front; luego `NOTIFY pgrst, 'reload schema'`.
+- Verificado en navegador el 24-dic (Docker, seed `seed_ficticio_etapa3_informe.sql`): repairer@ generó y envió E3-001 (3 herramientas marcadas, 1 foto quitada; la versión 1 quedó con 3 herramientas, 9 de 10 fotos, 4 pasos y código A-E3-001); coord_palas@ lo aprobó y abrió en su editor el devuelto por Calidad (E3-003); quality@ lo aceptó y el daño quedó liberado; client@ lo vio y lo firmó («Firmado el 24 dic»); llegaron los avisos. No se probó la descarga del PDF en el navegador (sí la muestra generada en las pruebas).
+- Vitest: 131 archivos, 2018 pruebas; lint 0 errores.
 
 Base: la propuesta **ops_04** (21-dic) dejó Docker igual al diagrama relacional V7 (`access_method_code`, `brand_id`); las 190 tablas del diagrama existen.
 
