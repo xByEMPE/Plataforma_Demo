@@ -8,15 +8,17 @@ import PageHeader from '@/components/layout/PageHeader';
 import OfflineBanner from '@/components/feedback/OfflineBanner';
 import RepairReviewPage from '@/pages/operations/review/RepairReviewPage';
 import RepairArchive from './RepairArchive';
+import RepairReportsReview from './RepairReportsReview';
 
 const BASE = '/calidad/reportes';
 const TABS = Object.freeze([
   { id: 'por-revisar', label: 'Por revisar' },
+  { id: 'informes', label: 'Informes' },
   { id: 'archivo', label: 'Archivo' },
 ]);
 
 /**
- * Calidad › Reportes de reparación: junta la cola de revisión («Por revisar») y el archivo de reparaciones liberadas
+ * Calidad › Reportes de reparación: junta la cola de revisión de procesos («Por revisar»), la revisión de informes PRO-002 («Informes») y el archivo de reparaciones liberadas
  * («Archivo») en una sola pantalla. La pestaña va en la URL: /calidad/reportes/:tab; una desconocida cae en «Por revisar».
  */
 const RepairReportsPage = () => {
@@ -42,7 +44,7 @@ const RepairReportsPage = () => {
       activeTab={active}
       onTab={(next) => navigate(`${BASE}/${next}`)}
     >
-      {active === 'archivo' ? <RepairArchive /> : <RepairReviewPage embedded />}
+      {active === 'archivo' ? <RepairArchive /> : active === 'informes' ? <RepairReportsReview /> : <RepairReviewPage embedded />}
     </DetailTemplate>
   );
 };

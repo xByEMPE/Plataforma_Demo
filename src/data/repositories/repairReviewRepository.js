@@ -297,7 +297,6 @@ const repository = {
   approve: (runId) => rpc('review_process_run', { p_run: runId, p_approve: true, p_comment: null }),
   reject: (runId, comment) => rpc('review_process_run', { p_run: runId, p_approve: false, p_comment: comment }),
   correctValue: (runId, key, value) => rpc('correct_process_run_value', { p_run: runId, p_key: key, p_value: value }),
-  release: (damageId) => rpc('release_repair_damage', { p_damage: damageId }),
 };
 
 export const getRepairReviewRepository = () => repository;

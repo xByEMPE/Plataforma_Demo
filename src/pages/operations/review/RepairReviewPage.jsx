@@ -16,7 +16,7 @@ import DamageReviewDetail from './DamageReviewDetail';
 const toItem = (q, onOpen) => ({
   id: q.damageId,
   title: [q.projectCode, q.turbine, q.blade ? `${tx('Pala')} ${q.blade}` : null, q.location, q.damageType].filter(Boolean).join(' · '),
-  subtitle: [q.projectName, q.technician, q.readyToRelease ? tx('Listo para liberar') : q.pending === 1 ? tx('1 proceso por revisar') : tx('{{n}} procesos por revisar', { n: q.pending })].filter(Boolean).join(' · '),
+  subtitle: [q.projectName, q.technician, q.readyToRelease ? tx('Esperando informe del técnico') : q.pending === 1 ? tx('1 proceso por revisar') : tx('{{n}} procesos por revisar', { n: q.pending })].filter(Boolean).join(' · '),
   action: { label: tx('Revisar'), onClick: () => onOpen(q.damageId) },
 });
 
@@ -38,7 +38,7 @@ const RepairReviewPage = ({ canReview: canReviewProp, embedded = false }) => {
   }, []);
   useEffect(() => { load(); }, [load]);
 
-  const view = list.status === 'loading' && list.rows.length === 0 ? 'loading' : list.status === 'error' ? 'error' : list.rows.length === 0 && !selected ? 'empty' : 'ready'; // con un daño abierto no se desmonta el detalle (ahí aparece «Liberar daño»)
+  const view = list.status === 'loading' && list.rows.length === 0 ? 'loading' : list.status === 'error' ? 'error' : list.rows.length === 0 && !selected ? 'empty' : 'ready'; // con un daño abierto no se desmonta el detalle aunque ya no queden procesos por revisar
   const description = tx('Procesos enviados a Calidad: apruébalos, recházalos con motivo o corrige un valor.');
 
   return (

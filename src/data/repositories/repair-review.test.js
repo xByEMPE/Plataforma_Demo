@@ -291,23 +291,24 @@ describe('getDamageReview', () => {
 });
 
 describe('acciones', () => {
-  it('approve, reject, correctValue y release llaman su RPC con los argumentos exactos', async () => {
+  it('approve, reject, correctValue llaman su RPC con los argumentos exactos', async () => {
     state.rpc.mockResolvedValue({ data: null, error: null });
     await repo.approve('r1');
     await repo.reject('r1', 'Falta la foto final');
     await repo.correctValue('r1', 'temp', 22);
-    await repo.release('d1');
     expect(state.rpc.mock.calls).toEqual([
       ['review_process_run', { p_run: 'r1', p_approve: true, p_comment: null }],
       ['review_process_run', { p_run: 'r1', p_approve: false, p_comment: 'Falta la foto final' }],
       ['correct_process_run_value', { p_run: 'r1', p_key: 'temp', p_value: 22 }],
-      ['release_repair_damage', { p_damage: 'd1' }],
     ]);
+  });
+
+  it('ya no expone release: la libera Calidad al aceptar el informe', () => {
+    expect(repo.release).toBeUndefined();
   });
 
   it('propaga el mensaje de la base', async () => {
     state.rpc.mockResolvedValue({ data: null, error: { message: 'El daño tiene procesos sin aprobar' } });
-    await expect(repo.release('d1')).rejects.toThrow('El daño tiene procesos sin aprobar');
     await expect(repo.approve('r1')).rejects.toThrow('El daño tiene procesos sin aprobar');
     await expect(repo.reject('r1', 'x')).rejects.toThrow('El daño tiene procesos sin aprobar');
     await expect(repo.correctValue('r1', 'k', 1)).rejects.toThrow('El daño tiene procesos sin aprobar');

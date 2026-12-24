@@ -36,7 +36,7 @@ const setup = (data, props = {}) => {
 
 beforeEach(() => {
   mocks.toast.mockReset();
-  ['approve', 'reject', 'correctValue', 'release'].forEach((k) => { mocks.repo[k] = vi.fn().mockResolvedValue(undefined); });
+  ['approve', 'reject', 'correctValue'].forEach((k) => { mocks.repo[k] = vi.fn().mockResolvedValue(undefined); });
 });
 
 describe('DamageReviewDetail', () => {
@@ -185,39 +185,11 @@ describe('DamageReviewDetail', () => {
     expect(screen.queryByRole('button', { name: /Corregir/ })).not.toBeInTheDocument();
   });
 
-  it('Liberar daño pide confirmación: Cancelar no libera', async () => {
+  it('ya no existe «Liberar daño»: ni con todos los procesos aprobados (la libera Calidad al aceptar el informe)', async () => {
     setup(review({ processes: [run({ status: 'APROBADO' })], releasable: true }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Liberar daño' }));
-    const dialog = await screen.findByRole('alertdialog');
-    expect(within(dialog).getByText('¿Liberar el daño?')).toBeInTheDocument();
-    expect(within(dialog).getByText('El cliente lo verá en Reparaciones publicadas.')).toBeInTheDocument();
-    expect(mocks.repo.release).not.toHaveBeenCalled();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
-    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
-    expect(mocks.repo.release).not.toHaveBeenCalled();
-  });
-
-  it('Liberar daño solo aparece si es liberable; al confirmar llama release una vez (aunque haya doble clic) y recarga', async () => {
-    let resolve;
-    const { onChanged } = setup(review({ processes: [run({ status: 'APROBADO' })], releasable: true }));
-    mocks.repo.release = vi.fn(() => new Promise((r) => { resolve = r; }));
-    const btn = await screen.findByRole('button', { name: 'Liberar daño' });
-    fireEvent.click(btn);
-    const confirm = within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Liberar' });
-    fireEvent.click(confirm);
-    fireEvent.click(confirm);
-    expect(mocks.repo.release).toHaveBeenCalledTimes(1);
-    expect(mocks.repo.release).toHaveBeenCalledWith('d1');
-    // mientras se guarda, el botón no deja volver a abrir la confirmación
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Liberar daño' })).toBeDisabled());
-    resolve();
-    await waitFor(() => expect(onChanged).toHaveBeenCalled());
-  });
-
-  it('no liberable: sin botón Liberar', async () => {
-    setup(review());
     await screen.findByRole('article', { name: /Laminación/ });
-    expect(screen.queryByRole('button', { name: 'Liberar daño' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Liberar/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
   });
 
   it('un daño liberado muestra «Liberado el» y ninguna acción', async () => {

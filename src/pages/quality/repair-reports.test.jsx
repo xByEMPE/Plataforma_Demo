@@ -7,6 +7,8 @@ import RepairReportsPage from './RepairReportsPage';
 
 const mocks = vi.hoisted(() => ({ repo: {} }));
 vi.mock('@/data/repositories/repairReviewRepository', () => ({ getRepairReviewRepository: () => mocks.repo }));
+vi.mock('@/data/repositories/repairReportRepository', () => ({ getRepairReportRepository: () => ({ listForReview: vi.fn().mockResolvedValue([]) }) }));
+vi.mock('@/contexts/PermissionsContext', () => ({ useOptionalPermissions: () => ({ effectiveRoleKey: 'quality', can: (p) => p === 'quality:write' || p === 'repair_reviews:approve' }) }));
 vi.mock('@/components/ui/use-toast', () => ({ toast: vi.fn() }));
 
 const Where = () => <output data-testid="path">{useLocation().pathname}</output>;
@@ -59,6 +61,15 @@ describe('Reportes de reparación (Calidad)', () => {
     expect(tab('Archivo')).toHaveAttribute('aria-selected', 'true');
     expect(await screen.findByText('Cliente Uno')).toBeInTheDocument();
     expect(screen.getByText('2026')).toBeInTheDocument();
+  });
+
+  it('«Informes» muestra la revisión del informe PRO-002 y cambia la URL', async () => {
+    renderAt('/calidad/reportes');
+    fireEvent.mouseDown(tab('Informes'));
+    fireEvent.click(tab('Informes'));
+    expect(screen.getByTestId('path')).toHaveTextContent('/calidad/reportes/informes');
+    expect(tab('Informes')).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByText('No hay informes por revisar')).toBeInTheDocument();
   });
 
   it('cada fila del archivo distingue pala, ubicación y fecha de liberación', async () => {

@@ -74,7 +74,7 @@ describe('Revisión de reparaciones (datos reales)', () => {
     await waitFor(() => expect(mocks.repo.listQueue).toHaveBeenCalledTimes(2));
   });
 
-  it('aprobar el último proceso de la última cola no desmonta el detalle: «Liberar daño» sigue al alcance', async () => {
+  it('aprobar el último proceso de la última cola no desmonta el detalle y ya no ofrece liberar', async () => {
     mocks.repo.listQueue = vi.fn().mockResolvedValueOnce([item({ pending: 1 })]).mockResolvedValue([]);
     mocks.repo.getDamageReview = vi.fn().mockResolvedValueOnce(detail).mockResolvedValue({
       ...detail, releasable: true, processes: [{ ...detail.processes[0], status: 'APROBADO' }],
@@ -82,24 +82,22 @@ describe('Revisión de reparaciones (datos reales)', () => {
     render(<RepairReviewPage canReview />);
     fireEvent.click(within((await screen.findAllByRole('listitem'))[0]).getByRole('button', { name: 'Revisar' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Aprobar' }));
-    expect(await screen.findByRole('button', { name: 'Liberar daño' })).toBeInTheDocument();
     await waitFor(() => expect(mocks.repo.listQueue).toHaveBeenCalledTimes(2));
-    expect(screen.getByRole('button', { name: 'Liberar daño' })).toBeInTheDocument();
+    expect(await screen.findByText('Aprobado')).toBeInTheDocument(); // el detalle sigue ahí
+    expect(screen.queryByRole('button', { name: /Liberar/ })).not.toBeInTheDocument();
   });
 
-  it('un daño listo para liberar aparece en la cola con «Listo para liberar» y se puede liberar', async () => {
+  it('un daño con todo aprobado sigue en la cola con «Esperando informe del técnico», sin acción de liberar', async () => {
     mocks.repo.listQueue = vi.fn().mockResolvedValue([item({ pending: 0, readyToRelease: true })]);
     mocks.repo.getDamageReview = vi.fn().mockResolvedValue({ ...detail, releasable: true, processes: [{ ...detail.processes[0], status: 'APROBADO' }] });
-    mocks.repo.release = vi.fn().mockResolvedValue(undefined);
     render(<RepairReviewPage canReview />);
     const row = (await screen.findAllByRole('listitem'))[0];
-    expect(row).toHaveTextContent('Listo para liberar');
+    expect(row).toHaveTextContent('Esperando informe del técnico');
+    expect(row).not.toHaveTextContent('Listo para liberar');
     expect(row).not.toHaveTextContent('por revisar');
     fireEvent.click(within(row).getByRole('button', { name: 'Revisar' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Liberar daño' }));
-    expect(mocks.repo.release).not.toHaveBeenCalled(); // primero la confirmación
-    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Liberar' }));
-    await waitFor(() => expect(mocks.repo.release).toHaveBeenCalledWith('d1'));
+    await screen.findByRole('article', { name: /Laminación/ });
+    expect(screen.queryByRole('button', { name: /Liberar/ })).not.toBeInTheDocument();
   });
 
   it('sin permiso de aprobar el detalle no tiene botones de acción', async () => {

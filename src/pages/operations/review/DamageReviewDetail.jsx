@@ -6,16 +6,12 @@ import { toast } from '@/components/ui/use-toast';
 import BentoCard from '@/components/ui/BentoCard';
 import ApprovalBar from '@/components/ui/ApprovalBar';
 import RejectReasonDialog from '@/components/ui/RejectReasonDialog';
-import {
-  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
 import PageState from '@/components/feedback/PageState';
 import Skeleton from '@/components/feedback/Skeleton';
 import { getRepairReviewRepository } from '@/data/repositories/repairReviewRepository';
 import { paramLabel } from './parameterLabels';
 import { parseCorrection } from './parseCorrection';
-import { BTN_INFO, BTN_PRIMARY, BTN_SECONDARY, INPUT } from '@/lib/classes';
+import { BTN_INFO, BTN_SECONDARY, INPUT } from '@/lib/classes';
 
 const MIN_REASON = 10; // la base exige al menos 10 caracteres en el motivo del rechazo
 
@@ -120,7 +116,7 @@ const ProcessCard = ({ run, actionable, busy, onApprove, onReject, onCorrect }) 
 };
 
 /**
- * Detalle de un daño para revisión: procesos (valores, fotos, correcciones), materiales y «Liberar daño».
+ * Detalle de un daño para revisión: procesos (valores, fotos, correcciones) y materiales. Liberar el daño ya no se hace aquí: lo libera Calidad al aceptar el informe.
  * Las acciones solo salen con `canReview` y sin `readOnly`; tras cada una se recarga el detalle y se avisa con `onChanged`.
  * @param {{ damageId: string, canReview?: boolean, readOnly?: boolean, onChanged?: () => void }} props
  */
@@ -128,7 +124,6 @@ const DamageReviewDetail = ({ damageId, canReview = false, readOnly = false, onC
   useTranslation();
   const [state, setState] = useState({ status: 'loading', data: null, error: '' });
   const [rejectingRun, setRejectingRun] = useState(null);
-  const [confirmRelease, setConfirmRelease] = useState(false);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false); // candado síncrono: el segundo clic no alcanza a ver `busy`
 
@@ -188,26 +183,6 @@ const DamageReviewDetail = ({ damageId, canReview = false, readOnly = false, onC
               </ul>
             )}
           </div>
-          {enabled && data.releasable ? (
-            <button type="button" disabled={busy} className={BTN_PRIMARY} onClick={() => setConfirmRelease(true)}>
-              {tx('Liberar daño')}
-            </button>
-          ) : null}
-          {/* Liberar publica el daño al cliente: se confirma antes (el candado de `act` sigue cubriendo el doble clic) */}
-          <AlertDialog open={confirmRelease} onOpenChange={setConfirmRelease}>
-            <AlertDialogContent>
-              <AlertDialogHeader>
-                <AlertDialogTitle>{tx('¿Liberar el daño?')}</AlertDialogTitle>
-                <AlertDialogDescription>{tx('El cliente lo verá en Reparaciones publicadas.')}</AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogCancel>{tx('Cancelar')}</AlertDialogCancel>
-                <AlertDialogAction disabled={busy} onClick={() => act((r) => r.release(damageId), tx('Daño liberado'))}>
-                  {tx('Liberar')}
-                </AlertDialogAction>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
           <RejectReasonDialog open={rejectingRun !== null} minLength={MIN_REASON} onOpenChange={(o) => !o && setRejectingRun(null)}
             onConfirm={(reason) => act((r) => r.reject(rejectingRun, reason), tx('Proceso rechazado'))} />
         </section>

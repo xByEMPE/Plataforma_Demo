@@ -75,6 +75,8 @@ const FILES = [
   'src/pages/quality/RepairReportsPage.jsx',
   'src/pages/operations/review/DamageReviewDetail.jsx',
   'src/pages/quality/RepairArchive.jsx',
+  'src/pages/quality/RepairReportsReview.jsx',
+  'src/pages/quality/RepairReportReviewDetail.jsx',
   'src/pages/operations/review/parameterLabels.js',
   'src/pages/operations/review/parseCorrection.js',
   'src/pages/repairReport/MyRepairReportsPage.jsx',
