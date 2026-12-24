@@ -35,12 +35,13 @@ const RepairReportEditor = ({ reportId, role, onSent, extraActions = null, onDir
   const [baseline, setBaseline] = useState('');
   const [tools, setTools] = useState([]);
   const [valueTypes, setValueTypes] = useState({});
+  const [typesOk, setTypesOk] = useState(true); // sin los tipos del catálogo no se valida: no se guarda ni se envía
   const [errors, setErrors] = useState({});
   const [confirmSend, setConfirmSend] = useState(false);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false); // candado síncrono: el segundo clic no alcanza a ver `busy`
 
-  // `quiet`: recarga tras guardar (sin esqueleto, para no perder el foco); un fallo ahí avisa con un toast.
+  // `quiet`: recarga tras guardar (sin esqueleto, para no perder el foco); un fallo ahí avisa con un toast. Devuelve si cargó.
   const load = useCallback(async (quiet = false) => {
     if (!quiet) setState({ status: 'loading', error: '' });
     try {
@@ -50,7 +51,15 @@ const RepairReportEditor = ({ reportId, role, onSent, extraActions = null, onDir
       const next = clone(data.draft.content);
       const active = new Set(toolList.map((t) => t.id));
       next.tool_ids = (next.tool_ids ?? []).filter((id) => active.has(id)); // una herramienta dada de baja ya no se manda
-      const types = await repo.listParameterTypes(valueKeys(next)).catch(() => ({}));
+      let types = {};
+      let typesLoaded = true;
+      try {
+        types = await repo.listParameterTypes(valueKeys(next));
+      } catch (e) {
+        typesLoaded = false;
+        toast({ variant: 'destructive', title: tx('No se pudo leer el catálogo de parámetros.'), description: e?.message || '' });
+      }
+      setTypesOk(typesLoaded);
       setContent(next);
       setBaseline(JSON.stringify(next));
       setHolder(data.draft.holder);
@@ -61,9 +70,11 @@ const RepairReportEditor = ({ reportId, role, onSent, extraActions = null, onDir
       setValueTypes(types);
       setErrors({});
       setState({ status: 'ready', error: '' });
+      return true;
     } catch (e) {
       if (quiet) toast({ variant: 'destructive', title: tx('No se pudo actualizar el informe.'), description: e?.message || '' });
       else setState({ status: 'error', error: e?.message || '' });
+      return false;
     }
   }, [reportId]);
   useEffect(() => { load(); }, [load]);
@@ -80,7 +91,8 @@ const RepairReportEditor = ({ reportId, role, onSent, extraActions = null, onDir
   // aunque el borrador siga marcado con quien lo envió.
   const open = Boolean(lastVersion) && lastVersion.status !== 'RECHAZADO';
   const readOnly = holder !== role || open;
-  const invalid = Object.keys(errors).length > 0;
+  const locked = readOnly || busy; // mientras guarda o recarga no se escribe: lo tecleado se perdería con la recarga
+  const invalid = Object.keys(errors).length > 0 || !typesOk;
   const dirty = Boolean(content) && JSON.stringify(content) !== baseline;
   const update = (patch) => setContent((c) => ({ ...c, ...patch }));
 
@@ -110,14 +122,17 @@ const RepairReportEditor = ({ reportId, role, onSent, extraActions = null, onDir
   };
 
   // La base pudo sumar procesos aprobados desde que se abrió: tras guardar se recarga para que lo siguiente parta de lo guardado.
+  // Si la recarga falla, lo guardado es lo que se ve: se conserva el contenido y no queda «sucio». Devuelve si recargó.
   const saveAndReload = async (repo) => {
-    await repo.saveDraft(reportId, content);
-    await load(true);
+    const saved = content;
+    await repo.saveDraft(reportId, saved);
+    const reloaded = await load(true);
+    if (!reloaded) setBaseline(JSON.stringify(saved));
+    return reloaded;
   };
 
   const save = () => run(async (repo) => {
-    await saveAndReload(repo);
-    toast({ title: tx('Borrador guardado') });
+    if (await saveAndReload(repo)) toast({ title: tx('Borrador guardado') });
   }, tx('No se pudo guardar.'));
 
   const preview = () => run(async (repo) => {
@@ -127,7 +142,8 @@ const RepairReportEditor = ({ reportId, role, onSent, extraActions = null, onDir
       snapshot = await repo.preview(reportId);
     }
     const { downloadRepairReportPdf } = await import('./pdf/drawRepairReportPdf');
-    await downloadRepairReportPdf(snapshot, { photoUrl: repo.photoUrl });
+    const names = readOnly ? { coordinatorName: lastVersion.coordinatorName, clientSignerName: lastVersion.clientSignerName } : {};
+    await downloadRepairReportPdf(snapshot, { ...names, photoUrl: repo.photoUrl });
   }, tx('No se pudo generar la vista previa.'));
 
   const send = async () => {
@@ -137,7 +153,9 @@ const RepairReportEditor = ({ reportId, role, onSent, extraActions = null, onDir
       setBaseline(JSON.stringify(content));
       toast({ title: tx('Informe enviado') });
     }, tx('No se pudo enviar.'));
-    if (ok) onSent?.();
+    if (!ok) return;
+    if (role === 'coordinador') await load(true); // sin navegación: el informe pasa a solo lectura
+    onSent?.();
   };
 
   const sendLabel = role === 'coordinador' ? tx('Enviar a Calidad') : tx('Enviar a revisión');
@@ -158,11 +176,11 @@ const RepairReportEditor = ({ reportId, role, onSent, extraActions = null, onDir
           ) : null}
           {readOnly ? <p className="text-sm text-ink-muted">{tx('El informe está en manos de otra persona; solo puedes verlo.')}</p> : null}
           {content.processes.map((p, i) => (
-            <ProcessCard key={p.process_id} process={p} valueTypes={valueTypes} readOnly={readOnly} photoUrl={getRepairReportRepository().photoUrl} onError={setFieldError}
+            <ProcessCard key={p.process_id} process={p} valueTypes={valueTypes} readOnly={locked} photoUrl={getRepairReportRepository().photoUrl} onError={setFieldError}
               onChange={(np) => update({ processes: content.processes.map((x, j) => (j === i ? np : x)) })} />
           ))}
-          <ConsumablesSection consumables={content.consumables} readOnly={readOnly} onError={setFieldError} onChange={(consumables) => update({ consumables })} />
-          <ToolsSection tools={tools} selected={content.tool_ids} readOnly={readOnly} onChange={(tool_ids) => update({ tool_ids })} />
+          <ConsumablesSection consumables={content.consumables} readOnly={locked} onError={setFieldError} onChange={(consumables) => update({ consumables })} />
+          <ToolsSection tools={tools} selected={content.tool_ids} readOnly={locked} onChange={(tool_ids) => update({ tool_ids })} />
           {invalid ? <p role="alert" className="text-sm text-error-text">{tx('Corrige los campos marcados antes de continuar.')}</p> : null}
           <div className="flex flex-wrap gap-2">
             {readOnly ? null : (

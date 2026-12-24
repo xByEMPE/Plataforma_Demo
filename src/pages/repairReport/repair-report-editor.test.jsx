@@ -280,9 +280,12 @@ describe('RepairReportEditor', () => {
 
   it('en solo lectura «Vista previa» dibuja el snapshot de la última versión sin guardar ni pedir la vista previa', async () => {
     const snap = { report: { code: 'A-61' }, tag: 'ultima' };
-    await setup(reportData({ versions: [{ versionNo: 1, status: 'RECHAZADO', snapshot: {} }, { versionNo: 2, status: 'ENVIADO_A_REVISION', snapshot: snap }] }));
+    await setup(reportData({ versions: [
+      { versionNo: 1, status: 'RECHAZADO', snapshot: {} },
+      { versionNo: 2, status: 'ACEPTADO', snapshot: snap, coordinatorName: 'Coord Uno', clientSignerName: 'Cliente Dos' },
+    ] }));
     fireEvent.click(screen.getByRole('button', { name: 'Vista previa' }));
-    await waitFor(() => expect(mocks.download).toHaveBeenCalledWith(snap, { photoUrl: mocks.repo.photoUrl }));
+    await waitFor(() => expect(mocks.download).toHaveBeenCalledWith(snap, { coordinatorName: 'Coord Uno', clientSignerName: 'Cliente Dos', photoUrl: mocks.repo.photoUrl }));
     expect(mocks.repo.saveDraft).not.toHaveBeenCalled();
     expect(mocks.repo.preview).not.toHaveBeenCalled();
   });
@@ -324,6 +327,49 @@ describe('RepairReportEditor', () => {
     expect(onDirtyChange).toHaveBeenLastCalledWith(true);
     fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
     await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false));
+  });
+
+  it('mientras guarda no se puede escribir (los campos se bloquean) y al terminar se desbloquean', async () => {
+    await setup();
+    let release;
+    mocks.repo.saveDraft.mockImplementation(() => new Promise((resolve) => { release = resolve; }));
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+    await waitFor(() => expect(screen.getByLabelText('Secuencia de capas')).toBeDisabled());
+    expect(screen.getByLabelText('Número de capas')).toBeDisabled();
+    expect(within(screen.getByRole('list', { name: 'Consumibles' })).getByLabelText('Cantidad de Resina epóxica')).toBeDisabled();
+    release();
+    await waitFor(() => expect(screen.getByLabelText('Secuencia de capas')).not.toBeDisabled());
+  });
+
+  it('si la recarga falla tras guardar bien: conserva lo escrito, no queda sucio y solo avisa del error de la recarga', async () => {
+    const onDirtyChange = vi.fn();
+    await setup(reportData(), { onDirtyChange });
+    fireEvent.change(screen.getByLabelText('Secuencia de capas'), { target: { value: 'nuevo' } });
+    mocks.repo.getReport.mockRejectedValue(new Error('sin red'));
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'destructive', description: 'sin red' })));
+    expect(mocks.toast).not.toHaveBeenCalledWith(expect.objectContaining({ title: 'Borrador guardado' }));
+    expect(screen.getByLabelText('Secuencia de capas')).toHaveValue('nuevo');
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(false));
+    const ev = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(false);
+  });
+
+  it('si no se pueden leer los tipos del catálogo avisa y bloquea Guardar y Enviar', async () => {
+    mocks.repo.listParameterTypes = vi.fn().mockRejectedValue(new Error('sin acceso al catálogo'));
+    await setup();
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'destructive', description: 'sin acceso al catálogo' })));
+    expect(screen.getByRole('button', { name: 'Guardar' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Enviar a revisión' })).toBeDisabled();
+  });
+
+  it('tras enviar como coordinador recarga el informe (queda de solo lectura)', async () => {
+    const { onSent } = await setup(reportData({ draft: { holder: 'coordinador', content: content(), returnReason: null, updatedAt: null } }), { role: 'coordinador' });
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar a Calidad' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Enviar' }));
+    await waitFor(() => expect(onSent).toHaveBeenCalledTimes(1));
+    expect(mocks.repo.getReport).toHaveBeenCalledTimes(2);
   });
 
   it('si no carga muestra el error', async () => {

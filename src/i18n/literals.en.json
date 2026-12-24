@@ -1708,5 +1708,6 @@
   "Volver a incluir": "Include again",
   "¿Enviar el informe?": "Send the report?",
   "No se pudo actualizar el informe.": "Could not refresh the report.",
-  "Tienes cambios sin guardar. ¿Salir sin guardarlos?": "You have unsaved changes. Leave without saving?"
+  "Tienes cambios sin guardar. ¿Salir sin guardarlos?": "You have unsaved changes. Leave without saving?",
+  "No se pudo leer el catálogo de parámetros.": "Could not read the parameter catalog."
 }
