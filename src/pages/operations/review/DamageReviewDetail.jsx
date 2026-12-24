@@ -14,6 +14,7 @@ import PageState from '@/components/feedback/PageState';
 import Skeleton from '@/components/feedback/Skeleton';
 import { getRepairReviewRepository } from '@/data/repositories/repairReviewRepository';
 import { paramLabel } from './parameterLabels';
+import { parseCorrection } from './parseCorrection';
 import { BTN_INFO, BTN_PRIMARY, BTN_SECONDARY, INPUT } from '@/lib/classes';
 
 const MIN_REASON = 10; // la base exige al menos 10 caracteres en el motivo del rechazo
@@ -28,24 +29,6 @@ const STATUS = {
 // Se redondea para mostrar (evita 0.30000000000000004); los textos pasan tal cual.
 const show = (v) => (typeof v === 'number' ? String(Math.round(v * 1000) / 1000) : String(v ?? '—'));
 const fmtDate = (iso) => (iso ? new Date(iso).toLocaleDateString(dateLocale(), { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
-
-// Número con punto o coma decimal («38,5»); nada de unidades ni separadores de miles (la base valida igual, cal_05).
-const NUMBER_RE = /^[-+]?(\d+([.,]\d*)?|[.,]\d+)$/;
-
-/**
- * Valida la corrección según el tipo del catálogo (`valueType` de repair_parameters) o, si el parámetro no está en el catálogo,
- * según el valor original (número → número). Devuelve `{ value }` o `{ error }`.
- */
-const parseCorrection = (raw, original, valueType) => {
-  const text = raw.trim();
-  if (!text) return { error: tx('Escribe el nuevo valor.') };
-  const numeric = valueType ? valueType === 'numeric' || valueType === 'integer' : typeof original === 'number';
-  if (!numeric) return { value: text };
-  if (!NUMBER_RE.test(text)) return { error: tx('El valor debe ser numérico.') };
-  const n = Number(text.replace(',', '.'));
-  if (valueType === 'integer' && !Number.isInteger(n)) return { error: tx('El valor debe ser un número entero.') };
-  return { value: n };
-};
 
 const Photos = ({ photos }) =>
   photos.length === 0 ? (

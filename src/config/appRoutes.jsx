@@ -80,8 +80,10 @@ export const APP_ROUTES = Object.freeze([
   route('/rh/capacitaciones', 'courses:read', 'Capacitaciones y exámenes', 'Calendario de cursos y exámenes médicos con asistentes.'),
   route('/rh/vehiculos', 'hr:read', 'Vehículos (lectura)', 'Consulta de vehículos.'),
   // Campo
-  route('/campo/reparaciones', SECTION_PERMISSIONS.campo, 'Mis informes de reparación', 'Proyecto, aerogenerador, pala y daño con captura por proceso.'),
-  route('/campo/reparaciones/:damageId', SECTION_PERMISSIONS.campo, 'Detalle de daño', 'Captura del daño por proceso, con fotos y materiales.'),
+  route('/campo/reparaciones', SECTION_PERMISSIONS.campo, 'Mis informes de reparación', 'Proyecto, aerogenerador, pala y daño con captura por proceso.',
+    page(() => import('@/pages/repairReport/MyRepairReportsPage'))),
+  route('/campo/reparaciones/:damageId', SECTION_PERMISSIONS.campo, 'Detalle de daño', 'Captura del daño por proceso, con fotos y materiales.',
+    page(() => import('@/pages/repairReport/RepairReportDamagePage'))),
   // Portal de soporte (todo el personal): reportar, «Mis tickets» y seguimiento
   route('/soporte', 'tickets:report', 'Portal de soporte', 'Reporta un problema y da seguimiento a tus tickets.',
     page(() => import('@/pages/soporte/SupportPortalPage'))),
