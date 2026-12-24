@@ -1728,6 +1728,13 @@
   "Informe devuelto": "Report returned",
   "Informe aceptado y daño liberado": "Report accepted and damage released",
   "No se pudo generar el PDF.": "Could not generate the PDF.",
+  "Ver informe": "View report",
+  "Firmar informe": "Sign report",
+  "Firmado el {{fecha}}": "Signed on {{fecha}}",
+  "¿Firmar el informe?": "Sign the report?",
+  "Tu firma electrónica queda registrada con tu nombre y la fecha.": "Your electronic signature is recorded with your name and the date.",
+  "No se pudo firmar el informe.": "Could not sign the report.",
+  "Informe firmado": "Report signed",
   "No se encontró la versión del informe.": "The report version was not found.",
   "Esperando informe del técnico": "Waiting for the technician's report",
   "Guarda el borrador antes de devolverlo al técnico.": "Save the draft before returning it to the technician."

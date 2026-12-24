@@ -1,8 +1,15 @@
-import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { CheckCircle2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { tx } from '@/i18n/tx';
+import { toast } from '@/components/ui/use-toast';
 import { getClientProjectsRepository } from '@/data/repositories/clientProjectsRepository';
+import { getRepairReportRepository } from '@/data/repositories/repairReportRepository';
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { BTN_SECONDARY } from '@/lib/classes';
 import ListTemplate from '@/components/templates/ListTemplate';
 import BentoCard from '@/components/ui/BentoCard';
 import EmptyState from '@/components/ui/EmptyState';
@@ -17,7 +24,7 @@ const damageMeta = (d) =>
   [d.bladePosition ? tx('Pala: {{value}}', { value: d.bladePosition }) : null, d.locationCode, d.damageType].filter(Boolean).join(' · ');
 
 /** Daños liberados de un proyecto, bajo el nombre del proyecto. */
-const ProjectGroup = ({ name, damages }) => {
+const ProjectGroup = ({ name, damages, reports, busy, onView, onSign }) => {
   const id = useId();
   return (
     <BentoCard as="section" flat aria-labelledby={id} className="p-5">
@@ -25,15 +32,31 @@ const ProjectGroup = ({ name, damages }) => {
         {name}
       </h2>
       <ul className="flex flex-col">
-        {damages.map((d) => (
-          <li key={d.id} className="flex items-baseline justify-between gap-3 border-b border-line-subtle py-2 last:border-0">
-            <div className="min-w-0">
-              <p className="text-sm font-medium text-ink">{d.turbineName || DASH}</p>
-              {damageMeta(d) ? <p className="text-xs text-ink-muted">{damageMeta(d)}</p> : null}
-            </div>
-            <span className="shrink-0 text-xs text-ink-muted">{shortDate(d.releasedAt) || DASH}</span>
-          </li>
-        ))}
+        {damages.map((d) => {
+          const report = reports.get(d.id);
+          return (
+            <li key={d.id} className="flex items-baseline justify-between gap-3 border-b border-line-subtle py-2 last:border-0">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-ink">{d.turbineName || DASH}</p>
+                {damageMeta(d) ? <p className="text-xs text-ink-muted">{damageMeta(d)}</p> : null}
+                {report?.clientSignedAt ? (
+                  <p className="text-xs text-ink-muted">{tx('Firmado el {{fecha}}', { fecha: shortDate(report.clientSignedAt) || DASH })}</p>
+                ) : null}
+              </div>
+              <div className="flex shrink-0 flex-col items-end gap-1">
+                <span className="text-xs text-ink-muted">{shortDate(d.releasedAt) || DASH}</span>
+                {report ? (
+                  <div className="flex gap-2">
+                    <button type="button" disabled={busy} className={BTN_SECONDARY} onClick={() => onView(report)}>{tx('Ver informe')}</button>
+                    {report.clientSignedAt ? null : (
+                      <button type="button" disabled={busy} className={BTN_SECONDARY} onClick={() => onSign(report)}>{tx('Firmar informe')}</button>
+                    )}
+                  </div>
+                ) : null}
+              </div>
+            </li>
+          );
+        })}
       </ul>
     </BentoCard>
   );
@@ -45,7 +68,10 @@ const ProjectGroup = ({ name, damages }) => {
  */
 const ClientPublishedRepairsPage = () => {
   useTranslation();
-  const [state, setState] = useState({ status: 'loading', groups: [], error: '' });
+  const [state, setState] = useState({ status: 'loading', groups: [], error: '', reports: new Map() });
+  const [signing, setSigning] = useState(null); // informe pendiente de confirmar
+  const [busy, setBusy] = useState(false);
+  const lock = useRef(false); // candado síncrono: el segundo clic no alcanza a ver `busy`
 
   const load = useCallback(() => {
     let cancelled = false;
@@ -54,21 +80,58 @@ const ClientPublishedRepairsPage = () => {
     Promise.all([repo.listProjects(), repo.listReleasedDamages()])
       .then(([projects, damages]) => {
         if (cancelled) return;
-        setState({ status: 'ready', groups: group(projects ?? [], damages ?? []), error: '' });
+        // Sin informe (o si falla su lectura) la lista sigue igual, sin botones.
+        return getRepairReportRepository().listClientReports((damages ?? []).map((d) => d.id))
+          .catch(() => new Map())
+          .then((reports) => !cancelled && setState({ status: 'ready', groups: group(projects ?? [], damages ?? []), error: '', reports }));
       })
-      .catch((e) => !cancelled && setState({ status: 'error', groups: [], error: e?.message || '' }));
+      .catch((e) => !cancelled && setState({ status: 'error', groups: [], error: e?.message || '', reports: new Map() }));
     return () => {
       cancelled = true;
     };
   }, []);
   useEffect(() => load(), [load]);
 
-  const { status, groups, error } = state;
-  const view = status === 'ready' && groups.length === 0 ? 'empty' : status;
-  const content = useMemo(
-    () => groups.map((g) => <ProjectGroup key={g.projectId} name={g.name} damages={g.damages} />),
-    [groups],
-  );
+  // Una sola acción a la vez; el toast lleva el mensaje de la base tal cual.
+  const act = async (fn, failTitle) => {
+    if (lock.current) return false;
+    lock.current = true;
+    setBusy(true);
+    try {
+      await fn(getRepairReportRepository());
+      return true;
+    } catch (e) {
+      toast({ variant: 'destructive', title: failTitle, description: e?.message || '' });
+      return false;
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+  };
+
+  const view = (report) => act(async (repo) => {
+    const { downloadRepairReportPdf } = await import('@/pages/repairReport/pdf/drawRepairReportPdf');
+    await downloadRepairReportPdf(report.snapshot, {
+      coordinatorName: report.coordinatorName, clientSignerName: report.clientSignerName, photoUrl: repo.photoUrl,
+    });
+  }, tx('No se pudo generar el PDF.'));
+
+  const sign = async () => {
+    const report = signing;
+    setSigning(null);
+    if (!report) return;
+    const ok = await act((repo) => repo.sign(report.reportId, report.versionNo), tx('No se pudo firmar el informe.'));
+    if (ok) {
+      toast({ title: tx('Informe firmado') });
+    }
+    load();
+  };
+
+  const { status, groups, error, reports } = state;
+  const pageStatus = status === 'ready' && groups.length === 0 ? 'empty' : status;
+  const content = groups.map((g) => (
+    <ProjectGroup key={g.projectId} name={g.name} damages={g.damages} reports={reports} busy={busy} onView={view} onSign={setSigning} />
+  ));
 
   return (
     <ListTemplate
@@ -76,7 +139,7 @@ const ClientPublishedRepairsPage = () => {
       banner={<OfflineBanner />}
     >
       <PageState
-        status={view}
+        status={pageStatus}
         error={error}
         onRetry={load}
         skeleton={<Skeleton lines={5} className="p-5" />}
@@ -84,6 +147,18 @@ const ClientPublishedRepairsPage = () => {
       >
         <div className="flex flex-col gap-4">{content}</div>
       </PageState>
+      <AlertDialog open={Boolean(signing)} onOpenChange={(open) => !open && setSigning(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{tx('¿Firmar el informe?')}</AlertDialogTitle>
+            <AlertDialogDescription>{tx('Tu firma electrónica queda registrada con tu nombre y la fecha.')}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{tx('Cancelar')}</AlertDialogCancel>
+            <AlertDialogAction disabled={busy} onClick={sign}>{tx('Firmar informe')}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </ListTemplate>
   );
 };

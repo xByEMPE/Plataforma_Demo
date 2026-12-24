@@ -229,6 +229,47 @@ const getReport = async (reportId) => {
   };
 };
 
+// Cliente: informe de cada daño liberado, con su última versión ACEPTADA (RLS ya oculta borradores y observaciones).
+const listClientReports = async (damageIds) => {
+  const out = new Map();
+  const ids = uniq(damageIds ?? []);
+  if (!ids.length) return out;
+  const reports = [];
+  for (const part of chunks(ids)) {
+    reports.push(...(await fetchAll((from, to) =>
+      supabase.from('service_reports').select('id, repair_damage_id').eq('report_type', 'reparacion').in('repair_damage_id', part).order('id').range(from, to),
+    )));
+  }
+  if (!reports.length) return out;
+  const versions = [];
+  for (const part of chunks(reports.map((r) => r.id))) {
+    versions.push(...(await fetchAll((from, to) =>
+      supabase
+        .from('service_report_versions')
+        .select('report_id, version_no, snapshot, coordinator_name, client_signer_name, client_signed_at')
+        .eq('status', 'ACEPTADO')
+        .in('report_id', part)
+        .order('report_id')
+        .order('version_no')
+        .range(from, to),
+    )));
+  }
+  const lastOf = lastVersionByReport(versions);
+  for (const r of reports) {
+    const v = lastOf.get(r.id);
+    if (!v) continue;
+    out.set(r.repair_damage_id, {
+      reportId: r.id,
+      versionNo: v.version_no,
+      snapshot: v.snapshot ?? null,
+      coordinatorName: v.coordinator_name ?? null,
+      clientSignerName: v.client_signer_name ?? null,
+      clientSignedAt: v.client_signed_at ?? null,
+    });
+  }
+  return out;
+};
+
 const listTools = async () => {
   const rows = await fetchAll((from, to) =>
     supabase.from('tools').select('id, category, name').eq('is_active', true).order('sort_order').order('id').range(from, to),
@@ -272,6 +313,7 @@ const submitReport = async (reportId) => {
 const repository = {
   listMyDamages,
   listForReview,
+  listClientReports,
   getReport,
   listTools,
   listParameterTypes,

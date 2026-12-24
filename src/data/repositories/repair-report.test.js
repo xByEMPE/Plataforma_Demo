@@ -327,3 +327,33 @@ describe('listParameterTypes', () => {
     await expect(repo.listParameterTypes(['a'])).rejects.toThrow('sin acceso');
   });
 });
+
+describe('listClientReports', () => {
+  it('une informe y versión aceptada por daño, sin versiones no aceptadas', async () => {
+    state.responses.service_reports = ok([{ id: 'r1', repair_damage_id: 'd1' }, { id: 'r2', repair_damage_id: 'd2' }]);
+    state.responses.service_report_versions = ok([
+      { report_id: 'r1', version_no: 1, snapshot: { a: 1 }, coordinator_name: 'Coord', client_signer_name: null, client_signed_at: null },
+      { report_id: 'r1', version_no: 2, snapshot: { a: 2 }, coordinator_name: 'Coord', client_signer_name: 'Ana', client_signed_at: '2026-03-06T10:00:00Z' },
+    ]);
+    const map = await repo.listClientReports(['d1', 'd2', 'd3']);
+    expect([...map.keys()]).toEqual(['d1']);
+    expect(map.get('d1')).toEqual({
+      reportId: 'r1', versionNo: 2, snapshot: { a: 2 }, coordinatorName: 'Coord', clientSignerName: 'Ana', clientSignedAt: '2026-03-06T10:00:00Z',
+    });
+    expect(callsOf('service_report_versions')[0].ops).toContainEqual(['eq', 'status', 'ACEPTADO']);
+    expect(callsOf('service_reports')[0].ops).toContainEqual(['eq', 'report_type', 'reparacion']);
+  });
+
+  it('parte los ids en tandas de 200 y sin ids no consulta', async () => {
+    await repo.listClientReports(Array.from({ length: 450 }, (_, i) => `d${i}`));
+    expect(callsOf('service_reports')).toHaveLength(3);
+    state.calls.length = 0;
+    expect((await repo.listClientReports([])).size).toBe(0);
+    expect(state.calls).toHaveLength(0);
+  });
+
+  it('propaga el error de la base', async () => {
+    state.responses.service_reports = { data: null, error: { message: 'sin acceso' } };
+    await expect(repo.listClientReports(['d1'])).rejects.toThrow('sin acceso');
+  });
+});
