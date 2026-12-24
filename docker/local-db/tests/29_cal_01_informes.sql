@@ -96,14 +96,17 @@ SET LOCAL ROLE authenticated;
 DO $$
 DECLARE r uuid; dano uuid := current_setting('t.dano')::uuid; proy uuid := current_setting('t.proy')::uuid;
 BEGIN
-  INSERT INTO public.service_reports (repair_damage_id, report_type, folio) VALUES (dano, 'reparacion', 'PRUEBA-CAL-001') RETURNING id INTO r;
-  PERFORM set_config('t.rep', r::text, false);
+  INSERT INTO public.service_reports (repair_damage_id, report_type, folio) VALUES (dano, 'reparacion', 'PRUEBA-CAL-001');
   BEGIN INSERT INTO public.service_reports (project_id, report_type, folio) VALUES (proy, 'reparacion', 'PRUEBA-CAL-002');
     ASSERT false, 'T2 un informe de reparación sin daño';
   EXCEPTION WHEN check_violation THEN NULL; END;
   BEGIN INSERT INTO public.service_reports (repair_damage_id, report_type, folio) VALUES (dano, 'reparacion', 'PRUEBA-CAL-003');
     ASSERT false, 'T2 dos informes del mismo daño';
   EXCEPTION WHEN unique_violation THEN NULL; END;
+  -- cal_07: la versión de un informe de reparación solo la crea submit_repair_report (con su foto fija; prueba 87). El circuito
+  -- genérico de cal_01 se recorre con un informe de inspección del mismo proyecto.
+  INSERT INTO public.service_reports (project_id, report_type, folio) VALUES (proy, 'inspeccion', 'PRUEBA-CAL-007') RETURNING id INTO r;
+  PERFORM set_config('t.rep', r::text, false);
 
   INSERT INTO public.service_report_versions (report_id, version_no) VALUES (r, 1);
   ASSERT (SELECT created_by FROM public.service_report_versions WHERE report_id = r AND version_no = 1) = (SELECT auth.uid()),
