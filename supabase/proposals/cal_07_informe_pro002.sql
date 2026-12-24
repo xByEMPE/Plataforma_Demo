@@ -95,9 +95,11 @@
 --    existentes y activas (números) → «Hay herramientas que no existen o no están activas»; materiales existentes → «Hay
 --    materiales que no existen»; cantidades numéricas > 0 → «Las cantidades deben ser mayores que cero». No toca los datos de
 --    campo. (La unidad de un valor no se valida: la foto fija la toma del catálogo.)
---    (tarea 3) Antes de validar, private.complete_repair_report_processes agrega con sus datos de campo los procesos del daño que
---    ni lo enviado ni el borrador guardado conocen (aprobados después de armarlo): así quien lo tiene, también el coordinador (que
---    no llama a start), puede guardar. Quitar un proceso que el borrador ya tenía sigue dando «…todos los procesos del daño».
+--    (tarea 3) Antes de validar, private.complete_repair_report_processes pone al día los procesos como start: agrega con sus datos
+--    de campo los que cuentan y ni lo enviado ni el borrador guardado conocen (aprobados después de armarlo) y quita los que el
+--    borrador guardado tenía y ya no cuentan (NO_REALIZADO o borrados); lo demás de lo enviado se queda. Así quien lo tiene, también
+--    el coordinador (que no llama a start), puede guardar. Quitar un proceso que el borrador ya tenía y cuenta sigue dando «…todos
+--    los procesos del daño»; uno ajeno que el borrador no tenía, «Hay procesos que no son de este daño».
 -- 8) public.submit_repair_report(p_report) → número de versión. Bloquea primero el daño (FOR SHARE: no se reabre mientras se
 --    congela) y luego el borrador (FOR UPDATE; dos envíos a la vez: una versión y un «El informe no está en tus manos»); mismo
 --    orden que start. Solo quien lo tiene; revalida el daño (las mismas reglas que start: si lo reabrieron no se envía).
@@ -161,7 +163,7 @@
 --     cliente firma solo lo liberado»), una vez (P0001 «Esta versión ya está firmada»; FOR UPDATE). Sella client_signed_by/at y
 --     client_signer_name = nombre del contacto ligado (company_contacts.user_id, cal_01 D8) o el correo. Sin archivo: el CHECK
 --     de cal_01 (firma ⇔ archivo) se cambia por service_report_versions_client_signature_check, que deja firmar sin archivo solo
---     una versión con foto fija. sign_service_report (cal_01, con archivo) no se toca.
+--     una versión con foto fija. sign_service_report (cal_01, con archivo) ya no firma reparación (ver 18).
 -- 14) private.can_read_report_of: en un informe de reparación, quien tiene repair_reviews:approve o el registro «proyectos» solo lo
 --     lee si ve el daño (private.visible_damage_ids()); quality:read lee todos; el equipo del proyecto y el cliente (lo aceptado)
 --     como antes. Aplica a service_reports, service_report_versions (la foto fija) y service_report_observations. Los informes
@@ -175,6 +177,10 @@
 --     de reparación de sus proyectos (photos.storage_path es el nombre del objeto en el bucket).
 -- 17) public.release_repair_damage: REVOKE EXECUTE de authenticated. La firma calidad ya solo la escribe la aceptación (el botón
 --     «Liberar daño» de la parte 1 deja de funcionar; la tarea 7 lo quita). La prueba 84 la llama como postgres.
+-- 18) public.sign_service_report (cal_01) se redefine igual con una guarda: un informe de reparación → 42501 «El informe de
+--     reparación se firma con sign_repair_report» (una sola vía de firma, con client_signer_name). Inspección/mantenimiento igual.
+-- 19) service_report_observations_insert / _update: no en informes de reparación (las escribe review_repair_report como postgres;
+--     así nadie deja a mano una observación abierta que frene la aceptación ni cierra la de una devolución). Lectura sin cambio.
 -- Cambios de la parte 1 por la revisión de la tarea 2: save_repair_report_draft completa procesos nuevos (ver 7), submit avisa a
 -- quality:write (ver 8) y el guarda de la versión frena el UPDATE directo de authenticated (ver 2).
 --
@@ -639,34 +645,55 @@ BEGIN
   END IF;
 END $$;
 
--- (tarea 3) Procesos que ni lo enviado ni el borrador guardado conocen (se aprobaron después de armarlo): se agregan con sus datos
--- de campo, en el orden del catálogo. Lo enviado no cambia; un proceso que el borrador guardado ya tenía y no viene sigue faltando
--- (y la validación lo rechaza). Si no hay nada que agregar, o la forma no es la esperada, devuelve p_content tal cual.
+-- (tarea 3) ¿Trae p_list un proceso con el mismo process_id numérico que p_elem? (pura; los cast van dentro de CASE)
+CREATE OR REPLACE FUNCTION private.repair_report_lists_process(p_list jsonb, p_elem jsonb) RETURNS boolean
+LANGUAGE sql IMMUTABLE SET search_path TO '' AS $$
+  SELECT CASE WHEN jsonb_typeof(p_elem -> 'process_id') = 'number'
+              THEN EXISTS (SELECT 1 FROM jsonb_array_elements(private.json_array_or_empty(p_list)) y(p)
+                            WHERE CASE WHEN jsonb_typeof(y.p -> 'process_id') = 'number'
+                                       THEN (y.p ->> 'process_id')::numeric = (p_elem ->> 'process_id')::numeric ELSE false END)
+              ELSE false END;
+$$;
+
+-- (tarea 3) Pone al día los procesos de lo enviado con los del daño, como start con el borrador del técnico:
+--   · se quitan los que el borrador guardado tenía y ya no cuentan (pasaron a NO_REALIZADO o ya no están);
+--   · se agregan con sus datos de campo los que cuentan y ni lo enviado ni el borrador guardado conocen (aprobados después).
+-- Lo demás de lo enviado no cambia (las correcciones de quien lo tiene se quedan). Un proceso que no cuenta y el borrador guardado
+-- no tenía (p. ej. uno ajeno) se deja para que la validación lo rechace; uno que el borrador tenía, cuenta y no viene sigue faltando.
+-- Si no hay nada que cambiar, o la forma no es la esperada, devuelve p_content tal cual.
 CREATE OR REPLACE FUNCTION private.complete_repair_report_processes(p_report uuid, p_content jsonb) RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO '' AS $$
 DECLARE
-  v_known jsonb;
+  v_stored jsonb;
+  v_field jsonb;
+  v_kept jsonb;
   v_new jsonb;
 BEGIN
   IF jsonb_typeof(p_content) IS DISTINCT FROM 'object' OR jsonb_typeof(p_content -> 'processes') IS DISTINCT FROM 'array' THEN
     RETURN p_content;
   END IF;
-  SELECT (p_content -> 'processes') || private.json_array_or_empty(dr.content -> 'processes') INTO v_known
+  SELECT private.json_array_or_empty(dr.content -> 'processes') INTO v_stored
     FROM public.service_report_drafts dr WHERE dr.report_id = p_report;
+  v_stored := coalesce(v_stored, '[]'::jsonb);
+  v_field := private.build_repair_report_content(private.report_damage_id(p_report)) -> 'processes';
+
+  SELECT coalesce(jsonb_agg(x.p ORDER BY x.o), '[]'::jsonb) INTO v_kept
+    FROM jsonb_array_elements(p_content -> 'processes') WITH ORDINALITY x(p, o)
+   WHERE NOT (private.repair_report_lists_process(v_stored, x.p) AND NOT private.repair_report_lists_process(v_field, x.p));
   SELECT jsonb_agg(fp.e ORDER BY fp.o) INTO v_new
-    FROM jsonb_array_elements(private.build_repair_report_content(private.report_damage_id(p_report)) -> 'processes') WITH ORDINALITY fp(e, o)
-   WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements(coalesce(v_known, p_content -> 'processes')) y(p)
-                      WHERE CASE WHEN jsonb_typeof(y.p -> 'process_id') = 'number'
-                                 THEN (y.p ->> 'process_id')::numeric = (fp.e ->> 'process_id')::numeric ELSE false END);
-  IF v_new IS NULL THEN
+    FROM jsonb_array_elements(v_field) WITH ORDINALITY fp(e, o)
+   WHERE NOT private.repair_report_lists_process(p_content -> 'processes', fp.e)
+     AND NOT private.repair_report_lists_process(v_stored, fp.e);
+
+  IF v_new IS NULL AND jsonb_array_length(v_kept) = jsonb_array_length(p_content -> 'processes') THEN
     RETURN p_content;
   END IF;
-  RETURN jsonb_set(p_content, '{processes}', (
+  RETURN jsonb_set(p_content, '{processes}', coalesce((
     SELECT jsonb_agg(x.p ORDER BY coalesce((SELECT rp.sort_order FROM public.repair_processes rp
                                              WHERE CASE WHEN jsonb_typeof(x.p -> 'process_id') = 'number'
                                                         THEN rp.id::numeric = (x.p ->> 'process_id')::numeric ELSE false END),
                                             2147483647), x.o)
-      FROM jsonb_array_elements((p_content -> 'processes') || v_new) WITH ORDINALITY x(p, o)));
+      FROM jsonb_array_elements(v_kept || coalesce(v_new, '[]'::jsonb)) WITH ORDINALITY x(p, o)), '[]'::jsonb));
 END $$;
 
 CREATE OR REPLACE FUNCTION public.save_repair_report_draft(p_report uuid, p_content jsonb) RETURNS void
@@ -789,6 +816,7 @@ ALTER FUNCTION private.json_string_or_null(jsonb) OWNER TO postgres;
 ALTER FUNCTION private.is_iso_date(jsonb) OWNER TO postgres;
 ALTER FUNCTION private.repair_value_key_allowed(uuid, numeric, text) OWNER TO postgres;
 ALTER FUNCTION private.complete_repair_report_processes(uuid, jsonb) OWNER TO postgres;
+ALTER FUNCTION private.repair_report_lists_process(jsonb, jsonb) OWNER TO postgres;
 ALTER FUNCTION public.start_repair_report(uuid) OWNER TO postgres;
 ALTER FUNCTION public.save_repair_report_draft(uuid, jsonb) OWNER TO postgres;
 ALTER FUNCTION public.submit_repair_report(uuid) OWNER TO postgres;
@@ -799,7 +827,7 @@ REVOKE ALL ON FUNCTION private.report_damage_id(uuid), private.is_repair_report_
   private.assert_repair_report_ready(uuid), private.assert_repair_report_content(uuid, jsonb), private.build_repair_report_content(uuid),
   private.build_repair_report_snapshot(uuid), private.guard_repair_report_version(), private.json_array_or_empty(jsonb),
   private.json_string_or_null(jsonb), private.is_iso_date(jsonb), private.repair_value_key_allowed(uuid, numeric, text),
-  private.complete_repair_report_processes(uuid, jsonb)
+  private.complete_repair_report_processes(uuid, jsonb), private.repair_report_lists_process(jsonb, jsonb)
   FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION private.report_damage_id(uuid), private.is_repair_report_coordinator(uuid) TO authenticated;
 REVOKE ALL ON FUNCTION public.start_repair_report(uuid), public.save_repair_report_draft(uuid, jsonb), public.submit_repair_report(uuid),
@@ -1101,6 +1129,50 @@ CREATE POLICY field_photos_client_report_select ON storage.objects FOR SELECT TO
 --     OJO: cal_05 hace GRANT EXECUTE … TO authenticated; volver a correr cal_05 después de cal_07 lo devolvería: correr cal_07 otra vez.
 REVOKE EXECUTE ON FUNCTION public.release_repair_damage(uuid) FROM PUBLIC, anon, authenticated;
 
+-- 18) Una sola vía de firma: sign_service_report (cal_01, con archivo) ya no firma informes de reparación (los firma
+--     sign_repair_report, con el nombre del firmante). Inspección y mantenimiento siguen igual (mismo cuerpo que cal_01).
+--     OJO: volver a correr cal_01 después de cal_07 quitaría esta guarda; correr cal_07 otra vez.
+CREATE OR REPLACE FUNCTION public.sign_service_report(p_report uuid, p_version smallint, p_path text, p_mime_type text,
+                                                      p_size_bytes bigint, p_sha256 text) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $$
+DECLARE
+  v public.service_report_versions%ROWTYPE;
+  f uuid;
+BEGIN
+  IF private.report_damage_id(p_report) IS NOT NULL THEN   -- cal_07
+    RAISE EXCEPTION 'El informe de reparación se firma con sign_repair_report' USING ERRCODE = '42501';
+  END IF;
+  IF NOT private.is_project_client(private.report_project_id(p_report)) THEN
+    RAISE EXCEPTION 'Solo el cliente del proyecto firma el informe' USING ERRCODE = '42501';
+  END IF;
+  SELECT * INTO v FROM public.service_report_versions WHERE report_id = p_report AND version_no = p_version FOR UPDATE;
+  IF v.status IS DISTINCT FROM 'ACEPTADO' THEN
+    RAISE EXCEPTION 'El cliente firma solo lo liberado' USING ERRCODE = '23514';
+  END IF;
+  IF v.client_signed_at IS NOT NULL THEN
+    RAISE EXCEPTION 'Esta versión ya está firmada' USING ERRCODE = '23514';
+  END IF;
+  IF split_part(p_path, '/', 1) <> p_report::text OR split_part(p_path, '/', 2) <> p_version::text
+     OR NOT EXISTS (SELECT 1 FROM storage.objects o WHERE o.bucket_id = 'service-reports' AND o.name = p_path) THEN
+    RAISE EXCEPTION 'Primero se sube la firma a service-reports/%/%/…', p_report, p_version USING ERRCODE = '23514';
+  END IF;
+  INSERT INTO public.stored_files (bucket, path, original_name, mime_type, size_bytes, sha256)
+  VALUES ('service-reports', p_path, regexp_replace(p_path, '^.*/', ''), p_mime_type, p_size_bytes, lower(p_sha256))
+  RETURNING id INTO f;
+  UPDATE public.service_report_versions
+     SET client_signature_file_id = f, client_signed_by = (SELECT auth.uid()), client_signed_at = now()
+   WHERE report_id = p_report AND version_no = p_version;
+END $$;
+
+-- 19) Observaciones de reparación solo por las funciones: las políticas de cal_01 dejaban a coordinador y Calidad insertar o cerrar
+--     observaciones a mano sobre una versión de reparación (y una abierta frena la aceptación). review_repair_report las escribe
+--     como postgres. Lectura sin cambio; inspección y mantenimiento siguen igual.
+ALTER POLICY service_report_observations_insert ON public.service_report_observations
+  WITH CHECK (private.report_damage_id(report_id) IS NULL AND private.can_read_report(report_id) AND NOT (SELECT private.has_role('client')));
+ALTER POLICY service_report_observations_update ON public.service_report_observations
+  USING (private.report_damage_id(report_id) IS NULL AND private.can_read_report(report_id) AND NOT (SELECT private.has_role('client')))
+  WITH CHECK (private.report_damage_id(report_id) IS NULL AND private.can_read_report(report_id) AND NOT (SELECT private.has_role('client')));
+
 -- Dueño, ejecución -----------------------------------------------------------------------------------------------------------------
 ALTER FUNCTION private.quality_writer_ids() OWNER TO postgres;
 ALTER FUNCTION private.repair_report_person_name(uuid) OWNER TO postgres;
@@ -1110,6 +1182,9 @@ ALTER FUNCTION private.can_read_report_of(uuid, uuid) OWNER TO postgres;
 ALTER FUNCTION public.review_repair_report(uuid, smallint, boolean, text) OWNER TO postgres;
 ALTER FUNCTION public.return_repair_report_to_technician(uuid, text) OWNER TO postgres;
 ALTER FUNCTION public.sign_repair_report(uuid, smallint) OWNER TO postgres;
+ALTER FUNCTION public.sign_service_report(uuid, smallint, text, text, bigint, text) OWNER TO postgres;
+REVOKE ALL ON FUNCTION public.sign_service_report(uuid, smallint, text, text, bigint, text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.sign_service_report(uuid, smallint, text, text, bigint, text) TO authenticated;
 
 REVOKE ALL ON FUNCTION private.quality_writer_ids(), private.repair_report_person_name(uuid), private.repair_report_technician_user(uuid),
   private.client_report_photo_paths() FROM PUBLIC, anon, authenticated;
@@ -1140,6 +1215,17 @@ BEGIN
      AND (SELECT qual LIKE '%report_damage_id(report_id) IS NULL%' FROM pg_policies
            WHERE schemaname = 'public' AND tablename = 'service_report_versions' AND policyname = 'service_report_versions_update'),
          'cal_07: una política deja escribir directo un informe de reparación';
+  ASSERT (SELECT with_check LIKE '%report_damage_id(report_id) IS NULL%' FROM pg_policies
+           WHERE schemaname = 'public' AND tablename = 'service_report_observations' AND policyname = 'service_report_observations_insert')
+     AND (SELECT qual LIKE '%report_damage_id(report_id) IS NULL%' AND with_check LIKE '%report_damage_id(report_id) IS NULL%' FROM pg_policies
+           WHERE schemaname = 'public' AND tablename = 'service_report_observations' AND policyname = 'service_report_observations_update')
+     AND NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = 'service_report_observations'
+                        AND cmd IN ('INSERT', 'UPDATE', 'ALL', 'DELETE')
+                        AND policyname NOT IN ('service_report_observations_insert', 'service_report_observations_update')),
+         'cal_07: una política deja escribir observaciones de reparación a mano';
+  ASSERT (SELECT prosrc LIKE '%se firma con sign_repair_report%' FROM pg_proc
+           WHERE oid = 'public.sign_service_report(uuid, smallint, text, text, bigint, text)'::regprocedure),
+         'cal_07: sign_service_report todavía firma informes de reparación';
   ASSERT NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename IN ('service_reports', 'service_report_versions')
                         AND cmd IN ('INSERT', 'UPDATE', 'ALL')
                         AND policyname NOT IN ('service_reports_insert', 'service_reports_update', 'service_report_versions_insert',
@@ -1158,7 +1244,8 @@ COMMIT;
 --     private.build_repair_report_snapshot(uuid), private.build_repair_report_content(uuid), private.assert_repair_report_ready(uuid),
 --     private.holds_repair_report(uuid), private.is_repair_report_coordinator(uuid), private.report_damage_id(uuid),
 --     private.repair_value_key_allowed(uuid, numeric, text), private.is_iso_date(jsonb), private.json_string_or_null(jsonb),
---     private.json_array_or_empty(jsonb), private.complete_repair_report_processes(uuid, jsonb), private.quality_writer_ids();
+--     private.json_array_or_empty(jsonb), private.complete_repair_report_processes(uuid, jsonb), private.quality_writer_ids(),
+--     private.repair_report_lists_process(jsonb, jsonb);
 --   ALTER TABLE public.service_report_versions DROP COLUMN snapshot, DROP COLUMN coordinator_approved_by,
 --     DROP COLUMN coordinator_approved_at, DROP COLUMN coordinator_name, DROP COLUMN client_signer_name;
 -- COMMIT;
@@ -1180,7 +1267,12 @@ COMMIT;
 --   ALTER POLICY service_report_versions_update ON public.service_report_versions
 --     USING (private.can_read_report(report_id) AND NOT (SELECT private.has_role('client')))
 --     WITH CHECK (private.can_read_report(report_id) AND NOT (SELECT private.has_role('client')));
---   -- can_read_report_of: volver a correr su definición de per_08
+--   ALTER POLICY service_report_observations_insert ON public.service_report_observations
+--     WITH CHECK (private.can_read_report(report_id) AND NOT (SELECT private.has_role('client')));
+--   ALTER POLICY service_report_observations_update ON public.service_report_observations
+--     USING (private.can_read_report(report_id) AND NOT (SELECT private.has_role('client')))
+--     WITH CHECK (private.can_read_report(report_id) AND NOT (SELECT private.has_role('client')));
+--   -- can_read_report_of: volver a correr su definición de per_08; sign_service_report: la de cal_01
 --   GRANT EXECUTE ON FUNCTION public.release_repair_damage(uuid) TO authenticated;
 -- COMMIT;
 -- Antes de revertir en la base, revertir también el front del informe (tareas 4 a 7), que llama a estas funciones.

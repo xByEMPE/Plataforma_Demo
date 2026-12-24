@@ -1008,6 +1008,35 @@ BEGIN
          'T15 un UPDATE directo cambió el informe';
 END $$;
 
+-- T15b (seguimiento) observaciones de reparación solo por las funciones; las de inspección siguen igual --------------------------
+-- Informe de inspección propio de PE-0001-26 con la versión 1 enviada a revisión (como postgres)
+SELECT set_config('t.insp_obs', gen_random_uuid()::text, true);
+INSERT INTO public.service_reports (id, project_id, report_type, folio)
+VALUES (current_setting('t.insp_obs')::uuid, current_setting('t.p1')::uuid, 'inspeccion', 'INSP-87-OBS');
+INSERT INTO public.service_report_versions (report_id, version_no, created_by)
+VALUES (current_setting('t.insp_obs')::uuid, 1, current_setting('t.tec_user')::uuid);
+DO $$
+DECLARE cuenta text; r text;
+BEGIN
+  FOREACH cuenta IN ARRAY ARRAY['coord_palas@vindgroup.test', 'quality@vindgroup.test'] LOOP
+    r := pg_temp.error_de(cuenta, format('INSERT INTO public.service_report_observations (report_id, version_no, comment) VALUES (%L, 4, ''Observación a mano'')',
+                                         current_setting('t.inf')));
+    ASSERT r LIKE '42501 %', format('T15b %s insertó a mano una observación de reparación («%s»)', cuenta, r);
+    r := pg_temp.filas_de(cuenta, format('UPDATE public.service_report_observations SET resolved_at = now() WHERE report_id = %L',
+                                         current_setting('t.inf')));
+    ASSERT r = '0 filas' OR r LIKE '42501 %', format('T15b %s cerró a mano una observación de reparación («%s»)', cuenta, r);
+    r := pg_temp.error_de(cuenta, format('INSERT INTO public.service_report_observations (report_id, version_no, comment) VALUES (%L, 1, %L)',
+                                         current_setting('t.insp_obs'), 'Observación de ' || cuenta));
+    ASSERT r = 'sin error', format('T15b %s ya no observa un informe de inspección («%s»)', cuenta, r);
+  END LOOP;
+  r := pg_temp.filas_de('quality@vindgroup.test', format('UPDATE public.service_report_observations SET resolved_at = now() WHERE report_id = %L',
+                                                         current_setting('t.insp_obs')));
+  ASSERT r = '2 filas', format('T15b Calidad ya no cierra observaciones de inspección («%s»)', r);
+  ASSERT NOT EXISTS (SELECT 1 FROM public.service_report_observations WHERE report_id = current_setting('t.inf')::uuid AND version_no = 4)
+     AND NOT EXISTS (SELECT 1 FROM public.service_report_observations WHERE report_id = current_setting('t.inf')::uuid AND resolved_at IS NOT NULL),
+         'T15b quedó o se cerró a mano una observación de reparación';
+END $$;
+
 -- T16 Calidad devuelve la versión 4: el borrador pasa al coordinador con el motivo y aviso ------------------------------------
 SELECT set_config('t.avisos_t16', (SELECT count(*)::text FROM public.notifications), true);
 DO $$
@@ -1086,6 +1115,39 @@ BEGIN
   r := pg_temp.error_de('coord_palas@vindgroup.test',
                         format('SELECT public.return_repair_report_to_technician(%L::uuid, %L)', current_setting('t.inf'), 'corto'));
   ASSERT r = 'P0001 El motivo debe tener al menos 10 caracteres', format('T17 regresar con motivo corto («%s»)', r);
+END $$;
+-- T17b (seguimiento) CL deja de contar (NO_REALIZADO): guardar lo que tenía el coordinador (con CL) lo quita y respeta lo demás;
+-- un proceso ajeno que el borrador no tenía sigue rechazado; CL vuelve a contar y guardar sin él lo agrega otra vez
+UPDATE public.process_runs SET status = 'NO_REALIZADO' WHERE id = '87870000-0000-4000-8000-0000000000e9';
+DO $$
+DECLARE r text; c jsonb; antes jsonb := (SELECT content FROM public.service_report_drafts WHERE report_id = current_setting('t.inf')::uuid);
+BEGIN
+  r := pg_temp.error_de('coord_palas@vindgroup.test',
+                        format('SELECT public.save_repair_report_draft(%L::uuid, %L::jsonb)', current_setting('t.inf'),
+                               jsonb_set(antes, '{processes,1,process_id}', (SELECT to_jsonb(id) FROM public.repair_processes WHERE code = 'LFV'))));
+  ASSERT r = 'P0001 Hay procesos que no son de este daño', format('T17b el coordinador guardó un proceso ajeno («%s»)', r);
+  r := pg_temp.error_de('coord_palas@vindgroup.test',
+                        format('SELECT public.save_repair_report_draft(%L::uuid, %L::jsonb)', current_setting('t.inf'),
+                               jsonb_set(antes, '{processes,0,values,0,value}', '41')));
+  ASSERT r = 'sin error', format('T17b el coordinador no pudo guardar con un proceso que dejó de contar («%s»)', r);
+  c := (SELECT content FROM public.service_report_drafts WHERE report_id = current_setting('t.inf')::uuid);
+  ASSERT (SELECT jsonb_agg(p ->> 'code' ORDER BY o) FROM jsonb_array_elements(c -> 'processes') WITH ORDINALITY x(p, o)) = '["EPDR", "EN", "RN"]'
+     AND c #> '{processes,0,values,0,value}' = '41'
+     AND c #> '{processes,1}' = antes #> '{processes,1}' AND c #> '{processes,2}' = antes #> '{processes,2}'
+     AND (c - 'processes') = (antes - 'processes'),
+         format('T17b no se quitó CL o cambió lo demás del coordinador: %s', c -> 'processes');
+END $$;
+UPDATE public.process_runs SET status = 'APROBADO' WHERE id = '87870000-0000-4000-8000-0000000000e9';
+DO $$
+DECLARE r text; c jsonb; antes jsonb := (SELECT content FROM public.service_report_drafts WHERE report_id = current_setting('t.inf')::uuid);
+BEGIN
+  r := pg_temp.error_de('coord_palas@vindgroup.test',
+                        format('SELECT public.save_repair_report_draft(%L::uuid, %L::jsonb)', current_setting('t.inf'), antes));
+  ASSERT r = 'sin error', format('T17b el coordinador no pudo guardar con CL de vuelta («%s»)', r);
+  c := (SELECT content FROM public.service_report_drafts WHERE report_id = current_setting('t.inf')::uuid);
+  ASSERT (SELECT jsonb_agg(p ->> 'code' ORDER BY o) FROM jsonb_array_elements(c -> 'processes') WITH ORDINALITY x(p, o)) = '["EPDR", "EN", "RN", "CL"]'
+     AND c #> '{processes,0,values,0,value}' = '41',
+         format('T17b CL no volvió con sus datos de campo: %s', c -> 'processes');
 END $$;
 SELECT set_config('t.avisos_t17', (SELECT count(*)::text FROM public.notifications), true);
 SELECT pg_temp.como('coord_palas@vindgroup.test');
@@ -1242,6 +1304,11 @@ BEGIN
   END LOOP;
   r := pg_temp.error_de('client@vindgroup.test', 'SELECT public.sign_repair_report(''87870000-0000-4000-8000-0000000000ff''::uuid, 1::smallint)');
   ASSERT r = '42501 Solo el cliente del proyecto firma el informe', format('T21 informe inexistente («%s»)', r);
+  -- (seguimiento) la firma con archivo de cal_01 ya no firma un informe de reparación
+  r := pg_temp.error_de('client@vindgroup.test',
+                        format('SELECT public.sign_service_report(%L::uuid, 6::smallint, %L, ''image/png'', 2048, %L)',
+                               current_setting('t.inf'), current_setting('t.inf') || '/6/firma.png', repeat('a', 64)));
+  ASSERT r = '42501 El informe de reparación se firma con sign_repair_report', format('T21 sign_service_report firmó reparación («%s»)', r);
   ASSERT (SELECT client_signed_at FROM public.service_report_versions WHERE report_id = current_setting('t.inf')::uuid AND version_no = 6) IS NULL,
          'T21 un intento rechazado firmó';
 END $$;
@@ -1259,6 +1326,24 @@ BEGIN
          'T21 la firma electrónica no quedó (quién, cuándo y el nombre del contacto, sin archivo)';
   r := pg_temp.error_de('client@vindgroup.test', format('SELECT public.sign_repair_report(%L::uuid, 6::smallint)', current_setting('t.inf')));
   ASSERT r = 'P0001 Esta versión ya está firmada', format('T21 segunda firma («%s»)', r);
+END $$;
+-- T21b (seguimiento) un informe de inspección aceptado se sigue firmando con sign_service_report (con archivo)
+SELECT set_config('t.insp_firma', gen_random_uuid()::text, true);
+INSERT INTO public.service_reports (id, project_id, report_type, folio)
+VALUES (current_setting('t.insp_firma')::uuid, current_setting('t.p1')::uuid, 'inspeccion', 'INSP-87-FIRMA');
+INSERT INTO public.service_report_versions (report_id, version_no, status, created_by, released_at)
+VALUES (current_setting('t.insp_firma')::uuid, 1, 'ACEPTADO', current_setting('t.tec_user')::uuid, now());
+INSERT INTO storage.objects (bucket_id, name) VALUES ('service-reports', current_setting('t.insp_firma') || '/1/firma.png');
+DO $$
+DECLARE r text;
+BEGIN
+  r := pg_temp.error_de('client@vindgroup.test',
+                        format('SELECT public.sign_service_report(%L::uuid, 1::smallint, %L, ''image/png'', 2048, %L)',
+                               current_setting('t.insp_firma'), current_setting('t.insp_firma') || '/1/firma.png', repeat('a', 64)));
+  ASSERT r = 'sin error', format('T21b el cliente ya no firma un informe de inspección («%s»)', r);
+  ASSERT EXISTS (SELECT 1 FROM public.service_report_versions WHERE report_id = current_setting('t.insp_firma')::uuid AND version_no = 1
+                    AND client_signed_by = current_setting('t.cliente_user')::uuid AND client_signature_file_id IS NOT NULL),
+         'T21b la firma con archivo del informe de inspección no quedó';
 END $$;
 
 -- T22 los informes de reparación no se escriben directo; los de inspección siguen igual ---------------------------------------
