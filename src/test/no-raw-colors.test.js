@@ -54,6 +54,7 @@ const MIGRATED_FILES = [
   'pages/repairReport/editor/ProcessCard.jsx',
   'pages/repairReport/editor/ConsumablesSection.jsx',
   'pages/repairReport/editor/ToolsSection.jsx',
+  'pages/repairReport/editor/QuantityRow.jsx',
   'pages/quality/RepairReportsPage.jsx',
   'pages/quality/RepairArchive.jsx',
   'pages/panel/sections/DocEvidenceSection.jsx',

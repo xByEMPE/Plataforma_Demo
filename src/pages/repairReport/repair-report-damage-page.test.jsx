@@ -1,13 +1,20 @@
 import React from 'react';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import '@/i18n/i18n';
 import RepairReportDamagePage from './RepairReportDamagePage';
 
 const mocks = vi.hoisted(() => ({ repo: {} }));
 vi.mock('@/data/repositories/repairReportRepository', () => ({ getRepairReportRepository: () => mocks.repo }));
-vi.mock('./RepairReportEditor', () => ({ default: ({ reportId, role }) => <p>{`editor ${reportId} ${role}`}</p> }));
+vi.mock('./RepairReportEditor', () => ({
+  default: ({ reportId, role, onDirtyChange }) => (
+    <div>
+      <p>{`editor ${reportId} ${role}`}</p>
+      <button type="button" onClick={() => onDirtyChange(true)}>ensuciar</button>
+    </div>
+  ),
+}));
 
 const setup = () =>
   render(
@@ -46,5 +53,30 @@ describe('RepairReportDamagePage', () => {
     mocks.repo.listMyDamages.mockRejectedValue(new Error('sin red'));
     setup();
     expect(await screen.findByText('sin red')).toBeInTheDocument();
+  });
+
+  it('sin cambios «Volver» navega directo a la lista', async () => {
+    mocks.repo.listMyDamages.mockResolvedValue([{ damageId: 'd1', reportId: 'r9', step: 'borrador' }]);
+    setup();
+    await screen.findByText('editor r9 tecnico');
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    fireEvent.click(screen.getByRole('link', { name: 'Volver a Mis informes de reparación' }));
+    expect(confirm).not.toHaveBeenCalled();
+    expect(await screen.findByText('lista')).toBeInTheDocument();
+    confirm.mockRestore();
+  });
+
+  it('con cambios sin guardar cancelar la confirmación evita salir y aceptarla sale', async () => {
+    mocks.repo.listMyDamages.mockResolvedValue([{ damageId: 'd1', reportId: 'r9', step: 'borrador' }]);
+    setup();
+    await screen.findByText('editor r9 tecnico');
+    fireEvent.click(screen.getByRole('button', { name: 'ensuciar' }));
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    fireEvent.click(screen.getByRole('link', { name: 'Volver a Mis informes de reparación' }));
+    expect(screen.getByText('editor r9 tecnico')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('link', { name: 'Volver a Mis informes de reparación' }));
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(await screen.findByText('lista')).toBeInTheDocument();
+    confirm.mockRestore();
   });
 });

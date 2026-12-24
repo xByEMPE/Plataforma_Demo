@@ -6,13 +6,13 @@ import { paramLabel, paramLabelEs } from '@/pages/operations/review/parameterLab
 import { parseCorrection } from '@/pages/operations/review/parseCorrection';
 import { BTN_SECONDARY, INPUT } from '@/lib/classes';
 import { useFieldError } from './useFieldError';
+import QuantityRow from './QuantityRow';
 
 const show = (v) => (typeof v === 'number' ? String(Math.round(v * 1000) / 1000) : String(v ?? ''));
-const materialLine = (m) => [m.name, `${show(m.quantity)} ${m.unit ?? ''}`.trim(), m.lot].filter(Boolean).join(' · ');
 
 // Valor editable: vacío = sin dato (null); lo demás se valida con el tipo del valor que trajo el borrador (como la corrección de Calidad).
-// Los sí/no se muestran sin editar: la base los acepta pero el técnico no los captura.
-const ValueField = ({ value: item, readOnly, onChange, onError }) => {
+// Los sí/no y lo que no es escalar se muestran sin editar: la base los acepta pero el técnico no los captura.
+const ValueField = ({ value: item, valueType, readOnly, onChange, onError }) => {
   const original = useRef(item.value).current;
   const [text, setText] = useState(show(item.value));
   const [error, setError] = useState('');
@@ -20,13 +20,17 @@ const ValueField = ({ value: item, readOnly, onChange, onError }) => {
   const label = paramLabel(item.key, paramLabelEs(item.key));
   const edit = (raw) => {
     setText(raw);
-    const parsed = raw.trim() === '' ? { value: null } : parseCorrection(raw, original);
+    const parsed = raw.trim() === '' ? { value: null } : parseCorrection(raw, original, valueType);
     setError(parsed.error ?? '');
     report(parsed.error ?? null);
     if (!parsed.error) onChange({ ...item, value: parsed.value });
   };
   if (typeof item.value === 'boolean') {
     return <li className="text-sm"><span className="font-medium">{label}</span>: {item.value ? tx('Sí') : tx('No')}</li>;
+  }
+  if (item.value !== null && typeof item.value === 'object') {
+    // La base solo acepta escalares al guardar; lo que no lo sea se muestra tal cual y se conserva sin campo.
+    return <li className="text-sm"><span className="font-medium">{label}</span>: {JSON.stringify(item.value)}</li>;
   }
   return (
     <li className="text-sm">
@@ -63,8 +67,8 @@ const PhotoTile = ({ photo, readOnly, photoUrl, onToggle }) => {
   );
 };
 
-/** Un proceso del borrador: fecha, valores, materiales del paso (solo lectura) y fotos. `onChange` recibe el proceso nuevo. */
-const ProcessCard = ({ process, readOnly, photoUrl, onChange, onError }) => {
+/** Un proceso del borrador: fecha, valores, materiales del paso y fotos. `onChange` recibe el proceso nuevo. */
+const ProcessCard = ({ process, valueTypes = {}, readOnly, photoUrl, onChange, onError }) => {
   const dateField = useFieldError(onError);
   const set = (patch) => onChange({ ...process, ...patch });
   const setAt = (list, i, item) => list.map((x, j) => (j === i ? item : x));
@@ -81,7 +85,7 @@ const ProcessCard = ({ process, readOnly, photoUrl, onChange, onError }) => {
             <h4 className="text-sm font-bold">{tx('Valores capturados')}</h4>
             <ul className="space-y-2">
               {process.values.map((v, i) => (
-                <ValueField key={v.key} value={v} readOnly={readOnly} onError={onError} onChange={(nv) => set({ values: setAt(process.values, i, nv) })} />
+                <ValueField key={v.key} value={v} valueType={valueTypes[v.key]} readOnly={readOnly} onError={onError} onChange={(nv) => set({ values: setAt(process.values, i, nv) })} />
               ))}
             </ul>
           </div>
@@ -89,7 +93,13 @@ const ProcessCard = ({ process, readOnly, photoUrl, onChange, onError }) => {
         {process.materials.length > 0 ? (
           <div>
             <h4 className="text-sm font-bold">{tx('Materiales del paso')}</h4>
-            <ul className="text-sm">{process.materials.map((m, i) => <li key={`${m.material_id}|${i}`}>{materialLine(m)}</li>)}</ul>
+            <ul className="space-y-2">
+              {process.materials.map((m, i) => (
+                <QuantityRow key={`${m.material_id}|${m.lot ?? ''}|${i}`} item={m} readOnly={readOnly} onError={onError}
+                  onChange={(nm) => set({ materials: setAt(process.materials, i, nm) })}
+                  onRemove={() => set({ materials: process.materials.filter((_, j) => j !== i) })} />
+              ))}
+            </ul>
           </div>
         ) : null}
         {process.photos.length > 0 ? (

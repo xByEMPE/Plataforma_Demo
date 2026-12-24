@@ -1706,5 +1706,7 @@
   "Sin consumibles": "No consumables",
   "Volver a Mis informes de reparación": "Back to My repair reports",
   "Volver a incluir": "Include again",
-  "¿Enviar el informe?": "Send the report?"
+  "¿Enviar el informe?": "Send the report?",
+  "No se pudo actualizar el informe.": "Could not refresh the report.",
+  "Tienes cambios sin guardar. ¿Salir sin guardarlos?": "You have unsaved changes. Leave without saving?"
 }

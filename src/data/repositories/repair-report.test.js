@@ -305,3 +305,25 @@ describe('photoUrl', () => {
     expect(await repo.photoUrl('p')).toBeNull();
   });
 });
+
+describe('listParameterTypes', () => {
+  it('lee repair_parameters por código y devuelve { código: tipo }', async () => {
+    state.responses.repair_parameters = ok([
+      { parameter_code: 'numero_capas', value_type: 'integer' },
+      { parameter_code: 'descripcion_capas', value_type: 'text' },
+    ]);
+    await expect(repo.listParameterTypes(['numero_capas', 'descripcion_capas', 'numero_capas'])).resolves.toEqual({
+      numero_capas: 'integer', descripcion_capas: 'text',
+    });
+    const [call] = callsOf('repair_parameters');
+    expect(opOf(call, 'select')[1]).toContain('value_type');
+    expect([...opOf(call, 'in')[2]].sort()).toEqual(['descripcion_capas', 'numero_capas']);
+  });
+
+  it('sin claves no consulta y un error se propaga', async () => {
+    await expect(repo.listParameterTypes([])).resolves.toEqual({});
+    expect(callsOf('repair_parameters')).toHaveLength(0);
+    state.responses.repair_parameters = { data: null, error: { message: 'sin acceso' } };
+    await expect(repo.listParameterTypes(['a'])).rejects.toThrow('sin acceso');
+  });
+});

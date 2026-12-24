@@ -236,6 +236,12 @@ const listTools = async () => {
   return rows.map((t) => ({ id: t.id, category: t.category ?? null, name: t.name }));
 };
 
+// Tipo de valor (numeric, integer, text…) de cada parámetro del catálogo, para validar lo que el técnico corrige a mano.
+const listParameterTypes = async (keys) => {
+  const rows = await fetchIn('repair_parameters', 'parameter_code, value_type', 'parameter_code', keys, ['parameter_code']);
+  return Object.fromEntries(rows.map((r) => [r.parameter_code, r.value_type]));
+};
+
 const photoUrl = async (storagePath) => {
   try {
     const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(storagePath, SIGNED_URL_SECONDS);
@@ -268,6 +274,7 @@ const repository = {
   listForReview,
   getReport,
   listTools,
+  listParameterTypes,
   photoUrl,
   preview,
   start: startReport,

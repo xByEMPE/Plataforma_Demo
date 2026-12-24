@@ -15,41 +15,55 @@ import ConsumablesSection from './editor/ConsumablesSection';
 import ToolsSection from './editor/ToolsSection';
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
+const valueKeys = (content) => [...new Set(content.processes.flatMap((p) => p.values.map((v) => v.key)))];
 
 /**
  * Editor del borrador del informe PRO-002. Solo cambia lo que la base acepta (valores, fecha, fotos excluidas, cantidades de
- * consumibles, herramientas) y devuelve la misma estructura. Lo usa el técnico y, con `role="coordinador"`, quien revisa.
- * `extraActions` es el punto de extensión de la barra de acciones (p. ej. «Devolver al técnico» del coordinador).
- * @param {{ reportId: string, role: 'tecnico'|'coordinador', onSent?: () => void, extraActions?: React.ReactNode }} props
+ * materiales y consumibles, herramientas) y devuelve la misma estructura. Lo usa el técnico y, con `role="coordinador"`, quien revisa.
+ * `extraActions` es el punto de extensión de la barra de acciones (p. ej. «Devolver al técnico» del coordinador);
+ * `onDirtyChange(bool)` avisa si hay cambios sin guardar (para confirmar antes de salir).
+ * @param {{ reportId: string, role: 'tecnico'|'coordinador', onSent?: () => void, extraActions?: React.ReactNode, onDirtyChange?: (dirty: boolean) => void }} props
  */
-const RepairReportEditor = ({ reportId, role, onSent, extraActions = null }) => {
+const RepairReportEditor = ({ reportId, role, onSent, extraActions = null, onDirtyChange }) => {
   useTranslation();
   const [state, setState] = useState({ status: 'loading', error: '' });
   const [holder, setHolder] = useState(null);
+  const [lastVersion, setLastVersion] = useState(null);
   const [returnReason, setReturnReason] = useState(null);
   const [folio, setFolio] = useState(null);
   const [content, setContent] = useState(null);
+  const [baseline, setBaseline] = useState('');
   const [tools, setTools] = useState([]);
+  const [valueTypes, setValueTypes] = useState({});
   const [errors, setErrors] = useState({});
   const [confirmSend, setConfirmSend] = useState(false);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false); // candado síncrono: el segundo clic no alcanza a ver `busy`
 
-  const load = useCallback(async () => {
-    setState({ status: 'loading', error: '' });
+  // `quiet`: recarga tras guardar (sin esqueleto, para no perder el foco); un fallo ahí avisa con un toast.
+  const load = useCallback(async (quiet = false) => {
+    if (!quiet) setState({ status: 'loading', error: '' });
     try {
       const repo = getRepairReportRepository();
       const [data, toolList] = await Promise.all([repo.getReport(reportId), repo.listTools()]);
       if (!data.draft) throw new Error(tx('Este informe no tiene borrador.'));
-      setContent(clone(data.draft.content));
+      const next = clone(data.draft.content);
+      const active = new Set(toolList.map((t) => t.id));
+      next.tool_ids = (next.tool_ids ?? []).filter((id) => active.has(id)); // una herramienta dada de baja ya no se manda
+      const types = await repo.listParameterTypes(valueKeys(next)).catch(() => ({}));
+      setContent(next);
+      setBaseline(JSON.stringify(next));
       setHolder(data.draft.holder);
+      setLastVersion(data.versions.at(-1) ?? null);
       setReturnReason(data.draft.returnReason ?? null);
       setFolio(data.report.folio ?? null);
       setTools(toolList);
+      setValueTypes(types);
       setErrors({});
       setState({ status: 'ready', error: '' });
     } catch (e) {
-      setState({ status: 'error', error: e?.message || '' });
+      if (quiet) toast({ variant: 'destructive', title: tx('No se pudo actualizar el informe.'), description: e?.message || '' });
+      else setState({ status: 'error', error: e?.message || '' });
     }
   }, [reportId]);
   useEffect(() => { load(); }, [load]);
@@ -62,9 +76,21 @@ const RepairReportEditor = ({ reportId, role, onSent, extraActions = null }) => 
     });
   }, []);
 
-  const readOnly = holder !== role;
+  // Como `private.holds_repair_report`: con una versión enviada (la última no rechazada) el informe ya no se edita,
+  // aunque el borrador siga marcado con quien lo envió.
+  const open = Boolean(lastVersion) && lastVersion.status !== 'RECHAZADO';
+  const readOnly = holder !== role || open;
   const invalid = Object.keys(errors).length > 0;
+  const dirty = Boolean(content) && JSON.stringify(content) !== baseline;
   const update = (patch) => setContent((c) => ({ ...c, ...patch }));
+
+  useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
+  useEffect(() => {
+    if (!dirty) return undefined;
+    const warn = (e) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
 
   // Una sola acción a la vez; el toast lleva el mensaje de la base tal cual.
   const run = async (fn, failTitle) => {
@@ -83,21 +109,32 @@ const RepairReportEditor = ({ reportId, role, onSent, extraActions = null }) => 
     }
   };
 
-  const save = () => run(async (repo) => {
+  // La base pudo sumar procesos aprobados desde que se abrió: tras guardar se recarga para que lo siguiente parta de lo guardado.
+  const saveAndReload = async (repo) => {
     await repo.saveDraft(reportId, content);
+    await load(true);
+  };
+
+  const save = () => run(async (repo) => {
+    await saveAndReload(repo);
     toast({ title: tx('Borrador guardado') });
   }, tx('No se pudo guardar.'));
 
   const preview = () => run(async (repo) => {
-    if (!readOnly) await repo.saveDraft(reportId, content);
+    let snapshot = lastVersion?.snapshot;
+    if (!readOnly) {
+      await saveAndReload(repo);
+      snapshot = await repo.preview(reportId);
+    }
     const { downloadRepairReportPdf } = await import('./pdf/drawRepairReportPdf');
-    await downloadRepairReportPdf(await repo.preview(reportId), { photoUrl: repo.photoUrl });
+    await downloadRepairReportPdf(snapshot, { photoUrl: repo.photoUrl });
   }, tx('No se pudo generar la vista previa.'));
 
   const send = async () => {
     const ok = await run(async (repo) => {
       await repo.saveDraft(reportId, content);
       await repo.submit(reportId);
+      setBaseline(JSON.stringify(content));
       toast({ title: tx('Informe enviado') });
     }, tx('No se pudo enviar.'));
     if (ok) onSent?.();
@@ -107,9 +144,10 @@ const RepairReportEditor = ({ reportId, role, onSent, extraActions = null }) => 
   const sendHint = role === 'coordinador'
     ? tx('El informe pasa a Calidad y ya no podrás editarlo.')
     : tx('El informe pasa al coordinador y ya no podrás editarlo.');
+  const canPreview = !readOnly || Boolean(lastVersion?.snapshot);
 
   return (
-    <PageState status={state.status} error={state.error} onRetry={load} skeleton={<Skeleton lines={6} className="p-4" />} empty={null}>
+    <PageState status={state.status} error={state.error} onRetry={() => load()} skeleton={<Skeleton lines={6} className="p-4" />} empty={null}>
       {content ? (
         <section aria-label={tx('Informe de reparación')} className="space-y-4">
           {folio ? <h2 className="text-lg font-semibold">{folio}</h2> : null}
@@ -120,7 +158,7 @@ const RepairReportEditor = ({ reportId, role, onSent, extraActions = null }) => 
           ) : null}
           {readOnly ? <p className="text-sm text-ink-muted">{tx('El informe está en manos de otra persona; solo puedes verlo.')}</p> : null}
           {content.processes.map((p, i) => (
-            <ProcessCard key={p.process_id} process={p} readOnly={readOnly} photoUrl={getRepairReportRepository().photoUrl} onError={setFieldError}
+            <ProcessCard key={p.process_id} process={p} valueTypes={valueTypes} readOnly={readOnly} photoUrl={getRepairReportRepository().photoUrl} onError={setFieldError}
               onChange={(np) => update({ processes: content.processes.map((x, j) => (j === i ? np : x)) })} />
           ))}
           <ConsumablesSection consumables={content.consumables} readOnly={readOnly} onError={setFieldError} onChange={(consumables) => update({ consumables })} />
@@ -130,7 +168,9 @@ const RepairReportEditor = ({ reportId, role, onSent, extraActions = null }) => 
             {readOnly ? null : (
               <button type="button" disabled={busy || invalid} className={BTN_SECONDARY} onClick={save}>{tx('Guardar')}</button>
             )}
-            <button type="button" disabled={busy || invalid} className={BTN_SECONDARY} onClick={preview}>{tx('Vista previa')}</button>
+            {canPreview ? (
+              <button type="button" disabled={busy || (!readOnly && invalid)} className={BTN_SECONDARY} onClick={preview}>{tx('Vista previa')}</button>
+            ) : null}
             {readOnly ? null : (
               <button type="button" disabled={busy || invalid} className={BTN_PRIMARY} onClick={() => setConfirmSend(true)}>{sendLabel}</button>
             )}

@@ -83,6 +83,7 @@ const FILES = [
   'src/pages/repairReport/editor/ProcessCard.jsx',
   'src/pages/repairReport/editor/ConsumablesSection.jsx',
   'src/pages/repairReport/editor/ToolsSection.jsx',
+  'src/pages/repairReport/editor/QuantityRow.jsx',
 ];
 
 // Textos que llegan a tx() desde constantes (no como literal directo en la llamada).
