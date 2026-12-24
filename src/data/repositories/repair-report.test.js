@@ -53,6 +53,7 @@ describe('acciones (RPC)', () => {
     ['saveDraft', ['r1', { a: 1 }], 'save_repair_report_draft', { p_report: 'r1', p_content: { a: 1 } }],
     ['review', ['r1', 2, true, null], 'review_repair_report', { p_report: 'r1', p_version: 2, p_approve: true, p_reason: null }],
     ['review', ['r1', 2, false, 'Falta la foto'], 'review_repair_report', { p_report: 'r1', p_version: 2, p_approve: false, p_reason: 'Falta la foto' }],
+    ['review', ['r1', 2, 'si', null], 'review_repair_report', { p_report: 'r1', p_version: 2, p_approve: false, p_reason: null }],
     ['returnToTechnician', ['r1', 'Corregir lotes'], 'return_repair_report_to_technician', { p_report: 'r1', p_reason: 'Corregir lotes' }],
     ['sign', ['r1', 3], 'sign_repair_report', { p_report: 'r1', p_version: 3 }],
   ])('%s llama %s con los argumentos exactos y propaga el mensaje de la base', async (method, args, fn, expected) => {
@@ -105,8 +106,10 @@ describe('listMyDamages', () => {
       dmg('d7', 'finalizado', ['APROBADO']),            // en_calidad (calidad)
       dmg('d8', 'finalizado', ['APROBADO']),            // en_calidad (devuelta al coordinador)
       dmg('d9', 'finalizado', ['APROBADO'], { turbine: null, legacy_turbine_name: 'T-viejo' }), // aceptado
+      dmg('d10', 'finalizado', ['APROBADO']),           // en_calidad con ENVIADO_A_CALIDAD (el estado real)
+      dmg('d11', 'finalizado', ['APROBADO']),           // RECHAZADO sin fila de borrador
     ]);
-    state.responses.service_reports = ok(['d4', 'd5', 'd6', 'd7', 'd8', 'd9'].map((d) => ({ id: `r-${d}`, repair_damage_id: d })));
+    state.responses.service_reports = ok(['d4', 'd5', 'd6', 'd7', 'd8', 'd9', 'd10', 'd11'].map((d) => ({ id: `r-${d}`, repair_damage_id: d })));
     state.responses.service_report_versions = ok([
       { report_id: 'r-d5', version_no: 1, status: 'RECHAZADO' },
       { report_id: 'r-d6', version_no: 1, status: 'ENVIADO_A_REVISION' },
@@ -114,6 +117,8 @@ describe('listMyDamages', () => {
       { report_id: 'r-d8', version_no: 1, status: 'RECHAZADO' },
       { report_id: 'r-d9', version_no: 1, status: 'RECHAZADO' },
       { report_id: 'r-d9', version_no: 2, status: 'ACEPTADO' },
+      { report_id: 'r-d10', version_no: 1, status: 'ENVIADO_A_CALIDAD' },
+      { report_id: 'r-d11', version_no: 1, status: 'RECHAZADO' },
     ]);
     state.responses.service_report_drafts = ok([
       { report_id: 'r-d4', holder: 'tecnico', return_reason: null },
@@ -127,7 +132,8 @@ describe('listMyDamages', () => {
     const list = await repo.listMyDamages();
     expect(Object.fromEntries(list.map((d) => [d.damageId, d.step]))).toEqual({
       d1: 'procesos', d2: 'procesos', d3: 'listo', d4: 'borrador', d5: 'devuelto',
-      d6: 'en_revision', d7: 'en_calidad', d8: 'en_calidad', d9: 'aceptado',
+      d6: 'en_revision', d7: 'en_calidad', d8: 'en_calidad', d9: 'aceptado', d10: 'en_calidad',
+      d11: 'devuelto', // sin borrador se asume que lo tiene el técnico (start_repair_report siempre crea la fila; el borrador del coordinador solo existe tras la devolución de Calidad)
     });
   });
 
@@ -163,33 +169,50 @@ describe('listMyDamages', () => {
 });
 
 describe('listForReview', () => {
-  it('separa coordinador, Calidad y devuelto al coordinador, del más viejo al más nuevo', async () => {
+  const seedReview = () => {
     state.responses.service_report_versions = (call) => {
       const inOp = call.ops.find((o) => o[0] === 'in');
       if (inOp[1] === 'status') {
         return ok([
-          { report_id: 'rA', version_no: 1, status: 'ENVIADO_A_REVISION', created_at: '2026-12-03T10:00:00Z', created_by: 'u-ana' },
-          { report_id: 'rB', version_no: 2, status: 'ENVIADO_A_CALIDAD', created_at: '2026-12-01T10:00:00Z', created_by: 'u-luis' },
-        ]);
+          { report_id: 'rA', version_no: 1, status: 'ENVIADO_A_REVISION', created_at: '2026-12-03T10:00:00Z', created_by: 'u-coord', technician_name: 'Ana' },
+          { report_id: 'rB', version_no: 2, status: 'ENVIADO_A_CALIDAD', created_at: '2026-12-01T10:00:00Z', created_by: 'u-coord', technician_name: 'Luis' },
+        ].filter((v) => inOp[2].includes(v.status)));
       }
       return ok([
-        { report_id: 'rC', version_no: 1, status: 'RECHAZADO', created_at: '2026-12-02T10:00:00Z', created_by: 'u-ana' },
+        { report_id: 'rC', version_no: 1, status: 'RECHAZADO', created_at: '2026-12-02T10:00:00Z', created_by: 'u-x', technician_name: 'Ana' },
       ]);
     };
-    state.responses.service_report_drafts = ok([{ report_id: 'rC' }]);
+    state.responses.service_report_drafts = ok([{ report_id: 'rC', updated_at: '2026-12-05T10:00:00Z' }]);
     state.responses.service_reports = ok([
       { id: 'rA', repair_damage_id: 'dA' }, { id: 'rB', repair_damage_id: 'dB' }, { id: 'rC', repair_damage_id: 'dC' },
     ]);
     const damage = (id, name) => ({ id, turbine: { name }, damage_type: { name: 'Erosión' }, project: { code: 'PE-1-26' } });
     state.responses.repair_damages = ok([damage('dA', 'WTG-1'), damage('dB', 'WTG-2'), damage('dC', 'WTG-3')]);
-    state.responses.staff_members = ok([{ user_id: 'u-ana', full_name: 'Ana' }, { user_id: 'u-luis', full_name: 'Luis' }]);
+  };
 
-    const list = await repo.listForReview();
-    expect(list.map((i) => [i.reportId, i.step])).toEqual([['rB', 'calidad'], ['rC', 'devuelto_a_coordinador'], ['rA', 'coordinador']]);
-    expect(list[2]).toEqual({
+  it('coordinador: su cola y lo devuelto por Calidad (submittedAt = cuando Calidad lo devolvió); técnico del snapshot, no created_by', async () => {
+    seedReview();
+    const list = await repo.listForReview('coordinador');
+    expect(list.map((i) => [i.reportId, i.step])).toEqual([['rA', 'coordinador'], ['rC', 'devuelto_a_coordinador']]);
+    expect(list[0]).toEqual({
       reportId: 'rA', versionNo: 1, step: 'coordinador', projectCode: 'PE-1-26', turbine: 'WTG-1', damageType: 'Erosión',
       technician: 'Ana', submittedAt: '2026-12-03T10:00:00Z',
     });
+    expect(list[1]).toMatchObject({ technician: 'Ana', submittedAt: '2026-12-05T10:00:00Z' });
+    expect(callsOf('staff_members')).toHaveLength(0);
+  });
+
+  it('calidad: solo el paso calidad', async () => {
+    seedReview();
+    const list = await repo.listForReview('calidad');
+    expect(list.map((i) => [i.reportId, i.step, i.technician])).toEqual([['rB', 'calidad', 'Luis']]);
+  });
+
+  it('pide el nombre del técnico al snapshot por ruta JSON', async () => {
+    seedReview();
+    await repo.listForReview('calidad');
+    const sel = callsOf('service_report_versions')[0].ops.find((o) => o[0] === 'select')[1];
+    expect(sel).toContain('technician_name:snapshot->technician->>name');
   });
 
   it('ignora un borrador del coordinador cuya última versión ya no es RECHAZADO', async () => {
@@ -197,15 +220,16 @@ describe('listForReview', () => {
       (call.ops.find((o) => o[0] === 'in')[1] === 'status'
         ? ok([])
         : ok([
-          { report_id: 'rC', version_no: 1, status: 'RECHAZADO', created_at: 'a', created_by: 'u' },
-          { report_id: 'rC', version_no: 2, status: 'ENVIADO_A_CALIDAD', created_at: 'b', created_by: 'u' },
+          { report_id: 'rC', version_no: 1, status: 'RECHAZADO', created_at: 'a' },
+          { report_id: 'rC', version_no: 2, status: 'ENVIADO_A_CALIDAD', created_at: 'b' },
         ]));
-    state.responses.service_report_drafts = ok([{ report_id: 'rC' }]);
-    expect(await repo.listForReview()).toEqual([]);
+    state.responses.service_report_drafts = ok([{ report_id: 'rC', updated_at: 'x' }]);
+    expect(await repo.listForReview('coordinador')).toEqual([]);
   });
 
   it('sin nada pendiente devuelve vacío', async () => {
-    expect(await repo.listForReview()).toEqual([]);
+    expect(await repo.listForReview('coordinador')).toEqual([]);
+    expect(await repo.listForReview('calidad')).toEqual([]);
   });
 });
 
@@ -240,6 +264,11 @@ describe('getReport', () => {
     expect(r.observations).toEqual([]);
     expect(r.versions.map((v) => v.status)).toEqual(['ACEPTADO']);
     expect(r.versions[0]).toMatchObject({ clientSignerName: 'Cliente', clientSignedAt: 'f', releasedAt: 'r' });
+  });
+
+  it('rechaza un informe que no es de reparación', async () => {
+    state.responses.service_reports = ok([{ id: 'r2', project_id: 'p', repair_damage_id: null, report_type: 'inspeccion', folio: 'F' }]);
+    await expect(repo.getReport('r2')).rejects.toThrow('No es un informe de reparación');
   });
 
   it('informe inexistente o invisible: error claro; error de la base se propaga', async () => {

@@ -143,40 +143,44 @@ const listMyDamages = async () => {
   });
 };
 
-const listForReview = async () => {
-  // Versiones esperando a coordinador o Calidad, y borradores que Calidad devolvió al coordinador (la última versión RECHAZADA).
+// `scope`: 'coordinador' (su cola y lo que Calidad le devolvió) o 'calidad' (solo su cola). La pantalla lo saca de los permisos.
+// El técnico sale del snapshot de la versión (nombre congelado): `created_by` puede ser el coordinador y Calidad no lee `staff_members`.
+const VERSION_SELECT = 'report_id, version_no, status, created_at, technician_name:snapshot->technician->>name';
+
+const listForReview = async (scope = 'coordinador') => {
+  const isCoord = scope === 'coordinador';
+  const waitingStatus = isCoord ? 'ENVIADO_A_REVISION' : 'ENVIADO_A_CALIDAD';
   const waiting = await fetchAll((from, to) =>
     supabase
       .from('service_report_versions')
-      .select('report_id, version_no, status, created_at, created_by')
-      .in('status', ['ENVIADO_A_REVISION', 'ENVIADO_A_CALIDAD'])
+      .select(VERSION_SELECT)
+      .in('status', [waitingStatus])
       .order('report_id')
       .order('version_no')
       .range(from, to),
   );
-  const heldRows = await fetchAll((from, to) =>
-    supabase.from('service_report_drafts').select('report_id').eq('holder', 'coordinador').order('report_id').range(from, to),
-  );
-  const heldVersions = await fetchIn('service_report_versions', 'report_id, version_no, status, created_at, created_by', 'report_id', heldRows.map((h) => h.report_id), ['report_id', 'version_no']);
-  const returned = [...lastVersionByReport(heldVersions).values()].filter((v) => v.status === 'RECHAZADO');
+  const items = waiting.map((v) => ({ v, step: isCoord ? 'coordinador' : 'calidad', at: v.created_at }));
 
-  const items = [
-    ...waiting.map((v) => ({ v, step: v.status === 'ENVIADO_A_REVISION' ? 'coordinador' : 'calidad' })),
-    ...returned.map((v) => ({ v, step: 'devuelto_a_coordinador' })),
-  ];
+  if (isCoord) {
+    // Borradores que Calidad devolvió al coordinador: la última versión sigue RECHAZADA; la fecha es la de la devolución (el borrador).
+    const held = await fetchAll((from, to) =>
+      supabase.from('service_report_drafts').select('report_id, updated_at').eq('holder', 'coordinador').order('report_id').range(from, to),
+    );
+    const heldAt = byKey(held, 'report_id');
+    const versions = await fetchIn('service_report_versions', VERSION_SELECT, 'report_id', held.map((h) => h.report_id), ['report_id', 'version_no']);
+    [...lastVersionByReport(versions).values()]
+      .filter((v) => v.status === 'RECHAZADO')
+      .forEach((v) => items.push({ v, step: 'devuelto_a_coordinador', at: heldAt.get(v.report_id)?.updated_at ?? v.created_at }));
+  }
   if (!items.length) return [];
 
   const reports = await fetchIn('service_reports', 'id, repair_damage_id', 'id', items.map((i) => i.v.report_id), ['id']);
-  const [damages, staff] = await Promise.all([
-    fetchIn('repair_damages', DAMAGE_SELECT, 'id', reports.map((r) => r.repair_damage_id), ['id']),
-    fetchIn('staff_members', 'user_id, full_name', 'user_id', items.map((i) => i.v.created_by), ['user_id']),
-  ]);
+  const damages = await fetchIn('repair_damages', DAMAGE_SELECT, 'id', reports.map((r) => r.repair_damage_id), ['id']);
   const reportMap = byKey(reports, 'id');
   const damageMap = byKey(damages, 'id');
-  const staffMap = byKey(staff, 'user_id');
 
   return items
-    .map(({ v, step }) => {
+    .map(({ v, step, at }) => {
       const d = damageMap.get(reportMap.get(v.report_id)?.repair_damage_id);
       return {
         reportId: v.report_id,
@@ -185,8 +189,8 @@ const listForReview = async () => {
         projectCode: d?.project?.code ?? null,
         turbine: d ? turbineName(d) : null,
         damageType: d?.damage_type?.name ?? null,
-        technician: staffMap.get(v.created_by)?.full_name ?? null,
-        submittedAt: v.created_at ?? null,
+        technician: v.technician_name ?? null,
+        submittedAt: at ?? null,
       };
     })
     .sort((a, b) => String(a.submittedAt).localeCompare(String(b.submittedAt)));
@@ -206,6 +210,7 @@ const getReport = async (reportId) => {
   ]);
   const report = (reportRows ?? [])[0];
   if (!report) throw new Error('No se encontró el informe');
+  if (report.report_type !== 'reparacion') throw new Error('No es un informe de reparación');
   const draft = (draftRows ?? [])[0];
   return {
     report: { id: report.id, projectId: report.project_id, damageId: report.repair_damage_id, reportType: report.report_type, folio: report.folio },
@@ -269,7 +274,7 @@ const repository = {
   saveDraft: (reportId, content) => rpc('save_repair_report_draft', { p_report: reportId, p_content: content }),
   submit: submitReport,
   review: (reportId, versionNo, approve, reason) =>
-    rpc('review_repair_report', { p_report: reportId, p_version: versionNo, p_approve: approve, p_reason: reason ?? null }),
+    rpc('review_repair_report', { p_report: reportId, p_version: versionNo, p_approve: approve === true, p_reason: reason ?? null }),
   returnToTechnician: (reportId, reason) => rpc('return_repair_report_to_technician', { p_report: reportId, p_reason: reason }),
   sign: (reportId, versionNo) => rpc('sign_repair_report', { p_report: reportId, p_version: versionNo }),
 };
