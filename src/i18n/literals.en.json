@@ -1729,5 +1729,6 @@
   "Informe aceptado y daño liberado": "Report accepted and damage released",
   "No se pudo generar el PDF.": "Could not generate the PDF.",
   "No se encontró la versión del informe.": "The report version was not found.",
-  "Esperando informe del técnico": "Waiting for the technician's report"
+  "Esperando informe del técnico": "Waiting for the technician's report",
+  "Guarda el borrador antes de devolverlo al técnico.": "Save the draft before returning it to the technician."
 }

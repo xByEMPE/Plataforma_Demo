@@ -262,31 +262,11 @@ describe('getDamageReview', () => {
     expect(state.signed).toHaveBeenCalledWith('field-photos', 'a/1.jpg', 3600);
   });
 
-  it('releasable: finalizado y todos los no NO_REALIZADO aprobados (al menos uno)', async () => {
-    setupDetail([run(), run({ id: 'r2', process_id: 2, status: 'NO_REALIZADO' })]);
-    expect((await repo.getDamageReview('d1')).releasable).toBe(true);
-
-    setupDetail([run(), run({ id: 'r2', process_id: 2, status: 'ENVIADO_A_CALIDAD' })]);
-    expect((await repo.getDamageReview('d1')).releasable).toBe(false);
-
-    setupDetail([run({ status: 'NO_REALIZADO' })]);
-    expect((await repo.getDamageReview('d1')).releasable).toBe(false);
-
-    state.responses.repair_damages = ok([damageRow('d1', { status: 'en_proceso' })]);
-    state.responses.process_runs = ok([run()]);
-    expect((await repo.getDamageReview('d1')).releasable).toBe(false);
-
-    // archivado: la base lo rechaza («El daño está archivado»), la pantalla no ofrece liberarlo
-    state.responses.repair_damages = ok([damageRow('d1', { is_archived: true })]);
-    expect((await repo.getDamageReview('d1')).releasable).toBe(false);
-  });
-
   it('released y releasedAt salen de la firma calidad', async () => {
     setupDetail([run()], { repair_damage_signoffs: ok([{ signed_at: '2026-12-10T10:00:00Z' }]) });
     const d = await repo.getDamageReview('d1');
     expect(d.damage.released).toBe(true);
     expect(d.damage.releasedAt).toBe('2026-12-10T10:00:00Z');
-    expect(d.releasable).toBe(false);
   });
 });
 

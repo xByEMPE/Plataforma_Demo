@@ -39,15 +39,18 @@ const toItem = (r, onOpen) => ({
 /**
  * Calidad › Reportes de reparación › Informes: informes PRO-002 que le tocan a quien entra (coordinador: por revisar y devueltos
  * por Calidad; Calidad: por aceptar). Abre el detalle con las acciones de su paso. `scopes` fuerza las colas (pruebas).
- * @param {{ scopes?: Array<'coordinador'|'calidad'> }} props
+ * Si el editor del coordinador tiene cambios sin guardar, se confirma antes de abrir otra fila y se avisa con `onDirtyChange`
+ * para que la página confirme al cambiar de pestaña.
+ * @param {{ scopes?: Array<'coordinador'|'calidad'>, onDirtyChange?: (dirty: boolean) => void }} props
  */
-const RepairReportsReview = ({ scopes: scopesProp }) => {
+const RepairReportsReview = ({ scopes: scopesProp, onDirtyChange }) => {
   useTranslation();
   const perms = useOptionalPermissions();
   const scopes = useMemo(() => scopesProp ?? scopesOf(perms), [scopesProp, perms]);
   const scopeKey = scopes.join(',');
   const [list, setList] = useState({ status: 'loading', rows: [], error: '' });
   const [selected, setSelected] = useState(null);
+  const [dirty, setDirty] = useState(false);
 
   const load = useCallback((quiet = false) => {
     if (!quiet) setList((l) => ({ ...l, status: 'loading', error: '' }));
@@ -58,7 +61,14 @@ const RepairReportsReview = ({ scopes: scopesProp }) => {
   }, [scopeKey]);
   useEffect(() => { load(); }, [load]);
 
-  const changed = () => { setSelected(null); load(true); };
+  const markDirty = useCallback((value) => { setDirty(value); onDirtyChange?.(value); }, [onDirtyChange]);
+  // BrowserRouter no ofrece useBlocker: con cambios sin guardar se confirma aquí (la pestaña la confirma la página)
+  const select = (row) => {
+    if (dirty && !window.confirm(tx('Tienes cambios sin guardar. ¿Salir sin guardarlos?'))) return;
+    markDirty(false);
+    setSelected(row);
+  };
+  const changed = () => { markDirty(false); setSelected(null); load(true); };
   const view = list.status === 'loading' && list.rows.length === 0 ? 'loading' : list.status === 'error' ? 'error' : list.rows.length === 0 ? 'empty' : 'ready';
   const shown = GROUPS.filter((g) => list.rows.some((r) => r.step === g.step) || scopes.includes(g.step === 'calidad' ? 'calidad' : 'coordinador'));
 
@@ -76,11 +86,11 @@ const RepairReportsReview = ({ scopes: scopesProp }) => {
             <div className="space-y-4">
               {shown.map((g) => (
                 <AttentionQueue key={g.step} title={g.title()} wrap empty={tx('No hay informes en esta lista')}
-                  items={list.rows.filter((r) => r.step === g.step).map((r) => toItem(r, setSelected))} />
+                  items={list.rows.filter((r) => r.step === g.step).map((r) => toItem(r, select))} />
               ))}
             </div>
           )}
-          preview={selected ? <RepairReportReviewDetail key={keyOf(selected)} item={selected} onChanged={changed} /> : null}
+          preview={selected ? <RepairReportReviewDetail key={keyOf(selected)} item={selected} onChanged={changed} onDirtyChange={markDirty} /> : null}
           empty={tx('Elige un informe para revisarlo.')}
         />
       </PageState>

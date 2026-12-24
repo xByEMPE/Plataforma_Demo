@@ -1,5 +1,5 @@
 import React from 'react';
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, within, waitFor } from '@testing-library/react';
 import '@/i18n/i18n';
 import RepairReportsReview from './RepairReportsReview';
@@ -10,9 +10,10 @@ vi.mock('@/components/ui/use-toast', () => ({ toast: (...a) => mocks.toast(...a)
 vi.mock('@/contexts/PermissionsContext', () => ({ useOptionalPermissions: () => mocks.perms }));
 vi.mock('@/pages/repairReport/pdf/drawRepairReportPdf', () => ({ downloadRepairReportPdf: (...a) => mocks.download(...a) }));
 vi.mock('@/pages/repairReport/RepairReportEditor', () => ({
-  default: ({ reportId, role, extraActions, onSent }) => (
+  default: ({ reportId, role, extraActions, onSent, onDirtyChange }) => (
     <section aria-label="Editor del informe" data-role={role} data-report={reportId}>
       {extraActions}
+      <button type="button" onClick={() => onDirtyChange?.(true)}>Simular cambio</button>
       <button type="button" onClick={() => onSent?.()}>Enviar a Calidad</button>
     </section>
   ),
@@ -262,6 +263,8 @@ describe('Informes PRO-002: Calidad', () => {
     expect(mocks.repo.review).toHaveBeenCalledWith('r3', 1, true, null);
     resolve();
     await waitFor(() => expect(mocks.repo.listForReview).toHaveBeenCalledTimes(2));
+    expect(mocks.toast).toHaveBeenCalledWith({ title: 'Informe aceptado y daño liberado' });
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Revisión del informe' })).not.toBeInTheDocument());
   });
 
   it('«Devolver al coordinador» exige motivo de 10 caracteres y manda review(false)', async () => {
@@ -287,10 +290,72 @@ describe('Informes PRO-002: Calidad', () => {
 
   it('un error de la base al aceptar se muestra en un toast con su mensaje', async () => {
     quality();
-    mocks.repo.review = vi.fn().mockRejectedValue(new Error('Esta versión ya no está en Calidad'));
+    mocks.repo.review = vi.fn().mockRejectedValue(new Error('Quien acepta no puede ser quien aprobó como coordinador'));
     await open(/PRJ-3/);
     fireEvent.click(await screen.findByRole('button', { name: 'Aceptar y liberar' }));
     fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Aceptar y liberar' }));
-    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'destructive', description: 'Esta versión ya no está en Calidad' })));
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'destructive', description: 'Quien acepta no puede ser quien aprobó como coordinador' })));
+    expect(screen.getByRole('region', { name: 'Revisión del informe' })).toBeInTheDocument();
+  });
+});
+
+describe('Informes PRO-002: cambios sin guardar del coordinador', () => {
+  const CONFIRM = 'Tienes cambios sin guardar. ¿Salir sin guardarlos?';
+  const editDirty = async () => {
+    setup(COORD());
+    await open(/PRJ-2/);
+    fireEvent.click(await screen.findByRole('button', { name: 'Simular cambio' }));
+  };
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it('al abrir otra fila con cambios sin guardar pide confirmar; Cancelar se queda en el editor', async () => {
+    await editDirty();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    await open(/PRJ-1/);
+    expect(confirm).toHaveBeenCalledWith(CONFIRM);
+    expect(screen.getByRole('region', { name: 'Editor del informe' })).toHaveAttribute('data-report', 'r2');
+    expect(mocks.repo.getReport).toHaveBeenCalledTimes(1);
+  });
+
+  it('si confirma salir, abre la otra fila y ya no pregunta', async () => {
+    await editDirty();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await open(/PRJ-1/);
+    expect(await screen.findByRole('heading', { name: /Versión 2/ })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Editor del informe' })).not.toBeInTheDocument();
+    await open(/PRJ-2/);
+    expect(confirm).toHaveBeenCalledTimes(1);
+  });
+
+  it('sin cambios no pregunta al cambiar de fila', async () => {
+    setup(COORD());
+    const confirm = vi.spyOn(window, 'confirm');
+    await open(/PRJ-2/);
+    await screen.findByRole('region', { name: 'Editor del informe' });
+    await open(/PRJ-1/);
+    expect(await screen.findByRole('heading', { name: /Versión 2/ })).toBeInTheDocument();
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it('con cambios sin guardar «Devolver al técnico» queda deshabilitado con un aviso: no se pierden en silencio', async () => {
+    await editDirty();
+    const btn = screen.getByRole('button', { name: 'Devolver al técnico' });
+    expect(btn).toBeDisabled();
+    expect(screen.getByText('Guarda el borrador antes de devolverlo al técnico.')).toBeInTheDocument();
+    fireEvent.click(btn);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(mocks.repo.returnToTechnician).not.toHaveBeenCalled();
+  });
+
+  it('avisa hacia arriba con onDirtyChange para que la página confirme al cambiar de pestaña', async () => {
+    const onDirtyChange = vi.fn();
+    mocks.perms = COORD();
+    mocks.repo.listForReview = vi.fn(async (scope) => (scope === 'coordinador' ? [BACK_ITEM] : []));
+    mocks.repo.getReport = vi.fn().mockResolvedValue(reportData([version(1, { status: 'RECHAZADO' })]));
+    render(<RepairReportsReview onDirtyChange={onDirtyChange} />);
+    await open(/PRJ-2/);
+    fireEvent.click(await screen.findByRole('button', { name: 'Simular cambio' }));
+    await waitFor(() => expect(onDirtyChange).toHaveBeenLastCalledWith(true));
   });
 });

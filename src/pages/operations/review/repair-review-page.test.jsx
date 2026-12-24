@@ -19,7 +19,6 @@ const detail = {
     technician: 'Ana Pérez', qualityComment: null, reviewedAt: null, values: [], photos: [],
   }],
   materials: [],
-  releasable: false,
 };
 
 beforeEach(() => {
@@ -77,7 +76,7 @@ describe('Revisión de reparaciones (datos reales)', () => {
   it('aprobar el último proceso de la última cola no desmonta el detalle y ya no ofrece liberar', async () => {
     mocks.repo.listQueue = vi.fn().mockResolvedValueOnce([item({ pending: 1 })]).mockResolvedValue([]);
     mocks.repo.getDamageReview = vi.fn().mockResolvedValueOnce(detail).mockResolvedValue({
-      ...detail, releasable: true, processes: [{ ...detail.processes[0], status: 'APROBADO' }],
+      ...detail, processes: [{ ...detail.processes[0], status: 'APROBADO' }],
     });
     render(<RepairReviewPage canReview />);
     fireEvent.click(within((await screen.findAllByRole('listitem'))[0]).getByRole('button', { name: 'Revisar' }));
@@ -89,7 +88,7 @@ describe('Revisión de reparaciones (datos reales)', () => {
 
   it('un daño con todo aprobado sigue en la cola con «Esperando informe del técnico», sin acción de liberar', async () => {
     mocks.repo.listQueue = vi.fn().mockResolvedValue([item({ pending: 0, readyToRelease: true })]);
-    mocks.repo.getDamageReview = vi.fn().mockResolvedValue({ ...detail, releasable: true, processes: [{ ...detail.processes[0], status: 'APROBADO' }] });
+    mocks.repo.getDamageReview = vi.fn().mockResolvedValue({ ...detail, processes: [{ ...detail.processes[0], status: 'APROBADO' }] });
     render(<RepairReviewPage canReview />);
     const row = (await screen.findAllByRole('listitem'))[0];
     expect(row).toHaveTextContent('Esperando informe del técnico');

@@ -35,8 +35,8 @@ const Changes = ({ changes }) => (
       <p className="text-sm text-ink-muted">{tx('Sin cambios en los datos del informe.')}</p>
     ) : (
       <ul className="space-y-1 text-sm">
-        {changes.map((c) => (
-          <li key={`${c.section}|${c.label}`}>
+        {changes.map((c, i) => (
+          <li key={`${i}|${c.section}|${c.label}`}>
             <span className="font-medium">{c.label}</span>: <span className="tabular-nums">{c.before ?? '—'} → {c.after ?? '—'}</span>
           </li>
         ))}
@@ -51,15 +51,18 @@ const Changes = ({ changes }) => (
  * - step `calidad`: «Aceptar y liberar» (con confirmación) o «Devolver al coordinador» (con motivo).
  * - step `devuelto_a_coordinador`: el borrador lo tiene el coordinador; se edita con `RepairReportEditor` y puede devolverlo al técnico.
  * Tras cada paso se avisa con `onChanged` (la lista se recarga y el detalle se cierra).
- * @param {{ item: { reportId: string, versionNo: number, step: string, technician?: string|null }, onChanged?: () => void }} props
+ * `onDirtyChange(bool)` avisa si el editor del coordinador tiene cambios sin guardar; mientras los haya, «Devolver al técnico» queda
+ * deshabilitado (devolver solo cambia de manos el borrador y no guarda lo editado).
+ * @param {{ item: { reportId: string, versionNo: number, step: string, technician?: string|null }, onChanged?: () => void, onDirtyChange?: (dirty: boolean) => void }} props
  */
-const RepairReportReviewDetail = ({ item, onChanged }) => {
+const RepairReportReviewDetail = ({ item, onChanged, onDirtyChange }) => {
   useTranslation();
   const { reportId, versionNo, step } = item;
   const [state, setState] = useState({ status: 'loading', data: null, error: '' });
   const [reasonOpen, setReasonOpen] = useState(false);
   const [confirmAccept, setConfirmAccept] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [dirty, setDirty] = useState(false);
   const lock = useRef(false); // candado síncrono: el segundo clic no alcanza a ver `busy`
 
   const load = useCallback(async () => {
@@ -91,6 +94,8 @@ const RepairReportReviewDetail = ({ item, onChanged }) => {
     }
   };
 
+  const trackDirty = useCallback((value) => { setDirty(value); onDirtyChange?.(value); }, [onDirtyChange]);
+
   const { data } = state;
   const current = data?.versions.find((v) => v.versionNo === versionNo) ?? null;
   const previous = data ? [...data.versions].filter((v) => v.versionNo < versionNo).sort((a, b) => b.versionNo - a.versionNo)[0] ?? null : null;
@@ -108,7 +113,10 @@ const RepairReportReviewDetail = ({ item, onChanged }) => {
   const rejectVersion = (reason) => act((r) => r.review(reportId, versionNo, false, reason), tx('Informe devuelto'));
 
   const returnButton = (
-    <button type="button" disabled={busy} className={BTN_DANGER} onClick={() => setReasonOpen(true)}>{tx('Devolver al técnico')}</button>
+    <>
+      <button type="button" disabled={busy || dirty} className={BTN_DANGER} onClick={() => setReasonOpen(true)}>{tx('Devolver al técnico')}</button>
+      {dirty ? <p className="w-full text-xs text-ink-muted">{tx('Guarda el borrador antes de devolverlo al técnico.')}</p> : null}
+    </>
   );
 
   return (
@@ -116,7 +124,7 @@ const RepairReportReviewDetail = ({ item, onChanged }) => {
       {data && step === 'devuelto_a_coordinador' ? (
         <section aria-label={tx('Revisión del informe')} className="space-y-4">
           <History observations={data.observations} />
-          <RepairReportEditor reportId={reportId} role="coordinador" onSent={onChanged} extraActions={returnButton} />
+          <RepairReportEditor reportId={reportId} role="coordinador" onSent={onChanged} onDirtyChange={trackDirty} extraActions={returnButton} />
           <RejectReasonDialog open={reasonOpen} minLength={MIN_REASON} title={tx('Devolver con motivo')} onOpenChange={setReasonOpen} onConfirm={returnToTechnician} />
         </section>
       ) : null}

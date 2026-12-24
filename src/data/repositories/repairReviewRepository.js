@@ -1,7 +1,7 @@
 import { supabase } from '@/lib/supabase';
 
 // Repositorio de la revisión de reparaciones (Calidad, coordinador, planner de palas). Solo datos: sin textos de UI.
-// La base es la autoridad (RLS, guard_process_run_review y las funciones cal_05); `releasable` es solo una ayuda para la pantalla.
+// La base es la autoridad (RLS, guard_process_run_review y las funciones cal_05).
 
 const BUCKET = 'field-photos';
 const SIGNED_URL_SECONDS = 3600;
@@ -240,8 +240,6 @@ const getDamageReview = async (damageId) => {
     damage: { id: damage.id, ...damageHeader(damage), status: damage.status, released, releasedAt },
     processes,
     materials: sumMaterials(materialRows ?? []),
-    releasable: !released && damage.status === 'finalizado' && !damage.is_archived && runs.length > 0
-      && runs.every((r) => r.status === 'APROBADO'),
   };
 };
 

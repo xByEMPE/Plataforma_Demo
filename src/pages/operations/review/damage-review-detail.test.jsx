@@ -23,7 +23,6 @@ const review = (over = {}) => ({
   damage: { id: 'd1', projectCode: 'PRJ-1', turbine: 'WTG-01', blade: 'A', location: 'LE', damageType: 'Erosión', status: 'finalizado', released: false, releasedAt: null },
   processes: [run()],
   materials: [{ code: 'M1', name: 'Resina epóxica', unit: 'kg', quantity: 2.5 }],
-  releasable: false,
   ...over,
 });
 
@@ -186,7 +185,7 @@ describe('DamageReviewDetail', () => {
   });
 
   it('ya no existe «Liberar daño»: ni con todos los procesos aprobados (la libera Calidad al aceptar el informe)', async () => {
-    setup(review({ processes: [run({ status: 'APROBADO' })], releasable: true }));
+    setup(review({ processes: [run({ status: 'APROBADO' })] }));
     await screen.findByRole('article', { name: /Laminación/ });
     expect(screen.queryByRole('button', { name: /Liberar/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
@@ -199,13 +198,13 @@ describe('DamageReviewDetail', () => {
   });
 
   it('sin permiso o en solo lectura no hay botones', async () => {
-    setup(review({ releasable: true }), { canReview: false });
+    setup(review(), { canReview: false });
     await screen.findByRole('article', { name: /Laminación/ });
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 
   it('modo solo lectura (archivo) no muestra acciones aunque haya permiso', async () => {
-    setup(review({ releasable: true }), { readOnly: true });
+    setup(review(), { readOnly: true });
     await screen.findByRole('article', { name: /Laminación/ });
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });

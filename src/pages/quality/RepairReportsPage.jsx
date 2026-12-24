@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { ClipboardCheck } from 'lucide-react';
@@ -25,6 +25,7 @@ const RepairReportsPage = () => {
   useTranslation();
   const { tab } = useParams();
   const navigate = useNavigate();
+  const [dirty, setDirty] = useState(false); // cambios sin guardar del informe abierto en «Informes»
   const active = TABS.some((t) => t.id === tab) ? tab : TABS[0].id;
 
   return (
@@ -42,9 +43,13 @@ const RepairReportsPage = () => {
       }
       tabs={TABS.map((t) => ({ id: t.id, label: tx(t.label) }))}
       activeTab={active}
-      onTab={(next) => navigate(`${BASE}/${next}`)}
+      onTab={(next) => {
+        if (dirty && !window.confirm(tx('Tienes cambios sin guardar. ¿Salir sin guardarlos?'))) return;
+        setDirty(false);
+        navigate(`${BASE}/${next}`);
+      }}
     >
-      {active === 'archivo' ? <RepairArchive /> : active === 'informes' ? <RepairReportsReview /> : <RepairReviewPage embedded />}
+      {active === 'archivo' ? <RepairArchive /> : active === 'informes' ? <RepairReportsReview onDirtyChange={setDirty} /> : <RepairReviewPage embedded />}
     </DetailTemplate>
   );
 };
