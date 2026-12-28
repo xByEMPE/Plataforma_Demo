@@ -215,6 +215,15 @@ describe('capturar y corregir', () => {
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
   });
 
+  it('«Corregir» pasa las fotos ya subidas del daño al diálogo', async () => {
+    renderTab();
+    await screen.findByText('3 daños');
+    fireEvent.click(screen.getByRole('button', { name: 'Corregir A-2' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByAltText('Foto del daño 2')).toHaveAttribute('src', 'http://x/2.jpg');
+    expect(within(dialog).getByText('2 de 10 fotos')).toBeInTheDocument();
+  });
+
   it('sin canManage no hay «Capturar daño» ni «Corregir»', async () => {
     mocks.repo.getPermissions.mockResolvedValue({ canManage: false });
     renderTab();

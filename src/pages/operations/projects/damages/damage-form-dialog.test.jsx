@@ -4,7 +4,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import '@/i18n/i18n';
 import DamageFormDialog from './DamageFormDialog';
 
-const mocks = vi.hoisted(() => ({ repo: { createDamages: vi.fn(), updateDamage: vi.fn(), uploadPhoto: vi.fn() } }));
+const mocks = vi.hoisted(() => ({ repo: { createDamages: vi.fn(), updateDamage: vi.fn(), uploadPhoto: vi.fn(), removePhoto: vi.fn() } }));
 vi.mock('@/data/repositories/projectDamagesRepository', () => ({ getProjectDamagesRepository: () => mocks.repo }));
 
 const CATALOGS = {
@@ -36,7 +36,14 @@ const fillRequired = () => {
 };
 const save = () => screen.getByRole('button', { name: 'Guardar' });
 
+const blob = { create: vi.fn(), revoke: vi.fn() };
 beforeEach(() => {
+  blob.create.mockReset();
+  blob.revoke.mockReset();
+  let n = 0;
+  blob.create.mockImplementation(() => `blob:x${n++}`);
+  URL.createObjectURL = blob.create;
+  URL.revokeObjectURL = blob.revoke;
   Object.values(mocks.repo).forEach((f) => f.mockReset());
   onClose.mockReset();
   onSaved.mockReset();
@@ -231,5 +238,85 @@ describe('corrección', () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(mocks.repo.updateDamage).toHaveBeenCalledWith('d1', expect.objectContaining({ severity: 5, turbineId: 't2', locationId: 'l-tip-ww', teamId: 'tm1' }));
     expect(mocks.repo.createDamages).not.toHaveBeenCalled();
+  });
+});
+
+describe('fotos con vista previa', () => {
+  const jpg = (name) => new File(['x'], name, { type: 'image/jpeg' });
+  const choose = (files) => fireEvent.change(screen.getByLabelText('Fotos'), { target: { files } });
+
+  it('elegir fotos muestra miniaturas, elegir otra vez agrega y «Quitar» libera la URL', () => {
+    renderDialog();
+    choose([jpg('a.jpg'), jpg('b.jpg')]);
+    expect(screen.getAllByRole('img')).toHaveLength(2);
+    expect(screen.getByAltText('Vista previa de a.jpg')).toHaveAttribute('src', 'blob:x0');
+    choose([jpg('c.jpg')]);
+    expect(screen.getAllByRole('img')).toHaveLength(3);
+    expect(screen.getByText('3 de 10 fotos')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Quitar foto b.jpg' }));
+    expect(blob.revoke).toHaveBeenCalledWith('blob:x1');
+    expect(screen.getAllByRole('img')).toHaveLength(2);
+  });
+
+  it('libera las vistas previas al cerrar el diálogo', () => {
+    const { unmount } = renderDialog();
+    choose([jpg('a.jpg'), jpg('b.jpg')]);
+    unmount();
+    expect(blob.revoke).toHaveBeenCalledWith('blob:x0');
+    expect(blob.revoke).toHaveBeenCalledWith('blob:x1');
+  });
+
+  it('elegir 12 de golpe agrega 10 y avisa del máximo', () => {
+    renderDialog();
+    choose(Array.from({ length: 12 }, (_, i) => jpg(`f${i}.jpg`)));
+    expect(screen.getAllByRole('img')).toHaveLength(10);
+    expect(screen.getByRole('alert')).toHaveTextContent('Máximo 10 fotos por daño');
+    expect(screen.getByText('10 de 10 fotos')).toBeInTheDocument();
+  });
+
+  const DAMAGE = {
+    id: 'd1', turbineId: 't2', bladePosition: 'C', locationId: 'l-tip-ww', damageTypeId: 'ty2', familyCode: 'GR', severity: 4,
+    lengthMm: null, widthMm: null, radiusStartMm: null, radiusEndMm: null, teamId: 'tm1',
+  };
+  const PHOTOS = [{ id: 'p1', url: 'https://x/1', source: 'captura' }, { id: 'p2', url: 'https://x/2', source: 'captura' }];
+
+  it('al corregir cuenta las fotos subidas dentro del tope', () => {
+    renderDialog({ damage: DAMAGE, photos: PHOTOS });
+    expect(screen.getByAltText('Foto del daño 1')).toHaveAttribute('src', 'https://x/1');
+    expect(screen.getByText('2 de 10 fotos')).toBeInTheDocument();
+    choose(Array.from({ length: 9 }, (_, i) => jpg(`f${i}.jpg`)));
+    expect(screen.getByText('10 de 10 fotos')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Máximo 10 fotos por daño');
+  });
+
+  it('quitar una foto subida confirma, llama removePhoto y la saca', async () => {
+    mocks.repo.removePhoto.mockResolvedValue();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    renderDialog({ damage: DAMAGE, photos: PHOTOS });
+    fireEvent.click(screen.getByRole('button', { name: 'Quitar la foto 1 del daño' }));
+    await waitFor(() => expect(screen.queryByAltText('Foto del daño 2')).toBeNull());
+    expect(mocks.repo.removePhoto).toHaveBeenCalledWith('p1');
+    expect(screen.getByText('1 de 10 fotos')).toBeInTheDocument();
+    expect(onSaved).toHaveBeenCalled();
+    confirm.mockRestore();
+  });
+
+  it('si no se confirma no se quita', () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    renderDialog({ damage: DAMAGE, photos: PHOTOS });
+    fireEvent.click(screen.getByRole('button', { name: 'Quitar la foto 1 del daño' }));
+    expect(mocks.repo.removePhoto).not.toHaveBeenCalled();
+    expect(screen.getAllByAltText(/^Foto del daño/)).toHaveLength(2);
+    confirm.mockRestore();
+  });
+
+  it('si removePhoto falla muestra el error y la foto sigue', async () => {
+    mocks.repo.removePhoto.mockRejectedValue(new Error('Sin permiso'));
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    renderDialog({ damage: DAMAGE, photos: PHOTOS });
+    fireEvent.click(screen.getByRole('button', { name: 'Quitar la foto 1 del daño' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Sin permiso');
+    expect(screen.getAllByAltText(/^Foto del daño/)).toHaveLength(2);
+    confirm.mockRestore();
   });
 });

@@ -1876,5 +1876,12 @@
   "No tienes acceso a los daños de este proyecto.": "You do not have access to this project's damages.",
   "{{archivo}}: solo imágenes de hasta 15 MB": "{{archivo}}: images up to 15 MB only",
   "Categoría del hallazgo {{hallazgo}}": "Category of finding {{hallazgo}}",
-  "Categoría…": "Category…"
+  "Categoría…": "Category…",
+  "{{n}} de 10 fotos": "{{n}} of 10 photos",
+  "Máximo 10 fotos por daño": "Maximum 10 photos per damage",
+  "Vista previa de {{archivo}}": "Preview of {{archivo}}",
+  "Foto del daño {{n}}": "Damage photo {{n}}",
+  "Quitar la foto {{n}} del daño": "Remove photo {{n}} of the damage",
+  "¿Quitar esta foto del daño?": "Remove this photo from the damage?",
+  "No se pudo quitar la foto.": "The photo could not be removed."
 }

@@ -202,6 +202,17 @@ export const getProjectDamagesRepository = () => ({
 
   uploadPhoto,
 
+  // Desactiva la foto (RPC) y luego borra el archivo. Si el borrado del archivo falla no lanza: la fila ya no cuenta.
+  async removePhoto(photoId) {
+    const path = await rpc('remove_damage_photo', { p_photo: photoId });
+    if (!path) return;
+    try {
+      await supabase.storage.from(BUCKET).remove([path]);
+    } catch {
+      // el archivo queda huérfano pero sin fila activa
+    }
+  },
+
   async listPhotos(damageIds) {
     const rows = await fetchIn('project_damage_photos', 'id, damage_id, storage_path, source, created_at', 'damage_id', damageIds,
       (q) => q.eq('is_active', true).order('created_at').order('id'));

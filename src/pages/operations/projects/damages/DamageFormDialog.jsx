@@ -1,4 +1,4 @@
-import React, { useId, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { tx } from '@/i18n/tx';
 import { getProjectDamagesRepository } from '@/data/repositories/projectDamagesRepository';
@@ -24,6 +24,7 @@ const MEASURES = ['lengthMm', 'widthMm', 'radiusStartMm', 'radiusEndMm'];
 // Mismos límites que el bucket damage-photos (ops_07): JPEG, PNG, WebP o HEIC de hasta 15 MB.
 const PHOTO_MAX_BYTES = 15 * 1024 * 1024;
 const PHOTO_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/heic']);
+const MAX_PHOTOS = 10;
 const PHOTO_EXT = /\.(jpe?g|png|webp|heic)$/i;
 const acceptablePhoto = (file) => {
   const type = String(file?.type ?? '').toLowerCase();
@@ -99,12 +100,17 @@ const Field = ({ id, label, required = false, error, children }) => (
  * Solo se monta abierto: su estado nace limpio cada vez. `onSaved` avisa a la pestaña para recargar la lista.
  * Si una foto falla el daño queda guardado: el diálogo lista los archivos que no subieron y se cierra con «Cerrar».
  */
-const DamageFormDialog = ({ projectId, catalogs, damage = null, onClose, onSaved }) => {
+const DamageFormDialog = ({ projectId, catalogs, damage = null, photos = [], onClose, onSaved }) => {
   useTranslation();
   const uid = useId();
   const isEdit = Boolean(damage);
   const [form, setForm] = useState(() => initialForm(damage, catalogs));
-  const [files, setFiles] = useState([]);
+  const [files, setFiles] = useState([]); // [{ file, url }]: url es la vista previa (object URL)
+  const [existing, setExisting] = useState(photos); // fotos ya subidas del daño (solo al corregir)
+  const [capNotice, setCapNotice] = useState(false);
+  const [photoError, setPhotoError] = useState('');
+  const filesRef = useRef(files);
+  filesRef.current = files;
   const [rejected, setRejected] = useState([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -113,7 +119,14 @@ const DamageFormDialog = ({ projectId, catalogs, damage = null, onClose, onSaved
   const teamTouched = useRef(isEdit);
   const fileInput = useRef(null);
 
+  // Libera las vistas previas que quedan al cerrar el diálogo.
+  useEffect(() => () => { filesRef.current.forEach((f) => URL.revokeObjectURL(f.url)); }, []);
+
   const id = (name) => `${uid}-${name}`;
+  const clearFiles = () => {
+    files.forEach((f) => URL.revokeObjectURL(f.url));
+    setFiles([]);
+  };
   const set = (patch) => setForm((prev) => ({ ...prev, ...patch }));
 
   const locationId = catalogs.locations.find((l) => l.zone === form.zone && l.side === form.side)?.id ?? '';
@@ -135,8 +148,25 @@ const DamageFormDialog = ({ projectId, catalogs, damage = null, onClose, onSaved
     const picked = Array.from(e.target.files ?? []);
     // Se rechazan antes de guardar: el bucket no los aceptaría.
     setRejected(picked.filter((f) => !acceptablePhoto(f)).map((f) => f.name));
-    setFiles((prev) => [...prev, ...picked.filter(acceptablePhoto)]);
+    const accepted = picked.filter(acceptablePhoto);
+    const room = Math.max(0, MAX_PHOTOS - existing.length - files.length);
+    setCapNotice(accepted.length > room);
+    setFiles((prev) => [...prev, ...accepted.slice(0, room).map((file) => ({ file, url: URL.createObjectURL(file) }))]);
     if (fileInput.current) fileInput.current.value = '';
+  };
+
+  const removeExisting = async (photo) => {
+    if (!window.confirm(tx('¿Quitar esta foto del daño?'))) return;
+    setPhotoError('');
+    try {
+      await getProjectDamagesRepository().removePhoto(photo.id);
+    } catch (e) {
+      setPhotoError(e?.message || tx('No se pudo quitar la foto.'));
+      return;
+    }
+    setExisting((prev) => prev.filter((p) => p.id !== photo.id));
+    setCapNotice(false);
+    onSaved?.(); // la lista de la pestaña refleja el cambio sin esperar a cerrar
   };
 
   const submit = async (another) => {
@@ -171,7 +201,7 @@ const DamageFormDialog = ({ projectId, catalogs, damage = null, onClose, onSaved
       return;
     }
     const names = [];
-    for (const file of files) {
+    for (const { file } of files) {
       try {
         // Secuencial: cada subida registra su fila y limpia su archivo si falla.
         await repo.uploadPhoto(projectId, damageId, file, { source: 'captura' });
@@ -183,7 +213,7 @@ const DamageFormDialog = ({ projectId, catalogs, damage = null, onClose, onSaved
     onSaved?.();
     if (names.length > 0) {
       setFailed(names);
-      setFiles([]);
+      clearFiles();
       return;
     }
     if (another) {
@@ -194,8 +224,9 @@ const DamageFormDialog = ({ projectId, catalogs, damage = null, onClose, onSaved
         bladePosition: prev.bladePosition,
         teamId: teamFor(catalogs.teams, prev.turbineId),
       }));
-      setFiles([]);
+      clearFiles();
       setRejected([]);
+      setCapNotice(false);
       setSavedNotice(true);
       return;
     }
@@ -325,16 +356,45 @@ const DamageFormDialog = ({ projectId, catalogs, damage = null, onClose, onSaved
                 {rejected.map((name) => <p key={name}>{tx('{{archivo}}: solo imágenes de hasta 15 MB', { archivo: name })}</p>)}
               </div>
             ) : null}
-            {files.length > 0 ? (
-              <ul className="flex flex-col gap-1">
-                {files.map((f, i) => (
-                  <li key={`${f.name}-${i}`} className="flex items-center justify-between gap-2 text-sm text-ink">
-                    <span className="truncate">{f.name}</span>
+            <p className="text-sm text-ink-muted" aria-live="polite">{tx('{{n}} de 10 fotos', { n: existing.length + files.length })}</p>
+            {capNotice ? (
+              <p role="alert" className="rounded-md border border-error-border bg-error-bg px-3 py-2 text-sm text-error-text">{tx('Máximo 10 fotos por daño')}</p>
+            ) : null}
+            {photoError ? (
+              <p role="alert" className="rounded-md border border-error-border bg-error-bg px-3 py-2 text-sm text-error-text">{photoError}</p>
+            ) : null}
+            {existing.length > 0 ? (
+              <ul className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {existing.map((p, i) => (
+                  <li key={p.id} className="flex flex-col gap-1">
+                    <img src={p.url} alt={tx('Foto del daño {{n}}', { n: i + 1 })} className="h-20 w-full rounded-md border border-line-subtle object-cover" />
                     <button
                       type="button"
                       className={BTN_SECONDARY}
-                      aria-label={tx('Quitar foto {{archivo}}', { archivo: f.name })}
-                      onClick={() => setFiles((prev) => prev.filter((_, j) => j !== i))}
+                      aria-label={tx('Quitar la foto {{n}} del daño', { n: i + 1 })}
+                      onClick={() => removeExisting(p)}
+                    >
+                      {tx('Quitar')}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {files.length > 0 ? (
+              <ul className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {files.map((f, i) => (
+                  <li key={`${f.file.name}-${i}`} className="flex flex-col gap-1 text-sm text-ink">
+                    <img src={f.url} alt={tx('Vista previa de {{archivo}}', { archivo: f.file.name })} className="h-20 w-full rounded-md border border-line-subtle object-cover" />
+                    <span className="truncate">{f.file.name}</span>
+                    <button
+                      type="button"
+                      className={BTN_SECONDARY}
+                      aria-label={tx('Quitar foto {{archivo}}', { archivo: f.file.name })}
+                      onClick={() => {
+                        URL.revokeObjectURL(f.url);
+                        setFiles((prev) => prev.filter((_, j) => j !== i));
+                        setCapNotice(false);
+                      }}
                     >
                       {tx('Quitar')}
                     </button>

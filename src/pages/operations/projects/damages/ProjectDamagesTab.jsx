@@ -191,6 +191,7 @@ const ProjectDamagesTab = ({ project, toolbar = null }) => {
             projectId={projectId}
             catalogs={catalogs}
             damage={dialog.damage}
+            photos={dialog.damage ? photos[dialog.damage.id] ?? [] : []}
             onClose={() => setDialog(null)}
             onSaved={refresh}
           />

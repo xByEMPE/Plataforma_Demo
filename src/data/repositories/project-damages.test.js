@@ -129,6 +129,25 @@ describe('uploadPhoto', () => {
   });
 });
 
+describe('removePhoto', () => {
+  it('desactiva la fila por RPC y luego borra el archivo', async () => {
+    state.rpc.mockResolvedValue({ data: 'p1/d1/a.jpg', error: null });
+    await repo.removePhoto('ph1');
+    expect(state.rpc).toHaveBeenCalledWith('remove_damage_photo', { p_photo: 'ph1' });
+    expect(state.remove).toHaveBeenCalledWith('damage-photos', ['p1/d1/a.jpg']);
+  });
+  it('no lanza si el borrado del archivo falla', async () => {
+    state.rpc.mockResolvedValue({ data: 'p1/d1/a.jpg', error: null });
+    state.remove.mockRejectedValue(new Error('boom'));
+    await expect(repo.removePhoto('ph1')).resolves.toBeUndefined();
+  });
+  it('lanza si la RPC falla y no toca el archivo', async () => {
+    state.rpc.mockResolvedValue({ data: null, error: { message: 'Sin permiso' } });
+    await expect(repo.removePhoto('ph1')).rejects.toThrow('Sin permiso');
+    expect(state.remove).not.toHaveBeenCalled();
+  });
+});
+
 describe('copyInspectionPhoto', () => {
   it('devuelve false sin lanzar si la imagen no está disponible', async () => {
     state.download.mockResolvedValue({ data: null, error: { message: 'Bucket not found' } });
