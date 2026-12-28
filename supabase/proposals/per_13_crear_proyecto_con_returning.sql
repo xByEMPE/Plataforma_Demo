@@ -37,6 +37,9 @@ BEGIN
   SELECT regexp_replace(qual, '\s+', ' ', 'g'), regexp_replace(with_check, '\s+', ' ', 'g') INTO v_all, v_chk FROM pg_policies
    WHERE schemaname = 'public' AND tablename = 'projects_backoffice' AND policyname = 'projects_backoffice_admin_write';
   IF v_sel LIKE '%project_scope_all%' AND v_all LIKE '%project_scope_all%' THEN
+    IF (SELECT count(*) FROM pg_policies WHERE schemaname = 'public' AND tablename = 'projects_backoffice') <> 2 THEN
+      RAISE EXCEPTION 'per_13: projects_backoffice tiene otras políticas además de las dos esperadas';
+    END IF;
     RAISE NOTICE 'per_13 ya aplicada: se vuelve a correr';
     RETURN;
   END IF;
@@ -100,6 +103,10 @@ AS $$
 $$;
 
 -- 3) Políticas de projects_backoffice sobre la propia fila (sin volver a leer la tabla)
+-- 3b) Se conserva además «id IN visible_project_ids()» (una subconsulta por sentencia, foto del inicio): en filas existentes
+--     da lo mismo que el criterio por columnas, pero mantiene el UPDATE como antes. Con RETURNING o WHERE, Postgres revisa
+--     también la fila NUEVA de un UPDATE contra estas políticas; solo por columnas, un planner que cambia la línea del
+--     proyecto (o quita su propio nombre de responsable) quedaría rechazado, cosa que antes pasaba (auditoría del 28-dic).
 DROP POLICY IF EXISTS projects_backoffice_select ON public.projects_backoffice;
 CREATE POLICY projects_backoffice_select ON public.projects_backoffice FOR SELECT TO authenticated
 USING (
@@ -107,7 +114,8 @@ USING (
         AND ((SELECT private.project_scope_all()) OR service_line IN (SELECT unnest(private.my_project_lines()))))
     OR (SELECT private.my_collaborator_id()) IN (planner_id, supervisor_id, coordinator_id)
     OR id IN (SELECT private.my_team_project_ids())
-    OR client_id IN (SELECT private.my_client_company_ids()))
+    OR client_id IN (SELECT private.my_client_company_ids())
+    OR id IN (SELECT private.visible_project_ids()))   -- 3b
   AND NOT (SELECT private.has_role('client'))
 );
 
@@ -119,7 +127,8 @@ USING (
             AND ((SELECT private.project_scope_all()) OR service_line IN (SELECT unnest(private.my_project_lines()))))
         OR (SELECT private.my_collaborator_id()) IN (planner_id, supervisor_id, coordinator_id)
         OR id IN (SELECT private.my_team_project_ids())
-        OR client_id IN (SELECT private.my_client_company_ids()))
+        OR client_id IN (SELECT private.my_client_company_ids())
+        OR id IN (SELECT private.visible_project_ids()))   -- 3b
 )
 WITH CHECK ((SELECT private.has_permission('projects', 'write')));
 

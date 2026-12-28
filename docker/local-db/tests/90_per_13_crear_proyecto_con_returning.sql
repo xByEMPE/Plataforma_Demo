@@ -6,6 +6,7 @@
 -- T4 Un planner de palas que crea un proyecto de otra línea sin ser responsable sigue sin verlo (RETURNING falla; sin
 --    RETURNING el INSERT pasa): la regla de visibilidad no se abrió.
 -- T5 UPDATE … RETURNING de un proyecto visible sigue funcionando para TI.
+-- T6 Como antes de per_13: un planner de palas puede cambiar a otra línea un proyecto que ve (UPDATE con WHERE).
 
 BEGIN;
 
@@ -23,7 +24,7 @@ GRANT SELECT ON cuentas TO authenticated;
 
 DO $$
 DECLARE
-  r record; v_antes uuid[]; v_nueva uuid[]; v_lee uuid[]; v_id uuid; v_es_cliente boolean;
+  r record; v_n int; v_antes uuid[]; v_nueva uuid[]; v_lee uuid[]; v_id uuid; v_es_cliente boolean;
 BEGIN
   IF (SELECT count(*) FROM cuentas WHERE uid IS NOT NULL) < 5 THEN
     RAISE EXCEPTION 'prueba 90: faltan cuentas de prueba (%)', (SELECT string_agg(etiqueta, ',') FROM cuentas);
@@ -110,6 +111,16 @@ BEGIN
   EXECUTE 'RESET ROLE';
   IF v_id IS NULL THEN RAISE EXCEPTION 'T5: UPDATE … RETURNING no devolvió el id'; END IF;
   RAISE NOTICE 'T5 ok';
+
+  -- T6: planner de palas cambia la línea de un proyecto de su línea (antes pasaba; no debe cerrarse)
+  SELECT * INTO r FROM cuentas WHERE etiqueta = 'planner_palas';
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', r.uid, 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  UPDATE public.projects_backoffice SET service_line = 'MANTENIMIENTO' WHERE code = 'PRUEBA-P13-planner_palas';
+  GET DIAGNOSTICS v_n = ROW_COUNT;
+  EXECUTE 'RESET ROLE';
+  IF v_n <> 1 THEN RAISE EXCEPTION 'T6: el UPDATE cambió % filas', v_n; END IF;
+  RAISE NOTICE 'T6 ok';
 END $$;
 
 ROLLBACK;
