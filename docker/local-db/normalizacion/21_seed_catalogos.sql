@@ -27,12 +27,11 @@ EXCEPTION WHEN duplicate_table OR duplicate_object THEN NULL; END $$;
 -- A · repair_locations: sort_order NOT NULL (UNIQUE (zone, side) ya en 20)
 ALTER TABLE public.repair_locations ALTER COLUMN sort_order SET NOT NULL;
 
--- A1 · repair_photo_types: applies_to + orden (previas primero) + id 11 «Bote: lote y caducidad»
+-- A1 · repair_photo_types: applies_to + orden (previas primero). El 11 «Bote: lote y caducidad» ya no va (ops_09): la foto
+--      del bote va en el consumo (repair_material_consumptions.photo_id)
 UPDATE public.repair_photo_types p SET applies_to = 'reparacion', sort_order = v.so
 FROM (VALUES (5, 1), (6, 2), (7, 3), (8, 4), (9, 5), (10, 6), (1, 7), (2, 8), (3, 9), (4, 10)) AS v(id, so)
 WHERE p.id = v.id;
-INSERT INTO public.repair_photo_types (id, name, is_pre_assessment, applies_to, sort_order)
-VALUES (11, 'Bote: lote y caducidad', false, 'material', 11) ON CONFLICT (id) DO NOTHING;
 ALTER TABLE public.repair_photo_types ALTER COLUMN applies_to SET NOT NULL, ALTER COLUMN sort_order SET NOT NULL;
 DO $$ BEGIN ALTER TABLE public.repair_photo_types ADD CONSTRAINT repair_photo_types_sort_order_key UNIQUE (sort_order);
 EXCEPTION WHEN duplicate_table OR duplicate_object THEN NULL; END $$;

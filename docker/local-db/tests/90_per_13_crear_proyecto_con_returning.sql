@@ -24,7 +24,7 @@ GRANT SELECT ON cuentas TO authenticated;
 
 DO $$
 DECLARE
-  r record; v_n int; v_antes uuid[]; v_nueva uuid[]; v_lee uuid[]; v_id uuid; v_es_cliente boolean;
+  r record; v_n int; v_antes uuid[]; v_nueva uuid[]; v_lee uuid[]; v_id uuid; v_es_cliente boolean; v_id_ti uuid; v_id_plan uuid;
 BEGIN
   IF (SELECT count(*) FROM cuentas WHERE uid IS NOT NULL) < 5 THEN
     RAISE EXCEPTION 'prueba 90: faltan cuentas de prueba (%)', (SELECT string_agg(etiqueta, ',') FROM cuentas);
@@ -83,6 +83,8 @@ BEGIN
     RETURNING id INTO v_id;
     EXECUTE 'RESET ROLE';
     IF v_id IS NULL THEN RAISE EXCEPTION 'T3 %: RETURNING no devolvió el id', r.etiqueta; END IF;
+    -- con ops_09 la base asigna el código (ignora el que se manda): T5 y T6 buscan el proyecto por id
+    IF r.etiqueta = 'ti_dev' THEN v_id_ti := v_id; ELSE v_id_plan := v_id; END IF;
     RAISE NOTICE 'T3 % ok: crea con RETURNING', r.etiqueta;
   END LOOP;
 
@@ -107,7 +109,8 @@ BEGIN
   SELECT * INTO r FROM cuentas WHERE etiqueta = 'ti_dev';
   PERFORM set_config('request.jwt.claims', json_build_object('sub', r.uid, 'role', 'authenticated')::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
-  UPDATE public.projects_backoffice SET name = name WHERE code = 'PRUEBA-P13-ti_dev' RETURNING id INTO v_id;
+  v_id := NULL;
+  UPDATE public.projects_backoffice SET name = name WHERE id = v_id_ti RETURNING id INTO v_id;
   EXECUTE 'RESET ROLE';
   IF v_id IS NULL THEN RAISE EXCEPTION 'T5: UPDATE … RETURNING no devolvió el id'; END IF;
   RAISE NOTICE 'T5 ok';
@@ -116,7 +119,7 @@ BEGIN
   SELECT * INTO r FROM cuentas WHERE etiqueta = 'planner_palas';
   PERFORM set_config('request.jwt.claims', json_build_object('sub', r.uid, 'role', 'authenticated')::text, true);
   EXECUTE 'SET LOCAL ROLE authenticated';
-  UPDATE public.projects_backoffice SET service_line = 'MANTENIMIENTO' WHERE code = 'PRUEBA-P13-planner_palas';
+  UPDATE public.projects_backoffice SET service_line = 'MANTENIMIENTO' WHERE id = v_id_plan;
   GET DIAGNOSTICS v_n = ROW_COUNT;
   EXECUTE 'RESET ROLE';
   IF v_n <> 1 THEN RAISE EXCEPTION 'T6: el UPDATE cambió % filas', v_n; END IF;
