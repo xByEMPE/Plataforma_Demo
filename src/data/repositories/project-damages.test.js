@@ -1,0 +1,148 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { getProjectDamagesRepository } from './projectDamagesRepository';
+
+const state = vi.hoisted(() => ({ calls: [], responses: {}, rpc: vi.fn(), upload: vi.fn(), remove: vi.fn(), download: vi.fn() }));
+vi.mock('@/lib/supabase', () => {
+  const builder = (table) => {
+    const call = { table, ops: [] };
+    state.calls.push(call);
+    const chain = new Proxy({}, {
+      get: (_, prop) => {
+        if (prop === 'then') {
+          return (resolve, reject) => {
+            const r = state.responses[table];
+            const out = typeof r === 'function' ? r(call) : r;
+            return Promise.resolve(out ?? { data: [], error: null }).then(resolve, reject);
+          };
+        }
+        return (...args) => {
+          call.ops.push([prop, ...args]);
+          return chain;
+        };
+      },
+    });
+    return chain;
+  };
+  return {
+    supabase: {
+      from: builder,
+      rpc: (...a) => state.rpc(...a),
+      storage: {
+        from: (bucket) => ({
+          upload: (...a) => state.upload(bucket, ...a),
+          remove: (...a) => state.remove(bucket, ...a),
+          download: (...a) => state.download(bucket, ...a),
+          createSignedUrl: async (path) => ({ data: { signedUrl: `https://x/${path}` }, error: null }),
+        }),
+      },
+    },
+  };
+});
+
+const repo = getProjectDamagesRepository();
+const ok = (data) => ({ data, error: null });
+
+beforeEach(() => {
+  state.calls.length = 0;
+  state.responses = {};
+  state.rpc.mockReset();
+  state.rpc.mockResolvedValue({ data: null, error: null });
+  state.upload.mockReset();
+  state.upload.mockResolvedValue({ data: {}, error: null });
+  state.remove.mockReset();
+  state.remove.mockResolvedValue({ data: [], error: null });
+  state.download.mockReset();
+});
+
+describe('listDamages', () => {
+  it('excluye legados y archivados, cuenta fotos, detecta trabajo de campo y ordena por número', async () => {
+    state.responses.repair_damages = ok([
+      { id: 'a', repair_number: '10', created_at: '2026-01-02', is_archived: false },
+      { id: 'b', repair_number: '2', created_at: '2026-01-03', is_archived: false, turbine: { name: 'WTG 1' } },
+      { id: 'c', repair_number: '3', created_at: '2026-01-01', is_archived: false, legacy_source: 'x' },
+      { id: 'd', repair_number: '4', created_at: '2026-01-01', is_archived: true },
+      { id: 'e', repair_number: '5', created_at: '2026-01-01', is_archived: false, legacy_id: '9' },
+    ]);
+    state.responses.process_runs = ok([{ damage_id: 'b' }]);
+    state.responses.project_damage_photos = ok([{ damage_id: 'a' }, { damage_id: 'a' }]);
+    const list = await repo.listDamages('p1');
+    expect(list.map((d) => d.id)).toEqual(['b', 'a']);
+    expect(list[0]).toMatchObject({ hasFieldWork: true, photoCount: 0, turbineName: 'WTG 1' });
+    expect(list[1]).toMatchObject({ hasFieldWork: false, photoCount: 2 });
+    const q = state.calls.find((c) => c.table === 'repair_damages');
+    expect(q.ops).toContainEqual(['eq', 'is_archived', false]);
+    expect(q.ops).toContainEqual(['is', 'legacy_source', null]);
+  });
+});
+
+describe('createDamages', () => {
+  it('llama la RPC con p_items en snake_case', async () => {
+    state.rpc.mockResolvedValue({ data: ['d1'], error: null });
+    const ids = await repo.createDamages('p1', [{ turbineId: 't', bladePosition: 'A', lengthMm: 5, sourceFindingId: 'f' }]);
+    expect(ids).toEqual(['d1']);
+    expect(state.rpc).toHaveBeenCalledWith('create_project_damages', {
+      p_project: 'p1',
+      p_items: [{ turbine_id: 't', blade_position: 'A', length_mm: 5, source_finding_id: 'f' }],
+    });
+  });
+  it('propaga el mensaje de la base', async () => {
+    state.rpc.mockResolvedValue({ data: null, error: { message: 'Ya importado' } });
+    await expect(repo.createDamages('p1', [])).rejects.toThrow('Ya importado');
+  });
+});
+
+describe('acciones', () => {
+  it('permisos, assignTeam y archive', async () => {
+    state.rpc.mockResolvedValueOnce({ data: { can_manage: true }, error: null });
+    await expect(repo.getPermissions('p1')).resolves.toEqual({ canManage: true });
+    state.rpc.mockResolvedValueOnce({ data: 2, error: null });
+    await expect(repo.assignTeam(['a', 'b'], null)).resolves.toBe(2);
+    expect(state.rpc).toHaveBeenLastCalledWith('assign_damages_team', { p_damages: ['a', 'b'], p_team: null });
+    await repo.archiveDamage('a');
+    expect(state.rpc).toHaveBeenLastCalledWith('archive_project_damage', { p_damage: 'a' });
+  });
+});
+
+describe('uploadPhoto', () => {
+  const file = { name: 'foto.PNG', type: 'image/png' };
+  it('sube y registra', async () => {
+    state.rpc.mockResolvedValue({ data: 'ph1', error: null });
+    const r = await repo.uploadPhoto('p1', 'd1', file);
+    expect(r.id).toBe('ph1');
+    expect(r.path).toMatch(/^p1\/d1\/[0-9a-f-]{36}\.png$/);
+    expect(state.upload.mock.calls[0][0]).toBe('damage-photos');
+    expect(state.rpc).toHaveBeenCalledWith('register_damage_photo', { p_damage: 'd1', p_path: r.path, p_source: 'captura', p_capture: null });
+  });
+  it('borra el archivo si el registro falla', async () => {
+    state.rpc.mockResolvedValue({ data: null, error: { message: 'Sin permiso' } });
+    await expect(repo.uploadPhoto('p1', 'd1', file)).rejects.toThrow('Sin permiso');
+    const path = state.upload.mock.calls[0][1];
+    expect(state.remove).toHaveBeenCalledWith('damage-photos', [path]);
+  });
+});
+
+describe('copyInspectionPhoto', () => {
+  it('devuelve false sin lanzar si la imagen no está disponible', async () => {
+    state.download.mockResolvedValue({ data: null, error: { message: 'Bucket not found' } });
+    await expect(repo.copyInspectionPhoto('p1', 'd1', 'a/b.jpg')).resolves.toBe(false);
+    state.download.mockRejectedValue(new Error('boom'));
+    await expect(repo.copyInspectionPhoto('p1', 'd1', 'a/b.jpg')).resolves.toBe(false);
+  });
+});
+
+describe('listFindings', () => {
+  it('marca los ya importados y arma la forma del hallazgo', async () => {
+    state.responses.findings = ok([{
+      id: 'f1', severity: '2', attributes: { damage_type: 'x' },
+      capture: { id: 'c1', storage_path: 'p.jpg', section: 'PS', blade: { position: 'A', turbine: { id: 'i1', turbine_name: '01', wind_turbine_id: null, blade_length: 45 } } },
+    }, {
+      id: 'f2', severity: '1', attributes: null,
+      capture: { id: 'c2', storage_path: 'q.jpg', section: 'SS', blade: { position: 'B', turbine: { id: 'i1', turbine_name: '01', wind_turbine_id: null, blade_length: 45 } } },
+    }]);
+    state.responses.repair_damages = ok([{ source_finding_id: 'f2' }]);
+    const list = await repo.listFindings('insp', 'p1');
+    expect(list.map((f) => f.alreadyImported)).toEqual([false, true]);
+    expect(list[0]).toMatchObject({ captureId: 'c1', bladePosition: 'A', inspectionTurbine: { name: '01', bladeLengthM: 45 } });
+    expect(state.calls.find((c) => c.table === 'findings').ops).toContainEqual(['eq', 'type', 'damage']);
+  });
+});
