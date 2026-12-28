@@ -114,7 +114,7 @@ const byTeam = (ids, teamOf) => {
  * Nunca se borran filas. `teams` ({ colaborador: equipo|null }) fija el equipo de los nuevos y reactivados (sin entrada
  * → sin equipo) y cambia el de los activos que lo traen distinto; un activo sin entrada conserva el suyo.
  */
-const syncTechnicians = async (projectId, wanted, teams = {}) => {
+const syncTechnicians = async (projectId, wanted, teams = {}, droppedTeams = new Set()) => {
   const { data } = unwrap(
     await supabase.from('project_technicians').select('collaborator_id, is_active, team_id').eq('project_id', projectId),
   );
@@ -131,7 +131,12 @@ const syncTechnicians = async (projectId, wanted, teams = {}) => {
   const off = [...active].filter((id) => !want.has(id));
   const back = [...want].filter((id) => known.has(id) && !active.has(id));
   const added = [...want].filter((id) => !known.has(id));
-  const moved = [...want].filter((id) => active.has(id) && Object.hasOwn(teams, id) && teamOf(id) !== currentTeam.get(id));
+  // Un activo sin entrada que estaba en un equipo desactivado queda sin equipo.
+  const moved = [...want].filter(
+    (id) =>
+      active.has(id) &&
+      (Object.hasOwn(teams, id) ? teamOf(id) !== currentTeam.get(id) : droppedTeams.has(currentTeam.get(id))),
+  );
   const update = (patch, ids) =>
     supabase.from('project_technicians').update(patch).eq('project_id', projectId).in('collaborator_id', ids);
   const msg = 'No se pudo actualizar el equipo';
@@ -146,6 +151,46 @@ const syncTechnicians = async (projectId, wanted, teams = {}) => {
     failOn(await supabase.from('project_technicians').insert(rows), msg);
   }
 };
+
+/**
+ * Deja los equipos del proyecto como `teams` ({ key, id?, name }, en orden): inserta los que no traen `id`, renombra los
+ * existentes que cambiaron de nombre (y reordena solo si el orden cambió) y desactiva los activos que ya no vienen
+ * (nunca se borran). Devuelve el mapa clave → id y los ids desactivados.
+ */
+const syncTeams = async (projectId, teams) => {
+  const { data } = unwrap(
+    await supabase.from('project_teams').select('id, name, sort_order').eq('project_id', projectId).eq('is_active', true).order('sort_order'),
+  );
+  const current = new Map((data ?? []).map((t) => [t.id, t]));
+  const msg = 'No se pudo guardar los equipos';
+  const ids = new Map();
+  const kept = teams.filter((t) => t.id && current.has(t.id));
+  // El orden relativo de los existentes cambió respecto al guardado → se reescribe `sort_order`.
+  const reordered = kept.map((t) => t.id).join() !== [...current.keys()].filter((id) => kept.some((t) => t.id === id)).join();
+  for (const [index, team] of teams.entries()) {
+    const name = String(team.name ?? '').trim();
+    const sortOrder = index + 1;
+    if (!team.id || !current.has(team.id)) {
+      const { data: created } = unwrap(
+        await supabase.from('project_teams').insert({ project_id: projectId, name, sort_order: sortOrder, is_active: true }).select('id').single(),
+      );
+      ids.set(team.key, created.id);
+      continue;
+    }
+    ids.set(team.key, team.id);
+    const patch = { ...(name !== current.get(team.id).name && { name }), ...(reordered && { sort_order: sortOrder }) };
+    if (Object.keys(patch).length > 0) failOn(await supabase.from('project_teams').update(patch).eq('id', team.id), msg);
+  }
+  const dropped = [...current.keys()].filter((id) => !teams.some((t) => t.id === id));
+  if (dropped.length > 0) {
+    failOn(await supabase.from('project_teams').update({ is_active: false }).eq('project_id', projectId).in('id', dropped), msg);
+  }
+  return { ids, dropped: new Set(dropped) };
+};
+
+/** Traduce `technicianTeams` (colaborador → clave local o id) a ids de equipo; una clave desconocida queda sin equipo. */
+const teamsByTechnician = (technicianTeams, ids) =>
+  Object.fromEntries(Object.entries(technicianTeams ?? {}).map(([id, key]) => [id, key == null ? null : (ids?.get(key) ?? (ids ? null : key))]));
 
 const joinPlace = (city, state) => [city, state].filter(Boolean).join(', ') || DASH;
 
@@ -365,10 +410,10 @@ const repository = {
         .eq('is_active', true)
         .order('full_name'),
     );
+    const list = (v) => (Array.isArray(v) ? v : v ? [v] : []);
     return (data ?? []).map((c) => {
-      const position = Array.isArray(c.job_positions) ? c.job_positions[0] : c.job_positions;
-      const link = Array.isArray(position?.job_position_roles) ? position.job_position_roles[0] : position?.job_position_roles;
-      return { id: c.id, name: c.full_name ?? DASH, isTechnician: link?.role_key === TECHNICIAN_ROLE_KEY };
+      const roles = [...new Set(list(c.job_positions).flatMap((p) => list(p?.job_position_roles)).map((r) => r?.role_key).filter(Boolean))];
+      return { id: c.id, name: c.full_name ?? DASH, isTechnician: roles.includes(TECHNICIAN_ROLE_KEY), roles };
     });
   },
 
@@ -387,14 +432,19 @@ const repository = {
     );
     const projectId = data.id;
     const technicianIds = draft.technicianIds ?? [];
-    if (technicianIds.length > 0) {
-      const { error } = await supabase
-        .from('project_technicians')
-        .insert(technicianIds.map((collaboratorId) => ({ project_id: projectId, collaborator_id: collaboratorId })));
-      if (error) {
-        await supabase.from('projects_backoffice').delete().eq('id', projectId);
-        throw new Error(error.message || 'No se pudo asignar el equipo');
+    try {
+      // Los equipos van antes que los técnicos: cada técnico se guarda con el id de su equipo.
+      const { ids } = Array.isArray(draft.teams) ? await syncTeams(projectId, draft.teams) : { ids: null };
+      const teamOf = teamsByTechnician(draft.technicianTeams, ids);
+      if (technicianIds.length > 0) {
+        const { error } = await supabase
+          .from('project_technicians')
+          .insert(technicianIds.map((collaboratorId) => ({ project_id: projectId, collaborator_id: collaboratorId, team_id: teamOf[collaboratorId] ?? null })));
+        if (error) throw new Error(error.message || 'No se pudo asignar el equipo');
       }
+    } catch (err) {
+      await supabase.from('projects_backoffice').delete().eq('id', projectId);
+      throw err;
     }
     return projectId;
   },
@@ -409,6 +459,9 @@ const repository = {
     if (!data) return null;
     const turbines = data.turbines_planned_norm ?? data.turbines_involved;
     const activeTechnicians = (data.technicians ?? []).filter((t) => t?.is_active !== false && t?.collaborator_id);
+    const { data: teamRows } = unwrap(
+      await supabase.from('project_teams').select('id, name').eq('project_id', id).eq('is_active', true).order('sort_order'),
+    );
     return {
       step: 'service',
       serviceId: data.service_id ?? '',
@@ -420,7 +473,8 @@ const repository = {
       plannerId: data.planner_id ?? '',
       coordinatorId: data.coordinator_id ?? '',
       technicianIds: activeTechnicians.map((t) => t.collaborator_id),
-      // Equipo de cada técnico activo (null = sin equipo).
+      // Equipos activos del proyecto (clave = id) y, por técnico activo, la clave de su equipo (null = sin equipo).
+      teams: (teamRows ?? []).map((t) => ({ key: t.id, id: t.id, name: t.name ?? '' })),
       technicianTeams: Object.fromEntries(activeTechnicians.map((t) => [t.collaborator_id, t.team_id ?? null])),
       // Lo guardado, tal cual: el asistente lo conserva si no cambian servicio, parque o WTG.
       name: data.name ?? '',
@@ -476,7 +530,8 @@ const repository = {
     // Sin filas guardadas: la RLS no lo permitió o el proyecto se concluyó mientras se editaba.
     if (!saved?.length) throw new Error('No se pudo guardar el proyecto: sin permiso o ya está concluido.');
     // También en ejecución: editar cambia técnicos y su equipo sin pasar por el reemplazo de personal.
-    await syncTechnicians(id, draft.technicianIds, draft.technicianTeams ?? {});
+    const { ids, dropped } = Array.isArray(draft.teams) ? await syncTeams(id, draft.teams) : { ids: null, dropped: new Set() };
+    await syncTechnicians(id, draft.technicianIds, teamsByTechnician(draft.technicianTeams, ids), dropped);
   },
 
   /** Equipos activos del proyecto (para asignar técnicos al editar), por su orden. Un id que no es UUID → []. */

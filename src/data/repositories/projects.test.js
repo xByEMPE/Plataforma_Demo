@@ -376,6 +376,63 @@ describe('catálogos del asistente', () => {
       ['Con rol técnico', true], ['Relación en lista', true], ['Supervisor', false], ['Puesto sin rol', false], ['Sin puesto', false],
     ]);
   });
+
+  it('trae todos los roles del puesto (no solo el primero) y conserva isTechnician', async () => {
+    state.responses.collaborators = {
+      data: [
+        { id: 'c1', full_name: 'Dos roles', job_positions: { job_position_roles: [{ role_key: 'supervisor' }, { role_key: 'repairer' }] } },
+        { id: 'c2', full_name: 'Planner', job_positions: [{ job_position_roles: [{ role_key: 'planner_palas' }] }] },
+        { id: 'c3', full_name: 'Sin puesto', job_positions: null },
+      ],
+      error: null,
+    };
+    const res = await repo.listCollaborators();
+    expect(res).toEqual([
+      { id: 'c1', name: 'Dos roles', isTechnician: true, roles: ['supervisor', 'repairer'] },
+      { id: 'c2', name: 'Planner', isTechnician: false, roles: ['planner_palas'] },
+      { id: 'c3', name: 'Sin puesto', isTechnician: false, roles: [] },
+    ]);
+  });
+});
+
+describe('createProject con equipos', () => {
+  const draft = {
+    code: 'PE-0163-26', name: 'X', clientId: 'cl1', windFarmId: 'f1', serviceId: 's1', supervisorId: 'sup', plannerId: 'pl',
+    coordinatorId: null, startDate: '2026-12-01', endDate: '2027-01-15', turbines: 12, technicianIds: ['t1', 't2'],
+    teams: [{ key: 'new-1', name: ' Equipo 1 ' }, { key: 'new-2', name: 'Equipo 2' }],
+    technicianTeams: { t1: 'new-1', t2: 'new-2' },
+  };
+  const teamInsert = () => {
+    let n = 0;
+    return (call) => (opsOf(call, 'insert').length ? { data: { id: `team-${++n}` }, error: null } : { data: [], error: null });
+  };
+
+  it('crea los equipos antes de los técnicos y guarda a cada técnico en el suyo', async () => {
+    state.responses.projects_backoffice = { data: { id: 'new-id' }, error: null };
+    state.responses.project_teams = teamInsert();
+    state.responses.project_technicians = { data: null, error: null };
+    await repo.createProject(draft);
+    const inserts = callsOf('project_teams').filter((c) => opsOf(c, 'insert').length).map((c) => opsOf(c, 'insert')[0][1]);
+    expect(inserts).toEqual([
+      { project_id: 'new-id', name: 'Equipo 1', sort_order: 1, is_active: true },
+      { project_id: 'new-id', name: 'Equipo 2', sort_order: 2, is_active: true },
+    ]);
+    expect(state.calls.indexOf(callsOf('project_teams')[0])).toBeLessThan(state.calls.indexOf(callsOf('project_technicians')[0]));
+    const techs = opsOf(callsOf('project_technicians')[0], 'insert')[0][1];
+    expect(techs).toEqual([
+      { project_id: 'new-id', collaborator_id: 't1', team_id: 'team-1' },
+      { project_id: 'new-id', collaborator_id: 't2', team_id: 'team-2' },
+    ]);
+  });
+
+  it('un error al crear equipos se propaga con su mensaje, no guarda técnicos y borra el proyecto', async () => {
+    state.responses.projects_backoffice = (call) =>
+      opsOf(call, 'delete').length ? { data: null, error: null } : { data: { id: 'new-id' }, error: null };
+    state.responses.project_teams = { data: null, error: { message: 'new row violates row-level security' } };
+    await expect(repo.createProject(draft)).rejects.toThrow(/row-level security/);
+    expect(callsOf('project_technicians')).toHaveLength(0);
+    expect(callsOf('projects_backoffice').filter((c) => opsOf(c, 'delete').length)).toHaveLength(1);
+  });
 });
 
 describe('createProject', () => {
@@ -396,7 +453,10 @@ describe('createProject', () => {
       service_id: 's1', supervisor_id: 'sup', planner_id: 'pl', coordinator_id: null, turbines_planned: '12',
     });
     const techs = opsOf(callsOf('project_technicians')[0], 'insert')[0][1];
-    expect(techs).toEqual([{ project_id: 'new-id', collaborator_id: 't1' }, { project_id: 'new-id', collaborator_id: 't2' }]);
+    expect(techs).toEqual([
+      { project_id: 'new-id', collaborator_id: 't1', team_id: null },
+      { project_id: 'new-id', collaborator_id: 't2', team_id: null },
+    ]);
   });
 
   it('si fallan los técnicos, borra el proyecto recién creado y propaga el error', async () => {
@@ -463,14 +523,19 @@ describe('getProjectDraft', () => {
       },
       error: null,
     };
+    state.responses.project_teams = { data: [{ id: 'team-1', name: 'Equipo A' }, { id: 'team-9', name: 'Equipo B' }], error: null };
     expect(await repo.getProjectDraft(ID)).toEqual({
       step: 'service', serviceId: 's1', parkId: 'f1', startDate: '2026-12-01', endDate: '2027-01-15', turbines: '12',
       supervisorId: 'sup', plannerId: 'pl', coordinatorId: '', technicianIds: ['t1', 't3'], technicianTeams: { t1: 'team-1', t3: null },
+      teams: [{ key: 'team-1', id: 'team-1', name: 'Equipo A' }, { key: 'team-9', id: 'team-9', name: 'Equipo B' }],
       status: 'programado', code: 'PE-0163-26',
       name: 'Supervisión Salvacon', clientId: 'cl1', turbinesPlanned: '12', returnReason: 'Falta firma', workflowState: 'EN_PLANEACION',
     });
     const select = opsOf(callsOf('projects_backoffice')[0], 'select')[0][1];
     ['name', 'client_id', 'turbines_planned,', 'workflow_state', 'return_reason', 'team_id'].forEach((col) => expect(select).toContain(col));
+    const teamsCall = callsOf('project_teams')[0];
+    expect(opsOf(teamsCall, 'eq')).toEqual([['eq', 'project_id', ID], ['eq', 'is_active', true]]);
+    expect(opsOf(teamsCall, 'order')[0][1]).toBe('sort_order');
   });
 
   it('conserva el texto original de turbines_planned aunque no sea un número', async () => {
@@ -484,7 +549,7 @@ describe('getProjectDraft', () => {
   it('campos nulos quedan vacíos (no "null")', async () => {
     state.responses.projects_backoffice = { data: { id: ID, code: null, status: 'planificacion', technicians: null }, error: null };
     expect(await repo.getProjectDraft(ID)).toMatchObject({
-      serviceId: '', parkId: '', startDate: '', turbines: '', technicianIds: [], technicianTeams: {}, code: '—', name: '', clientId: '',
+      serviceId: '', parkId: '', startDate: '', turbines: '', technicianIds: [], technicianTeams: {}, teams: [], code: '—', name: '', clientId: '',
       turbinesPlanned: '', returnReason: null, workflowState: null,
     });
   });
@@ -732,6 +797,86 @@ describe('updateProject', () => {
     await expect(repo.updateProject(ID, draft)).rejects.toThrow(/No encontramos este proyecto/);
     await expect(repo.updateProject('no-uuid', draft)).rejects.toThrow(/No encontramos este proyecto/);
     expect(updateOf()).toBeUndefined();
+  });
+
+  describe('equipos del proyecto', () => {
+    const existing = [
+      { id: 'team-1', name: 'Equipo 1', sort_order: 1 },
+      { id: 'team-2', name: 'Equipo 2', sort_order: 2 },
+    ];
+    const setup = (teamRows = existing, techRows = []) => {
+      let n = 0;
+      state.responses.projects_backoffice = project();
+      state.responses.project_technicians = technicians(techRows);
+      state.responses.project_teams = (call) =>
+        opsOf(call, 'insert').length
+          ? { data: { id: `created-${++n}` }, error: null }
+          : opsOf(call, 'update').length ? { data: null, error: null } : { data: teamRows, error: null };
+    };
+    const teamWrites = () => callsOf('project_teams').filter((c) => opsOf(c, 'update').length || opsOf(c, 'insert').length || opsOf(c, 'delete').length);
+    const sameTeams = [{ key: 'team-1', id: 'team-1', name: 'Equipo 1' }, { key: 'team-2', id: 'team-2', name: 'Equipo 2' }];
+
+    it('un equipo nuevo se inserta con nombre recortado y el técnico se guarda con el id devuelto', async () => {
+      setup();
+      await repo.updateProject(ID, {
+        ...draft,
+        teams: [...sameTeams, { key: 'new-1', name: ' Equipo 3 ' }],
+        technicianTeams: { b: 'team-1', c: 'new-1' },
+      });
+      const writes = teamWrites();
+      expect(writes).toHaveLength(1);
+      expect(opsOf(writes[0], 'insert')[0][1]).toEqual({ project_id: ID, name: 'Equipo 3', sort_order: 3, is_active: true });
+      const ins = callsOf('project_technicians').filter((c) => opsOf(c, 'insert').length);
+      expect(opsOf(ins[ins.length - 1], 'insert')[0][1]).toEqual(
+        expect.arrayContaining([expect.objectContaining({ collaborator_id: 'c', team_id: 'created-1' })]),
+      );
+    });
+
+    it('renombrar un equipo existente actualiza solo ese', async () => {
+      setup();
+      await repo.updateProject(ID, { ...draft, teams: [sameTeams[0], { key: 'team-2', id: 'team-2', name: 'Equipo norte' }], technicianTeams: {} });
+      const writes = teamWrites();
+      expect(writes).toHaveLength(1);
+      expect(opsOf(writes[0], 'update')[0][1]).toEqual({ name: 'Equipo norte' });
+      expect(opsOf(writes[0], 'eq')).toContainEqual(['eq', 'id', 'team-2']);
+    });
+
+    it('quitar un equipo lo desactiva (nunca lo borra) y sus técnicos quedan sin equipo', async () => {
+      setup(existing, [{ collaborator_id: 'b', is_active: true, team_id: 'team-2' }, { collaborator_id: 'c', is_active: true, team_id: 'team-1' }]);
+      await repo.updateProject(ID, { ...draft, teams: [sameTeams[0]], technicianTeams: { b: null } });
+      const writes = teamWrites();
+      expect(writes).toHaveLength(1);
+      expect(opsOf(writes[0], 'update')[0][1]).toEqual({ is_active: false });
+      expect(opsOf(writes[0], 'in')).toContainEqual(['in', 'id', ['team-2']]);
+      expect(writes.some((c) => opsOf(c, 'delete').length)).toBe(false);
+      const tech = callsOf('project_technicians').filter((c) => opsOf(c, 'update').length);
+      expect(opsOf(tech[0], 'update')[0][1]).toEqual({ team_id: null });
+      expect(opsOf(tech[0], 'in')).toContainEqual(['in', 'collaborator_id', ['b']]);
+    });
+
+    it('un técnico sin entrada en el borrador que estaba en el equipo quitado queda sin equipo', async () => {
+      setup(existing, [{ collaborator_id: 'b', is_active: true, team_id: 'team-2' }, { collaborator_id: 'c', is_active: true, team_id: 'team-1' }]);
+      await repo.updateProject(ID, { ...draft, teams: [sameTeams[0]], technicianTeams: {} });
+      const tech = callsOf('project_technicians').filter((c) => opsOf(c, 'update').length);
+      expect(tech).toHaveLength(1);
+      expect(opsOf(tech[0], 'update')[0][1]).toEqual({ team_id: null });
+      expect(opsOf(tech[0], 'in')).toContainEqual(['in', 'collaborator_id', ['b']]);
+    });
+
+    it('sin cambios en los equipos no escribe en project_teams', async () => {
+      setup(existing, [{ collaborator_id: 'b', is_active: true, team_id: 'team-1' }, { collaborator_id: 'c', is_active: true, team_id: 'team-2' }]);
+      await repo.updateProject(ID, { ...draft, teams: sameTeams, technicianTeams: { b: 'team-1', c: 'team-2' } });
+      expect(teamWrites()).toHaveLength(0);
+      expect(callsOf('project_technicians').filter((c) => opsOf(c, 'update').length || opsOf(c, 'insert').length)).toHaveLength(0);
+    });
+
+    it('un error al crear equipos se propaga y no guarda técnicos', async () => {
+      setup();
+      state.responses.project_teams = (call) =>
+        opsOf(call, 'insert').length ? { data: null, error: { message: 'row-level security' } } : { data: existing, error: null };
+      await expect(repo.updateProject(ID, { ...draft, teams: [...sameTeams, { key: 'new-1', name: 'Otro' }] })).rejects.toThrow(/row-level security/);
+      expect(callsOf('project_technicians')).toHaveLength(0);
+    });
   });
 
   it('un error al guardar técnicos se propaga', async () => {
