@@ -94,6 +94,11 @@ const WizardScreen = ({ storageKey, initialDraft, project }) => {
   const errors = useMemo(() => stepErrors(step, draft, ctx), [step, draft, service, park]); // eslint-disable-line react-hooks/exhaustive-deps
   const blocked = errors.missing.length + errors.invalid.length > 0;
   const code = editing ? project.code : nextProjectCode(catalog.codes, year);
+  // Daños por equipo tal como se leyeron de la base (no del borrador local, que puede ser viejo): bloquean «Quitar».
+  const damageCounts = useMemo(
+    () => Object.fromEntries((initialDraft.teams ?? []).filter((t) => t.id).map((t) => [t.id, t.damageCount ?? 0])),
+    [initialDraft],
+  );
 
   const canGoTo = (id) => {
     const target = WIZARD_STEPS.indexOf(id);
@@ -152,7 +157,7 @@ const WizardScreen = ({ storageKey, initialDraft, project }) => {
     service: <ServiceStep draft={draft} set={set} services={catalog.services} service={service} />,
     location: <LocationStep draft={draft} set={set} parks={catalog.parks} park={park} />,
     dates: <DatesStep draft={draft} set={set} park={park} service={service} invalid={errors.invalid} />,
-    team: <TeamStep draft={draft} set={set} people={catalog.people} line={service?.line} />,
+    team: <TeamStep draft={draft} set={set} people={catalog.people} line={service?.line} damageCounts={damageCounts} />,
   }[step];
 
   return (

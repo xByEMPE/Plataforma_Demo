@@ -13,12 +13,16 @@ const Field = ({ id, label, children, hint }) => (
       {label}
     </label>
     {children}
-    {hint ? <p className="text-xs text-ink-muted">{hint}</p> : null}
+    {hint ? (
+      <p id={`${id}-hint`} className="text-xs text-ink-muted">
+        {hint}
+      </p>
+    ) : null}
   </div>
 );
 
-const Select = ({ id, value, onChange, children }) => (
-  <select id={id} value={value} onChange={(e) => onChange(e.target.value)} className={INPUT}>
+const Select = ({ id, value, onChange, children, describedBy }) => (
+  <select id={id} value={value} onChange={(e) => onChange(e.target.value)} aria-describedby={describedBy} className={INPUT}>
     {children}
   </select>
 );
@@ -165,16 +169,26 @@ export const DatesStep = ({ draft, set, park, service, invalid }) => {
 /**
  * Paso 4: supervisor, planner de la línea y coordinador (cada menú solo lista a quien tiene ese rol), equipos del
  * proyecto y técnicos con su equipo. Los errores del paso se muestran aquí mismo (los de otros pasos los pinta la página).
+ * Si nadie tiene el puesto de un menú, una pista lo dice (el coordinador es opcional: solo avisa).
+ * `damageCounts` (id de equipo → daños asignados) llega de la base y bloquea «Quitar» en esos equipos.
  */
-export const TeamStep = ({ draft, set, people, line }) => {
+export const TeamStep = ({ draft, set, people, line, damageCounts }) => {
   useTranslation();
   const [filter, setFilter] = useState('');
   const teams = draft.teams ?? [];
   const errors = useMemo(() => validateStep('team', draft), [draft]);
+  // Los técnicos seleccionados siempre se listan (aunque la búsqueda o el rol los oculten) para poder darles equipo.
+  // Un seleccionado que no viene en `people` (colaborador inactivo) se lista con un nombre genérico.
   const technicians = useMemo(() => {
     const term = filter.trim().toLowerCase();
-    return people.filter((p) => p.isTechnician && (!term || p.name.toLowerCase().includes(term)));
-  }, [people, filter]);
+    const selected = new Set(draft.technicianIds);
+    const known = new Set(people.map((p) => p.id));
+    const listed = people.filter((p) => selected.has(p.id) || (p.isTechnician && (!term || p.name.toLowerCase().includes(term))));
+    const missing = draft.technicianIds
+      .filter((id) => !known.has(id))
+      .map((id) => ({ id, name: tx('Colaborador inactivo'), isTechnician: true }));
+    return [...listed, ...missing];
+  }, [people, filter, draft.technicianIds]);
   // Con un solo equipo, quien se marca queda en él; al desmarcar se suelta su equipo.
   const toggle = (id) =>
     set((prev) => {
@@ -187,12 +201,15 @@ export const TeamStep = ({ draft, set, people, line }) => {
       };
     });
   const setTeam = (id, teamKey) => set({ technicianTeams: { ...(draft.technicianTeams ?? {}), [id]: teamKey || null } });
-  const personSelect = (id, label, field, role, optional = false) => {
+  const personSelect = (id, label, field, role, nobody, optional = false) => {
     const saved = draft[field];
     const options = people.filter((p) => p.roles?.includes(role) || p.id === saved);
+    // Sin nadie con el puesto el menú queda vacío: la pista dice dónde asignarlo.
+    const empty = !people.some((p) => p.roles?.includes(role));
+    const hint = [optional ? tx('Opcional') : null, empty ? nobody : null].filter(Boolean).join(' · ') || undefined;
     return (
-      <Field id={id} label={label} hint={optional ? tx('Opcional') : undefined}>
-        <Select id={id} value={saved} onChange={(v) => set({ [field]: v })}>
+      <Field id={id} label={label} hint={hint}>
+        <Select id={id} value={saved} onChange={(v) => set({ [field]: v })} describedBy={hint ? `${id}-hint` : undefined}>
           <option value="">{tx('Elige una persona')}</option>
           {options.map((p) => (
             <option key={p.id} value={p.id}>
@@ -207,15 +224,17 @@ export const TeamStep = ({ draft, set, people, line }) => {
   return (
     <div className="flex flex-col gap-5">
       <div className="grid gap-4 sm:grid-cols-3">
-        {personSelect('wz-sup', tx('Supervisor'), 'supervisorId', 'supervisor')}
-        {personSelect('wz-plan', maintenance ? tx('Planner de mantenimiento') : tx('Planner de palas'), 'plannerId', maintenance ? 'planner_mtto' : 'planner_palas')}
-        {personSelect('wz-coord', tx('Coordinador'), 'coordinatorId', 'coord_palas', true)}
+        {personSelect('wz-sup', tx('Supervisor'), 'supervisorId', 'supervisor', tx('Nadie tiene el puesto de supervisor. Asígnalo en Colaboradores.'))}
+        {maintenance
+          ? personSelect('wz-plan', tx('Planner de mantenimiento'), 'plannerId', 'planner_mtto', tx('Nadie tiene el puesto de planner de mantenimiento. Asígnalo en Colaboradores.'))
+          : personSelect('wz-plan', tx('Planner de palas'), 'plannerId', 'planner_palas', tx('Nadie tiene el puesto de planner de palas. Asígnalo en Colaboradores.'))}
+        {personSelect('wz-coord', tx('Coordinador'), 'coordinatorId', 'coord_palas', tx('Nadie tiene el puesto de coordinador. Asígnalo en Colaboradores.'), true)}
       </div>
-      <TeamsSection draft={draft} set={set} />
+      <TeamsSection draft={draft} set={set} damageCounts={damageCounts} />
       {errors.length > 0 ? (
-        <ul role="alert" className="rounded-lg border border-error-border bg-error-bg px-4 py-3 text-sm text-error-text">
-          {errors.map((m) => (
-            <li key={m}>{m}</li>
+        <ul role="status" aria-live="polite" className="rounded-lg border border-error-border bg-error-bg px-4 py-3 text-sm text-error-text">
+          {errors.map((m, i) => (
+            <li key={`${i}-${m}`}>{m}</li>
           ))}
         </ul>
       ) : null}
@@ -239,7 +258,7 @@ export const TeamStep = ({ draft, set, people, line }) => {
               <li key={p.id} className="flex flex-wrap items-center border-b border-line-subtle last:border-0 sm:flex-nowrap sm:pr-3">
                 <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 px-3 py-2 text-sm text-ink hover:bg-surface-card/50">
                   <input type="checkbox" checked={selected} onChange={() => toggle(p.id)} />
-                  {p.name}
+                  {p.isTechnician ? p.name : `${p.name} ${tx('(no es técnico)')}`}
                 </label>
                 {selected && teams.length > 0 ? (
                   <div className="w-full px-3 pb-2 sm:w-48 sm:shrink-0 sm:p-0">

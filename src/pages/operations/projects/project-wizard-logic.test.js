@@ -40,6 +40,14 @@ describe('borrador del asistente: versión y forma', () => {
     const fields = projectFields(draft(), { service: { id: 'sv', name: 'S', line: 'Palas' }, park: { id: 'pk', name: 'P', clientId: 'c' } });
     expect(fields.teams).toEqual([team('new-1', 'Equipo 1')]);
   });
+
+  it('damageCount solo se muestra: no cambia la huella ni se manda al guardar', () => {
+    const saved = draft({ teams: [team('t-1', 'Equipo 1', { id: 't-1' })] });
+    const withCount = draft({ teams: [team('t-1', 'Equipo 1', { id: 't-1', damageCount: 3 })] });
+    expect(draftFingerprint(withCount)).toBe(draftFingerprint(saved));
+    const ctx = { service: { id: 'sv', name: 'S', line: 'Palas' }, park: { id: 'pk', name: 'P', clientId: 'c' } };
+    expect(projectFields(withCount, ctx).teams).toEqual([{ key: 't-1', id: 't-1', name: 'Equipo 1' }]);
+  });
 });
 
 describe('borrador versión 1 guardado en el navegador', () => {

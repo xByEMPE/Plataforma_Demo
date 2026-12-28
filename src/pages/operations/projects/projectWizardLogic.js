@@ -56,7 +56,8 @@ export const projectFields = (draft, { service, park }, baseline) => {
     technicianIds: draft.technicianIds,
     // Equipos del proyecto y equipo de cada técnico (la clave de equipo se traduce a id al guardar).
     ...(draft.technicianTeams && { technicianTeams: draft.technicianTeams }),
-    teams: draft.teams ?? [],
+    // `damageCount` solo se muestra (no se guarda).
+    teams: (draft.teams ?? []).map(({ damageCount: _shown, ...team }) => team),
   };
 };
 
@@ -83,8 +84,9 @@ export const avanceUnit = (service) =>
   service?.line === 'Palas' && /reparaci/i.test(service?.name ?? '') ? 'reparación' : 'máquina (WTG)';
 
 /**
- * Errores de un paso separados en `missing` (falta un dato) e `invalid` (hay un dato, pero no es válido). La
- * pantalla solo muestra `invalid`; ambos bloquean «Siguiente».
+ * Errores de un paso separados en `missing` (falta un dato) e `invalid` (hay un dato, pero no es válido). Ambos
+ * bloquean «Siguiente». En los pasos 1-3 la página solo muestra `invalid`; el paso 4 pinta su propia lista con todos
+ * (`validateStep`).
  * @returns {{ missing: string[], invalid: string[] }}
  */
 export const stepErrors = (step, draft, { service, park } = {}) => {
