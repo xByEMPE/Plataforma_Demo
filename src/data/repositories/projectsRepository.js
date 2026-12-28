@@ -250,18 +250,32 @@ const syncTeams = async (projectId, teams) => applyTeams(await planTeams(project
  * de un equipo desactivado se borran aquí (la cascada solo actúa al borrar el equipo). Un equipo sin `turbineIds` no se toca.
  * Sin diferencias no escribe nada.
  */
-const syncTeamTurbines = async (projectId, teams, ids, dropped = new Set()) => {
-  const { data } = unwrap(await supabase.from('project_team_turbines').select('team_id, turbine_id').eq('project_id', projectId));
-  const rows = data ?? [];
+const assertTurbinesNotShared = (teams) => {
+  const seen = new Map();
+  for (const team of teams) {
+    for (const turbineId of Array.isArray(team.turbineIds) ? team.turbineIds : []) {
+      if (seen.has(turbineId) && seen.get(turbineId) !== team.key) throw new Error('Un aerogenerador está asignado a dos equipos: deja solo uno.');
+      seen.set(turbineId, team.key);
+    }
+  }
+};
+
+const syncTeamTurbines = async (projectId, teams, ids, dropped = new Set(), current = null) => {
   const keyOf = (teamId, turbineId) => `${teamId}|${turbineId}`;
   const wanted = new Map();
   const managed = new Set();
+  // Antes de escribir nada: un aerogenerador en dos equipos dejaría los borrados hechos y el alta rechazada.
+  assertTurbinesNotShared(teams);
   for (const team of teams) {
     const teamId = ids.get(team.key);
     if (!teamId || !Array.isArray(team.turbineIds)) continue;
     managed.add(teamId);
-    team.turbineIds.forEach((turbineId) => wanted.set(keyOf(teamId, turbineId), { project_id: projectId, team_id: teamId, turbine_id: turbineId }));
+    for (const turbineId of team.turbineIds) {
+      wanted.set(keyOf(teamId, turbineId), { project_id: projectId, team_id: teamId, turbine_id: turbineId });
+    }
   }
+  // Un equipo recién creado no tiene filas: en el alta no hace falta leer.
+  const rows = current ?? unwrap(await supabase.from('project_team_turbines').select('team_id, turbine_id').eq('project_id', projectId)).data ?? [];
   const have = new Set(rows.map((r) => keyOf(r.team_id, r.turbine_id)));
   const removeByTeam = new Map();
   for (const r of rows) {
@@ -538,7 +552,7 @@ const repository = {
     try {
       // Los equipos van antes que los técnicos: cada técnico se guarda con el id de su equipo.
       const { ids } = Array.isArray(draft.teams) ? await syncTeams(projectId, draft.teams) : { ids: null };
-      if (ids) await syncTeamTurbines(projectId, draft.teams, ids);
+      if (ids) await syncTeamTurbines(projectId, draft.teams, ids, new Set(), []);
       const teamOf = teamsByTechnician(draft.technicianTeams, ids);
       if (technicianIds.length > 0) {
         const { error } = await supabase
@@ -633,6 +647,7 @@ const repository = {
     // (Cualquier motivo no vacío, como el filtro de la cola en listProjects.)
     const returned = current.workflow_state === 'EN_PLANEACION' && Boolean(current.return_reason);
     // Los equipos se revisan antes de escribir nada: quitar uno con daños se rechaza sin dejar el proyecto a medias.
+    if (Array.isArray(draft.teams)) assertTurbinesNotShared(draft.teams);
     const teamPlan = Array.isArray(draft.teams) ? await planTeams(id, draft.teams) : null;
     let update = supabase
       .from('projects_backoffice')

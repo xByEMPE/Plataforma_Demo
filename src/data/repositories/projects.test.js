@@ -1088,6 +1088,22 @@ describe('updateProject', () => {
         expect(opsOf(writes[0], 'insert')[0][1]).toEqual([{ project_id: ID, team_id: 'created-1', turbine_id: 'w5' }]);
       });
 
+      it('un aerogenerador en dos equipos se rechaza sin escribir nada', async () => {
+        withTurbines(rows);
+        await expect(repo.updateProject(ID, { ...draft, teams: teamsWith(['w1'], ['w1']), technicianTeams: {} })).rejects.toThrow(/dos equipos/);
+        expect(turbineWrites()).toHaveLength(0);
+        expect(callsOf('projects_backoffice').filter((c) => opsOf(c, 'update').length)).toHaveLength(0);
+      });
+
+      it('en el alta no lee project_team_turbines', async () => {
+        state.responses.projects_backoffice = { data: { id: 'new-id' }, error: null };
+        state.responses.project_technicians = { data: null, error: null };
+        let n = 0;
+        state.responses.project_teams = (call) => (opsOf(call, 'insert').length ? { data: { id: `team-${++n}` }, error: null } : { data: [], error: null });
+        await repo.createProject({ code: 'X', windFarmId: 'f1', serviceId: 's', technicianIds: [], teams: [{ key: 'new-1', name: 'A', turbineIds: ['w1'] }] });
+        expect(callsOf('project_team_turbines').filter((c) => opsOf(c, 'select').length)).toHaveLength(0);
+      });
+
       it('un equipo sin turbineIds no se toca', async () => {
         withTurbines(rows);
         await repo.updateProject(ID, { ...draft, teams: sameTeams, technicianTeams: {} });

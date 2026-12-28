@@ -249,7 +249,7 @@ describe('TeamBoard', () => {
   });
 
   describe('aerogeneradores por equipo', () => {
-    const open = (team) => fireEvent.click(within(card(team)).getByRole('button', { name: 'Elegir aerogeneradores' }));
+    const open = (team) => fireEvent.click(within(card(team)).getByRole('button', { name: /^Elegir aerogeneradores de/ }));
 
     it('muestra el conteo y los nombres de los aerogeneradores del equipo', () => {
       setup({ ...BASE, teams: [{ ...TEAMS[0], turbineIds: ['w1', 'w3'] }, TEAMS[1], TEAMS[2]] }, undefined, WTGS);
@@ -276,11 +276,20 @@ describe('TeamBoard', () => {
       expect(latest.draft.teams[1].turbineIds).toEqual(['w3']);
       expect(latest.draft.teams[0].turbineIds).toEqual([]);
       expect(within(card('Equipo 1')).getByText('Aerogeneradores (0)')).toBeInTheDocument();
+      expect(within(screen.getByRole('status')).getByText('WTG 03 pasa a Equipo 2')).toBeInTheDocument();
+    });
+
+    it('el botón tiene nombre por equipo y apunta a su lista', () => {
+      setup(undefined, undefined, WTGS);
+      open('Equipo 2');
+      const btn = within(card('Equipo 2')).getByRole('button', { name: 'Elegir aerogeneradores de Equipo 2' });
+      expect(btn).toHaveAttribute('aria-expanded', 'true');
+      expect(document.getElementById(btn.getAttribute('aria-controls'))).toBeInTheDocument();
     });
 
     it('sin aerogeneradores del parque (sin parque) no ofrece elegirlos', () => {
       setup();
-      expect(screen.queryByRole('button', { name: 'Elegir aerogeneradores' })).toBeNull();
+      expect(screen.queryByRole('button', { name: /^Elegir aerogeneradores/ })).toBeNull();
     });
   });
 

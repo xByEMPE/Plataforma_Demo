@@ -135,13 +135,15 @@ const TeamCard = ({ team, index, label, members, damages, turbines = [], turbine
             type="button"
             onClick={() => setPicking((on) => !on)}
             aria-expanded={picking}
+            aria-controls={picking ? `wz-team-turbines-${index + 1}` : undefined}
+            aria-label={tx('Elegir aerogeneradores de {{nombre}}', { nombre: label })}
             className={cn(BTN_SECONDARY, 'self-start')}
           >
             {tx('Elegir aerogeneradores')}
           </button>
         ) : null}
         {picking ? (
-          <fieldset className="flex flex-wrap gap-x-4 gap-y-1 rounded-md border border-line-subtle p-2">
+          <fieldset id={`wz-team-turbines-${index + 1}`} className="flex flex-wrap gap-x-4 gap-y-1 rounded-md border border-line-subtle p-2">
             <legend className="px-1 text-xs text-ink-muted">{tx('Aerogeneradores de {{nombre}}', { nombre: label })}</legend>
             {turbines.map((t) => {
               const owner = turbineOwner(t.id);

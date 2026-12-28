@@ -88,13 +88,14 @@ const WizardScreen = ({ storageKey, initialDraft, project }) => {
     let cancelled = false;
     Promise.resolve(repo.listParkTurbines?.(draft.parkId))
       .then((list) => !cancelled && setTurbines({ parkId: draft.parkId, list: list ?? [] }))
-      .catch(() => !cancelled && setTurbines({ parkId: draft.parkId, list: [] }));
+      .catch(() => !cancelled && setTurbines({ parkId: draft.parkId, list: [], failed: true }));
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draft.parkId]);
   const parkTurbines = turbines.parkId === draft.parkId ? turbines.list : [];
+  const turbinesFailed = turbines.parkId === draft.parkId && Boolean(turbines.failed);
   const stepIndex = Math.max(0, WIZARD_STEPS.indexOf(draft.step));
   const step = WIZARD_STEPS[stepIndex];
   const errors = useMemo(() => stepErrors(step, draft, ctx), [step, draft, service, park]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -171,7 +172,12 @@ const WizardScreen = ({ storageKey, initialDraft, project }) => {
     service: <ServiceStep draft={draft} set={set} services={catalog.services} service={service} />,
     location: <LocationStep draft={draft} set={set} parks={catalog.parks} park={park} />,
     dates: <DatesStep draft={draft} set={set} park={park} service={service} invalid={errors.invalid} />,
-    team: <TeamStep draft={draft} set={set} people={catalog.people} line={service?.line} damageCounts={damageCounts} turbines={parkTurbines} />,
+    team: (
+      <>
+        <TeamStep draft={draft} set={set} people={catalog.people} line={service?.line} damageCounts={damageCounts} turbines={parkTurbines} />
+        {turbinesFailed ? <p role="status" className="mt-3 text-xs text-ink-muted">{tx('No se pudieron cargar los aerogeneradores del parque.')}</p> : null}
+      </>
+    ),
   }[step];
 
   return (

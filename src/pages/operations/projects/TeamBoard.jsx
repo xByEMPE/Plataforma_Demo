@@ -79,7 +79,10 @@ const TeamBoard = ({ draft, set, people, damageCounts = {}, turbines = [] }) => 
       return { teams: next, technicianTeams: map };
     });
   // Un aerogenerador es de un solo equipo: quedarse con los de `turbineIds` los quita de los demás.
-  const setTurbines = (teamKey, turbineIds) =>
+  const setTurbines = (teamKey, turbineIds) => {
+    const team = labeled.find((t) => t.key === teamKey);
+    const moved = turbines.find((t) => turbineIds.includes(t.id) && turbineOwner(t.id, teamKey));
+    if (team && moved) say(tx('{{aerogenerador}} pasa a {{equipo}}', { aerogenerador: moved.name, equipo: team.label }));
     set((prev) => {
       const taken = new Set(turbineIds);
       return {
@@ -90,6 +93,7 @@ const TeamBoard = ({ draft, set, people, damageCounts = {}, turbines = [] }) => 
         ),
       };
     });
+  };
   const turbineOwner = (id, teamKey) => {
     const at = teams.findIndex((t) => t.key !== teamKey && (t.turbineIds ?? []).includes(id));
     return at < 0 ? null : labeled[at].label;
