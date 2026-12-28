@@ -109,6 +109,8 @@ const DamageFormDialog = ({ projectId, catalogs, damage = null, photos = [], onC
   const [existing, setExisting] = useState(photos); // fotos ya subidas del daño (solo al corregir)
   const [capNotice, setCapNotice] = useState(false);
   const [photoError, setPhotoError] = useState('');
+  const [removingId, setRemovingId] = useState(null);
+  const [brokenUrls, setBrokenUrls] = useState(() => new Set()); // vistas previas que el navegador no pudo mostrar (p. ej. HEIC)
   const filesRef = useRef(files);
   filesRef.current = files;
   const [rejected, setRejected] = useState([]);
@@ -124,7 +126,7 @@ const DamageFormDialog = ({ projectId, catalogs, damage = null, photos = [], onC
 
   const id = (name) => `${uid}-${name}`;
   const clearFiles = () => {
-    files.forEach((f) => URL.revokeObjectURL(f.url));
+    filesRef.current.forEach((f) => URL.revokeObjectURL(f.url));
     setFiles([]);
   };
   const set = (patch) => setForm((prev) => ({ ...prev, ...patch }));
@@ -151,18 +153,24 @@ const DamageFormDialog = ({ projectId, catalogs, damage = null, photos = [], onC
     const accepted = picked.filter(acceptablePhoto);
     const room = Math.max(0, MAX_PHOTOS - existing.length - files.length);
     setCapNotice(accepted.length > room);
-    setFiles((prev) => [...prev, ...accepted.slice(0, room).map((file) => ({ file, url: URL.createObjectURL(file) }))]);
+    setPhotoError('');
+    const added = accepted.slice(0, room).map((file) => ({ file, url: URL.createObjectURL(file) }));
+    setFiles((prev) => [...prev, ...added]);
     if (fileInput.current) fileInput.current.value = '';
   };
 
   const removeExisting = async (photo) => {
     if (!window.confirm(tx('¿Quitar esta foto del daño?'))) return;
+    if (removingId) return;
     setPhotoError('');
+    setRemovingId(photo.id);
     try {
       await getProjectDamagesRepository().removePhoto(photo.id);
     } catch (e) {
       setPhotoError(e?.message || tx('No se pudo quitar la foto.'));
       return;
+    } finally {
+      setRemovingId(null);
     }
     setExisting((prev) => prev.filter((p) => p.id !== photo.id));
     setCapNotice(false);
@@ -348,6 +356,7 @@ const DamageFormDialog = ({ projectId, catalogs, damage = null, photos = [], onC
               type="file"
               accept="image/*"
               multiple
+              disabled={saving}
               className="text-sm text-ink"
               onChange={addFiles}
             />
@@ -372,6 +381,7 @@ const DamageFormDialog = ({ projectId, catalogs, damage = null, photos = [], onC
                       type="button"
                       className={BTN_SECONDARY}
                       aria-label={tx('Quitar la foto {{n}} del daño', { n: i + 1 })}
+                      disabled={removingId !== null}
                       onClick={() => removeExisting(p)}
                     >
                       {tx('Quitar')}
@@ -383,8 +393,15 @@ const DamageFormDialog = ({ projectId, catalogs, damage = null, photos = [], onC
             {files.length > 0 ? (
               <ul className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 {files.map((f, i) => (
-                  <li key={`${f.file.name}-${i}`} className="flex flex-col gap-1 text-sm text-ink">
-                    <img src={f.url} alt={tx('Vista previa de {{archivo}}', { archivo: f.file.name })} className="h-20 w-full rounded-md border border-line-subtle object-cover" />
+                  <li key={f.url} className="flex flex-col gap-1 text-sm text-ink">
+                    {brokenUrls.has(f.url) ? null : (
+                      <img
+                        src={f.url}
+                        alt={tx('Vista previa de {{archivo}}', { archivo: f.file.name })}
+                        className="h-20 w-full rounded-md border border-line-subtle object-cover"
+                        onError={() => setBrokenUrls((prev) => new Set(prev).add(f.url))}
+                      />
+                    )}
                     <span className="truncate">{f.file.name}</span>
                     <button
                       type="button"

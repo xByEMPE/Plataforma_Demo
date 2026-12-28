@@ -258,6 +258,20 @@ describe('fotos con vista previa', () => {
     expect(screen.getAllByRole('img')).toHaveLength(2);
   });
 
+  it('crea una sola URL por foto aceptada', () => {
+    renderDialog();
+    choose([jpg('a.jpg'), jpg('b.jpg'), new File(['p'], 'x.pdf', { type: 'application/pdf' })]);
+    expect(blob.create).toHaveBeenCalledTimes(2);
+  });
+
+  it('si la vista previa no carga muestra el nombre del archivo', () => {
+    renderDialog();
+    choose([jpg('a.jpg')]);
+    fireEvent.error(screen.getByAltText('Vista previa de a.jpg'));
+    expect(screen.queryByAltText('Vista previa de a.jpg')).toBeNull();
+    expect(screen.getByText('a.jpg')).toBeInTheDocument();
+  });
+
   it('libera las vistas previas al cerrar el diálogo', () => {
     const { unmount } = renderDialog();
     choose([jpg('a.jpg'), jpg('b.jpg')]);
