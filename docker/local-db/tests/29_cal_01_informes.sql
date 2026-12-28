@@ -32,6 +32,7 @@ SELECT set_config('t.equipo', (SELECT id::text FROM public.project_teams WHERE p
        set_config('t.prueba', (SELECT user_id::text FROM public.staff_members WHERE email = 'prueba.nuevo@prueba.test'), true);
 SELECT set_config('t.contacto', (SELECT cc.id::text FROM public.company_contacts cc JOIN public.projects_backoffice p ON p.client_id = cc.company_id
          WHERE p.id = current_setting('t.proy')::uuid AND cc.is_active ORDER BY cc.id LIMIT 1), true);
+SELECT set_config('t.empresa', (SELECT company_id::text FROM public.company_contacts WHERE id = current_setting('t.contacto')::uuid), true);
 INSERT INTO public.project_technicians (project_id, collaborator_id, team_id, is_active)
 VALUES (current_setting('t.proy')::uuid, current_setting('t.jose')::uuid, current_setting('t.equipo')::uuid, true)
 ON CONFLICT (project_id, collaborator_id) DO UPDATE SET team_id = EXCLUDED.team_id, is_active = true;
@@ -284,7 +285,10 @@ BEGIN
   EXCEPTION WHEN check_violation THEN NULL; END;
   ASSERT (SELECT client_signed_at IS NOT NULL AND last_version = 2 AND project_name IS NOT NULL FROM public.service_report_index() WHERE report_id = r),
          'T6 el índice del cliente no muestra su versión firmada con el nombre del proyecto';
-  ASSERT (SELECT count(*) FROM public.service_report_index()) = 1, 'T6 el cliente ve informes de otros';
+  -- Solo los de esta prueba y ninguno fuera de su empresa (con el seed ficticio cargado la empresa puede tener otros informes aceptados)
+  ASSERT (SELECT count(*) FROM public.service_report_index() WHERE folio LIKE 'PRUEBA-CAL-%') = 1, 'T6 el cliente ve informes de otros';
+  ASSERT NOT EXISTS (SELECT 1 FROM public.service_report_index() WHERE client_id IS DISTINCT FROM current_setting('t.empresa')::uuid),
+         'T6 el cliente ve informes de otra empresa';
 
   -- califica él mismo, a nombre de su contacto; ve solo las suyas
   INSERT INTO public.service_ratings (project_id, rated_by, score, comment)

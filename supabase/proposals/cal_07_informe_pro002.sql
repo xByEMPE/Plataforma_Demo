@@ -1072,7 +1072,21 @@ END $$;
 
 -- La firma electrónica no lleva archivo: en una versión con foto fija (reparación) la firma puede ir sin client_signature_file_id
 -- (cal_01 exigía archivo y firma juntos). Un archivo sigue sin poder ir sin firma.
-ALTER TABLE public.service_report_versions DROP CONSTRAINT IF EXISTS service_report_versions_check2;
+-- El CHECK de cal_01 no tiene nombre propio (en Docker quedó service_report_versions_check2; en la nube puede llamarse distinto):
+-- se borra todo CHECK de la tabla cuya definición sea esa igualdad, en cualquier orden, sin tocar el nuevo.
+DO $$
+DECLARE c record;
+BEGIN
+  FOR c IN
+    SELECT conname FROM pg_constraint
+     WHERE conrelid = 'public.service_report_versions'::regclass AND contype = 'c'
+       AND conname <> 'service_report_versions_client_signature_check'
+       AND regexp_replace(regexp_replace(pg_get_constraintdef(oid), '[\s()]', '', 'g'), 'NOTVALID$', '') IN
+           ('CHECKclient_signed_atISNULL=client_signature_file_idISNULL', 'CHECKclient_signature_file_idISNULL=client_signed_atISNULL')
+  LOOP
+    EXECUTE format('ALTER TABLE public.service_report_versions DROP CONSTRAINT %I', c.conname);
+  END LOOP;
+END $$;
 ALTER TABLE public.service_report_versions DROP CONSTRAINT IF EXISTS service_report_versions_client_signature_check;
 ALTER TABLE public.service_report_versions ADD CONSTRAINT service_report_versions_client_signature_check
   CHECK ((client_signed_at IS NULL) = (client_signature_file_id IS NULL)
@@ -1231,6 +1245,12 @@ BEGIN
                         AND policyname NOT IN ('service_reports_insert', 'service_reports_update', 'service_report_versions_insert',
                                                'service_report_versions_update')),
          'cal_07: otra política de escritura en service_reports o service_report_versions';
+  ASSERT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.service_report_versions'::regclass AND contype = 'c'
+                    AND conname = 'service_report_versions_client_signature_check')
+     AND NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'public.service_report_versions'::regclass AND contype = 'c'
+                        AND conname <> 'service_report_versions_client_signature_check'
+                        AND pg_get_constraintdef(oid) LIKE '%client_signature_file_id%'),
+         'cal_07: sigue otro CHECK sobre client_signature_file_id (el de cal_01 haría fallar toda firma electrónica)';
 END $$;
 
 COMMIT;
