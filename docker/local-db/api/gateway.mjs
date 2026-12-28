@@ -29,7 +29,9 @@ const verify = (token) => {
   const good = createHmac('sha256', SECRET).update(`${h}.${p}`).digest();
   const given = Buffer.from(s, 'base64url');
   if (good.length !== given.length || !timingSafeEqual(good, given)) return null;
-  const payload = JSON.parse(Buffer.from(p, 'base64url').toString());
+  let payload;
+  try { payload = JSON.parse(Buffer.from(p, 'base64url').toString()); } catch { return null; }
+  if (!payload || typeof payload !== 'object') return null;
   return payload.exp && payload.exp < Date.now() / 1000 ? null : payload;
 };
 
@@ -167,14 +169,15 @@ const safeName = (name) => {
 };
 const filePath = (bucket, name) => join(STORAGE_DIR, bucket, name);
 const metaPath = (bucket, name) => join(STORAGE_DIR, '.meta', bucket, `${name}.json`);
+// Lee el cuerpo sin destruir el socket (para poder responder 413): descarta lo que pase del máximo.
 const readRaw = (req) => new Promise((resolve, reject) => {
-  const chunks = []; let size = 0;
+  const chunks = []; let size = 0; let over = false;
   req.on('data', (c) => {
     size += c.length;
-    if (size > MAX_UPLOAD) { reject(Object.assign(new Error('too large'), { status: 413 })); req.destroy(); return; }
+    if (size > MAX_UPLOAD) { over = true; return; }
     chunks.push(c);
   });
-  req.on('end', () => resolve(Buffer.concat(chunks)));
+  req.on('end', () => (over ? reject(Object.assign(new Error('too large'), { status: 413 })) : resolve(Buffer.concat(chunks))));
   req.on('error', reject);
 });
 const tokenOf = (req) => (req.headers.authorization || '').replace(/^Bearer /i, '');
@@ -210,7 +213,7 @@ const checkToken = (token, bucket, name) => {
   } catch { return false; }
 };
 const signedPath = (bucket, name, ttl) =>
-  `/object/sign/${bucket}/${name.split('/').map(encodeURIComponent).join('/')}?token=${mkToken(bucket, name, ttl)}`;
+  `/object/sign/${bucket}/${name}?token=${mkToken(bucket, name, ttl)}`; // sin codificar: storage-js hace encodeURI(url + signedURL)
 const expiresOf = (b) => {
   const n = Number(b?.expiresIn);
   return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), 7 * 86400) : 3600;
@@ -229,6 +232,10 @@ const streamFile = async (res, bucket, name, head) => {
 
 const upload = async (req, res, claims, bucket, name) => {
   if (!safeName(name)) return sErr(res, 400, 'InvalidKey', 'Invalid key');
+  if (Number(req.headers['content-length']) > MAX_UPLOAD) {
+    res.setHeader('connection', 'close'); req.resume();
+    return sErr(res, 413, 'Payload too large', 'The object exceeded the maximum allowed size');
+  }
   const raw = await readRaw(req);
   const ctype = req.headers['content-type'] || '';
   let data = raw; let mime = ctype.split(';')[0].trim() || 'application/octet-stream';
@@ -239,29 +246,43 @@ const upload = async (req, res, claims, bucket, name) => {
     data = Buffer.from(await file.arrayBuffer()); mime = file.type || 'application/octet-stream';
   }
   const upsert = String(req.headers['x-upsert']).toLowerCase() === 'true' || req.method === 'PUT';
-  // 1) archivo temporal  2) permisos en la base (fila en storage.objects)  3) mover a su sitio. Si falla, no queda nada.
   const dest = filePath(bucket, name);
-  const tmp = join(STORAGE_DIR, '.tmp', `${Date.now()}-${Math.random().toString(36).slice(2)}`);
-  await mkdir(dirname(tmp), { recursive: true });
-  await writeFile(tmp, data);
-  let id = null;
+  // 1) validar el destino ANTES de tocar la base: carpetas del padre creables y el destino no es una carpeta.
   try {
-    if (claims.role !== 'service_role') {
-      const r = await rpc(req, 'storage_local_put', { p_bucket: bucket, p_name: name, p_mime: mime, p_size: data.length, p_upsert: upsert });
-      const out = await r.json().catch(() => null);
-      if (!r.ok) {
-        const status = out?.code === '23505' ? 409 : out?.code === '42501' ? 403 : out?.code === '23503' ? 404 : 400;
-        const label = { 409: 'Duplicate', 403: 'Unauthorized', 404: 'Bucket not found', 400: 'InvalidRequest' }[status];
-        return sErr(res, status, label, status === 404 ? 'Bucket not found' : out?.message || 'No se pudo subir');
-      }
-      id = out;
-    }
     await mkdir(dirname(dest), { recursive: true });
-    await rename(tmp, dest);
     await mkdir(dirname(metaPath(bucket, name)), { recursive: true });
+    const st = await stat(dest).catch(() => null);
+    if (st && st.isDirectory()) throw Object.assign(new Error('is a directory'), { code: 'EISDIR' });
+  } catch (err) {
+    if (['ENOTDIR', 'EEXIST', 'EISDIR'].includes(err.code)) return sErr(res, 409, 'Duplicate', 'The path conflicts with an existing object');
+    throw err;
+  }
+  // 2) permisos en la base (fila en storage.objects). Si es una fila nueva y falla el disco, se compensa.
+  let id = null; let created = false;
+  if (claims.role !== 'service_role') {
+    const existed = await canRead(req, claims, bucket, name);
+    const r = await rpc(req, 'storage_local_put', { p_bucket: bucket, p_name: name, p_mime: mime, p_size: data.length, p_upsert: upsert });
+    const out = await r.json().catch(() => null);
+    if (!r.ok) {
+      const status = out?.code === '23505' ? 409 : out?.code === '42501' ? 403 : out?.code === '23503' ? 404 : 400;
+      const label = { 409: 'Duplicate', 403: 'Unauthorized', 404: 'Bucket not found', 400: 'InvalidRequest' }[status];
+      return sErr(res, status, label, status === 404 ? 'Bucket not found' : out?.message || 'No se pudo subir');
+    }
+    id = out; created = !existed;
+  }
+  // 3) disco: metadatos, archivo temporal junto al destino y rename atómico.
+  const tmp = join(dirname(dest), `.up-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  try {
     await writeFile(metaPath(bucket, name), JSON.stringify({ mimetype: mime, size: data.length }));
-  } finally {
-    await rm(tmp, { force: true });
+    await writeFile(tmp, data);
+    await rename(tmp, dest);
+  } catch {
+    await rm(tmp, { force: true }).catch(() => {});
+    if (created) {
+      await rpc(req, 'storage_local_delete', { p_bucket: bucket, p_names: [name] }).catch(() => {});
+      await rm(metaPath(bucket, name), { force: true }).catch(() => {});
+    }
+    return sErr(res, 500, 'InternalError', 'No se pudo guardar el archivo');
   }
   return send(res, 200, { Id: id, Key: `${bucket}/${name}` });
 };
@@ -350,7 +371,8 @@ http.createServer(async (req, res) => {
       return req.pipe(upstream);
     }
     return send(res, 404, { message: 'ruta no soportada por el gateway local' });
-  } catch {
+  } catch (err) {
+    if (err?.status === 413) { res.setHeader('connection', 'close'); return sErr(res, 413, 'Payload too large', 'The object exceeded the maximum allowed size'); }
     return send(res, 500, { message: 'error interno del gateway local' });
   }
 }).listen(PORT, '0.0.0.0', () => console.log(`gateway local escuchando en :${PORT}`));
