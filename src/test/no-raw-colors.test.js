@@ -47,6 +47,7 @@ const MIGRATED_FILES = [
   'pages/operations/projects/damages/ProjectDamagesTab.jsx',
   'pages/operations/projects/damages/DamagesTable.jsx',
   'pages/operations/projects/damages/DamageFormDialog.jsx',
+  'pages/operations/projects/damages/ImportFindingsDialog.jsx',
   'pages/operations/projects/ClientProjectsList.jsx',
   'components/inspections/InspectionDataPanel.jsx',
   'pages/LpsViewerPage.jsx',

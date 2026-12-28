@@ -45,6 +45,23 @@ beforeEach(() => {
   mocks.repo.uploadPhoto.mockResolvedValue({ id: 'f', path: 'x' });
 });
 
+describe('corrección', () => {
+  const DAMAGE = {
+    id: 'd9', turbineId: 't1', bladePosition: 'A', locationId: 'l-root-le', damageTypeId: 'ty1', severity: 2,
+    lengthMm: null, widthMm: null, radiusStartMm: null, radiusEndMm: null, teamId: 'tm1',
+  };
+
+  it('conserva el equipo del daño si está en el catálogo', () => {
+    renderDialog({ damage: DAMAGE });
+    expect(screen.getByLabelText('Equipo')).toHaveValue('tm1');
+  });
+
+  it('un equipo inactivo (fuera del catálogo) arranca sin equipo', () => {
+    renderDialog({ damage: { ...DAMAGE, teamId: 'inactivo' } });
+    expect(screen.getByLabelText('Equipo')).toHaveValue('');
+  });
+});
+
 describe('captura', () => {
   it('muestra los campos y el input de fotos acepta imágenes múltiples', () => {
     renderDialog();

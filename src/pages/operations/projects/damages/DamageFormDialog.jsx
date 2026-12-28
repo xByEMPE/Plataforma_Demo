@@ -47,7 +47,8 @@ const initialForm = (damage, catalogs) => {
     widthMm: text(damage.widthMm),
     radiusStartMm: text(damage.radiusStartMm),
     radiusEndMm: text(damage.radiusEndMm),
-    teamId: damage.teamId ?? '',
+    // Un equipo inactivo ya no está en el catálogo: se parte sin equipo para no mostrar una opción inexistente.
+    teamId: catalogs.teams.some((t) => t.id === damage.teamId) ? damage.teamId : '',
   };
 };
 

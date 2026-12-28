@@ -168,6 +168,7 @@ export const getProjectDamagesRepository = () => ({
     ]);
     const natural = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
     return {
+      parkId: farmId, // parque del proyecto: lo usa la importación para listar sus inspecciones
       turbines: turbines.map((t) => ({ id: t.id, name: t.name })).sort(natural),
       teams: teams.map((t) => ({
         id: t.id,

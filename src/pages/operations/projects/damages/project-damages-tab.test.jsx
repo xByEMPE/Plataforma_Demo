@@ -48,6 +48,18 @@ describe('lista', () => {
     expect(screen.getByText('3 daños')).toBeInTheDocument();
   });
 
+  it('«Importar de la inspección» abre el diálogo solo con permiso de gestión', async () => {
+    mocks.repo.listInspections = vi.fn().mockResolvedValue([]);
+    const { unmount } = renderTab();
+    fireEvent.click(await screen.findByRole('button', { name: 'Importar de la inspección' }));
+    expect(await screen.findByText('Este parque no tiene inspecciones con dron. Captura los daños a mano.')).toBeInTheDocument();
+    unmount();
+    mocks.repo.getPermissions.mockResolvedValue({ canManage: false });
+    renderTab();
+    await screen.findByText('3 daños');
+    expect(screen.queryByRole('button', { name: 'Importar de la inspección' })).toBeNull();
+  });
+
   it('avisa en los daños sin equipo', async () => {
     renderTab();
     await screen.findByText('3 daños');
@@ -144,13 +156,13 @@ describe('equipo y quitar (canManage)', () => {
   });
 
   it('muestra el área toolbar solo con canManage', async () => {
-    const { unmount } = renderTab({ toolbar: <button type="button">Importar de la inspección</button> });
-    expect(await screen.findByRole('button', { name: 'Importar de la inspección' })).toBeInTheDocument();
+    const { unmount } = renderTab({ toolbar: <button type="button">Extra</button> });
+    expect(await screen.findByRole('button', { name: 'Extra' })).toBeInTheDocument();
     unmount();
     mocks.repo.getPermissions.mockResolvedValue({ canManage: false });
-    renderTab({ toolbar: <button type="button">Importar de la inspección</button> });
+    renderTab({ toolbar: <button type="button">Extra</button> });
     await screen.findByText('3 daños');
-    expect(screen.queryByRole('button', { name: 'Importar de la inspección' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Extra' })).toBeNull();
   });
 });
 

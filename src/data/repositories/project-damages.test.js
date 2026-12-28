@@ -151,6 +151,7 @@ describe('getCatalogs', () => {
     state.responses.repair_damage_types = ok([{ id: 't', name: 'X', family_code: 'f' }]);
     state.responses.repair_damage_type_aliases = ok([{ alias: 'a', damage_type_id: 't' }]);
     const c = await repo.getCatalogs('p1');
+    expect(c.parkId).toBe('farm');
     expect(c.turbines.map((t) => t.name)).toEqual(['WTG 2', 'WTG 10']);
     expect(c.teams).toEqual([{ id: 'e1', name: 'Equipo 1', turbineIds: ['w2', 'w10'] }, { id: 'e2', name: 'Equipo 2', turbineIds: [] }]);
     expect(c.types).toEqual([{ id: 't', name: 'X', familyCode: 'f' }]);

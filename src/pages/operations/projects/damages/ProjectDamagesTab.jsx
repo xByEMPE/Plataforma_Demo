@@ -8,6 +8,7 @@ import Skeleton from '@/components/feedback/Skeleton';
 import { BTN_PRIMARY, BTN_SECONDARY, INPUT } from '@/lib/classes';
 import DamagesTable, { repairLabel } from './DamagesTable';
 import DamageFormDialog from './DamageFormDialog';
+import ImportFindingsDialog from './ImportFindingsDialog';
 
 const NO_TEAM = '__none__';
 const PICK = '__pick__';
@@ -25,6 +26,7 @@ const ProjectDamagesTab = ({ project, toolbar = null }) => {
   const [state, setState] = useState({ status: 'loading', error: '' });
   const [data, setData] = useState({ canManage: false, damages: [], teams: [], photos: {}, catalogs: null });
   const [dialog, setDialog] = useState(null);
+  const [importing, setImporting] = useState(false);
   const [teamFilter, setTeamFilter] = useState('');
   const [turbineFilter, setTurbineFilter] = useState('');
   const [selected, setSelected] = useState(() => new Set());
@@ -137,6 +139,9 @@ const ProjectDamagesTab = ({ project, toolbar = null }) => {
           {canManage ? (
             <button type="button" className={BTN_PRIMARY} onClick={() => setDialog({ damage: null })}>{tx('Capturar daño')}</button>
           ) : null}
+          {canManage ? (
+            <button type="button" className={BTN_SECONDARY} onClick={() => setImporting(true)}>{tx('Importar de la inspección')}</button>
+          ) : null}
           {canManage ? toolbar : null}
         </div>
 
@@ -185,6 +190,15 @@ const ProjectDamagesTab = ({ project, toolbar = null }) => {
             damage={dialog.damage}
             onClose={() => setDialog(null)}
             onSaved={refresh}
+          />
+        ) : null}
+
+        {canManage && importing && catalogs ? (
+          <ImportFindingsDialog
+            projectId={projectId}
+            catalogs={catalogs}
+            onClose={() => setImporting(false)}
+            onImported={refresh}
           />
         ) : null}
       </div>
