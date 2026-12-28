@@ -38,6 +38,7 @@ const MIGRATED_FILES = [
   'components/Header.jsx',
   'components/DeleteProjectDialog.jsx',
   'pages/operations/projects/ProgressCell.jsx',
+  'pages/operations/projects/TeamsSection.jsx',
   'pages/operations/projects/ProjectGroup.jsx',
   'pages/operations/projects/InspectionRows.jsx',
   'pages/operations/projects/ClientProjectsList.jsx',

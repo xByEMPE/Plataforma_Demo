@@ -4,7 +4,8 @@ import { useTranslation } from 'react-i18next';
 import { tx } from '@/i18n/tx';
 import { INPUT } from '@/lib/classes';
 import { cn } from '@/lib/utils';
-import { avanceUnit } from './projectWizardLogic';
+import { avanceUnit, validateStep } from './projectWizardLogic';
+import TeamsSection from './TeamsSection';
 
 const Field = ({ id, label, children, hint }) => (
   <div className="flex flex-col gap-1.5">
@@ -162,38 +163,62 @@ export const DatesStep = ({ draft, set, park, service, invalid }) => {
 };
 
 /**
- * Paso 4: supervisor, planner de la línea, coordinador y técnicos. Con `teams` (solo al editar un proyecto que ya tiene
- * equipos) cada técnico seleccionado lleva su selector de equipo.
+ * Paso 4: supervisor, planner de la línea y coordinador (cada menú solo lista a quien tiene ese rol), equipos del
+ * proyecto y técnicos con su equipo. Los errores del paso se muestran aquí mismo (los de otros pasos los pinta la página).
  */
-export const TeamStep = ({ draft, set, people, line, teams = [] }) => {
+export const TeamStep = ({ draft, set, people, line }) => {
   useTranslation();
   const [filter, setFilter] = useState('');
+  const teams = draft.teams ?? [];
+  const errors = useMemo(() => validateStep('team', draft), [draft]);
   const technicians = useMemo(() => {
     const term = filter.trim().toLowerCase();
     return people.filter((p) => p.isTechnician && (!term || p.name.toLowerCase().includes(term)));
   }, [people, filter]);
+  // Con un solo equipo, quien se marca queda en él; al desmarcar se suelta su equipo.
   const toggle = (id) =>
-    set({ technicianIds: draft.technicianIds.includes(id) ? draft.technicianIds.filter((t) => t !== id) : [...draft.technicianIds, id] });
-  const setTeam = (id, teamId) => set({ technicianTeams: { ...(draft.technicianTeams ?? {}), [id]: teamId || null } });
-  const personSelect = (id, label, field, optional = false) => (
-    <Field id={id} label={label} hint={optional ? tx('Opcional') : undefined}>
-      <Select id={id} value={draft[field]} onChange={(v) => set({ [field]: v })}>
-        <option value="">{tx('Elige una persona')}</option>
-        {people.map((p) => (
-          <option key={p.id} value={p.id}>
-            {p.name}
-          </option>
-        ))}
-      </Select>
-    </Field>
-  );
+    set((prev) => {
+      const on = prev.technicianIds.includes(id);
+      const only = (prev.teams ?? []).length === 1 ? prev.teams[0].key : null;
+      const { [id]: _released, ...rest } = prev.technicianTeams ?? {};
+      return {
+        technicianIds: on ? prev.technicianIds.filter((t) => t !== id) : [...prev.technicianIds, id],
+        technicianTeams: on || !only ? rest : { ...rest, [id]: only },
+      };
+    });
+  const setTeam = (id, teamKey) => set({ technicianTeams: { ...(draft.technicianTeams ?? {}), [id]: teamKey || null } });
+  const personSelect = (id, label, field, role, optional = false) => {
+    const saved = draft[field];
+    const options = people.filter((p) => p.roles?.includes(role) || p.id === saved);
+    return (
+      <Field id={id} label={label} hint={optional ? tx('Opcional') : undefined}>
+        <Select id={id} value={saved} onChange={(v) => set({ [field]: v })}>
+          <option value="">{tx('Elige una persona')}</option>
+          {options.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.roles?.includes(role) ? p.name : `${p.name} ${tx('(sin el rol)')}`}
+            </option>
+          ))}
+        </Select>
+      </Field>
+    );
+  };
+  const maintenance = line === 'Mantenimiento';
   return (
     <div className="flex flex-col gap-5">
       <div className="grid gap-4 sm:grid-cols-3">
-        {personSelect('wz-sup', tx('Supervisor'), 'supervisorId')}
-        {personSelect('wz-plan', line === 'Mantenimiento' ? tx('Planner de mantenimiento') : tx('Planner de palas'), 'plannerId')}
-        {personSelect('wz-coord', tx('Coordinador'), 'coordinatorId', true)}
+        {personSelect('wz-sup', tx('Supervisor'), 'supervisorId', 'supervisor')}
+        {personSelect('wz-plan', maintenance ? tx('Planner de mantenimiento') : tx('Planner de palas'), 'plannerId', maintenance ? 'planner_mtto' : 'planner_palas')}
+        {personSelect('wz-coord', tx('Coordinador'), 'coordinatorId', 'coord_palas', true)}
       </div>
+      <TeamsSection draft={draft} set={set} />
+      {errors.length > 0 ? (
+        <ul role="alert" className="rounded-lg border border-error-border bg-error-bg px-4 py-3 text-sm text-error-text">
+          {errors.map((m) => (
+            <li key={m}>{m}</li>
+          ))}
+        </ul>
+      ) : null}
       <fieldset className="flex flex-col gap-2">
         <legend className="mb-1 text-sm font-medium text-ink">
           {tx('Técnicos')} <span className="text-xs font-normal text-ink-muted">({draft.technicianIds.length})</span>
@@ -226,7 +251,7 @@ export const TeamStep = ({ draft, set, people, line, teams = [] }) => {
                     >
                       <option value="">{tx('Sin equipo')}</option>
                       {teams.map((t) => (
-                        <option key={t.id} value={t.id}>
+                        <option key={t.key} value={t.key}>
                           {t.name}
                         </option>
                       ))}

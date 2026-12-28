@@ -84,7 +84,8 @@ const WizardScreen = ({ storageKey, initialDraft, project }) => {
   }, [year, editing]);
   useEffect(() => load(), [load]);
 
-  const set = (patch) => setValue((prev) => ({ ...prev, ...patch }));
+  // `patch` puede ser una función del borrador más reciente (evita pisar cambios en clics seguidos).
+  const set = (patch) => setValue((prev) => ({ ...prev, ...(typeof patch === 'function' ? patch(prev) : patch) }));
   const service = catalog.services.find((s) => s.id === draft.serviceId);
   const park = catalog.parks.find((p) => p.id === draft.parkId);
   const ctx = { service, park };
@@ -151,7 +152,7 @@ const WizardScreen = ({ storageKey, initialDraft, project }) => {
     service: <ServiceStep draft={draft} set={set} services={catalog.services} service={service} />,
     location: <LocationStep draft={draft} set={set} parks={catalog.parks} park={park} />,
     dates: <DatesStep draft={draft} set={set} park={park} service={service} invalid={errors.invalid} />,
-    team: <TeamStep draft={draft} set={set} people={catalog.people} line={service?.line} teams={(draft.teams ?? []).map((t) => ({ id: t.key, name: t.name }))} />,
+    team: <TeamStep draft={draft} set={set} people={catalog.people} line={service?.line} />,
   }[step];
 
   return (
