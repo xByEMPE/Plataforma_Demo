@@ -169,6 +169,31 @@ describe('WizardTemplate', () => {
     expect(screen.getByRole('button', { name: 'Atrás' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Enviar' })).toBeInTheDocument();
   });
+
+  it('secondaryAction agrega un botón secundario junto a Siguiente (con su propio deshabilitado)', () => {
+    const onClick = vi.fn();
+    const { unmount } = setup({ current: 's4', nextLabel: 'Guardar y seguir', secondaryAction: { label: 'Enviar', onClick } });
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar' }));
+    expect(onClick).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'Guardar y seguir' })).toBeInTheDocument();
+    unmount();
+    setup({ current: 's4', secondaryAction: { label: 'Enviar', onClick, disabled: true } });
+    expect(screen.getByRole('button', { name: 'Enviar' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Siguiente' })).toBeEnabled();
+  });
+
+  it('sin secondaryAction solo están Atrás y Siguiente', () => {
+    setup();
+    const nav = screen.getByRole('button', { name: 'Siguiente' }).closest('div').parentElement;
+    expect(within(nav).getAllByRole('button').map((b) => b.textContent)).toEqual(['Atrás', 'Siguiente']);
+  });
+
+  it('con 5 pasos la quinta tarjeta va numerada «5.»', () => {
+    setup({ steps: [...steps, { id: 's5', label: 'Daños', detail: 'Sin daños' }] });
+    expect(items()).toHaveLength(5);
+    expect(within(items()[4]).getByText('5. Daños')).toBeInTheDocument();
+    expect(within(items()[4]).getByText('Sin daños')).toBeInTheDocument();
+  });
 });
 
 describe('DashboardTemplate', () => {

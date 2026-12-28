@@ -10,7 +10,22 @@ import {
   nextTeamName,
   projectFields,
   validateStep,
+  WIZARD_STEPS,
+  wizardSteps,
 } from './projectWizardLogic';
+
+describe('pasos según la línea', () => {
+  it('Palas agrega «damages» al final; las demás líneas (o sin servicio) se quedan con los 4', () => {
+    expect(wizardSteps('Palas')).toEqual(['service', 'location', 'dates', 'team', 'damages']);
+    expect(wizardSteps('Mantenimiento')).toEqual(['service', 'location', 'dates', 'team']);
+    expect(wizardSteps(undefined)).toBe(WIZARD_STEPS);
+    expect(WIZARD_STEPS).toEqual(['service', 'location', 'dates', 'team']);
+  });
+
+  it('«damages» no tiene errores propios (no bloquea)', () => {
+    expect(validateStep('damages', INITIAL_DRAFT, {})).toEqual([]);
+  });
+});
 
 const team = (key, name, extra = {}) => ({ key, name, ...extra });
 const draft = (over = {}) => ({

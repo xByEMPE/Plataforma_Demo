@@ -13,16 +13,20 @@ const PILL = 'inline-flex w-fit items-center gap-1 rounded-full px-2 py-0.5 text
  * @param {{
  *   steps: {id:string,label:string,detail?:string,activeDetail?:string}[], current: string, onStep?: (id:string)=>void,
  *   onBack: () => void, onNext: () => void, nextLabel?: string, nextDisabled?: boolean,
+ *   secondaryAction?: {label:string,onClick:()=>void,disabled?:boolean},
  *   stepsNote?: React.ReactNode, autosave?: React.ReactNode, className?: string, children?: React.ReactNode
  * }} props
+ * `secondaryAction` es un segundo botón (secundario) junto a Siguiente, p. ej. terminar sin el paso opcional.
  */
-const WizardTemplate = ({ steps, current, onStep, onBack, onNext, nextLabel, nextDisabled = false, stepsNote, autosave, className, children }) => {
+const WizardTemplate = ({
+  steps, current, onStep, onBack, onNext, nextLabel, nextDisabled = false, secondaryAction, stepsNote, autosave, className, children,
+}) => {
   useTranslation();
   const index = Math.max(0, steps.findIndex((s) => s.id === current));
   return (
     <div className={cn('flex flex-col gap-6 p-4 sm:p-6 lg:p-8', className)}>
       <div className="flex flex-col gap-2">
-        <ol className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4" aria-label={tx('Pasos')}>
+        <ol className={cn('grid grid-cols-1 gap-3 sm:grid-cols-2', steps.length > 4 ? 'lg:grid-cols-5' : 'lg:grid-cols-4')} aria-label={tx('Pasos')}>
           {steps.map((step, i) => {
             const done = i < index;
             const isCurrent = i === index;
@@ -85,9 +89,16 @@ const WizardTemplate = ({ steps, current, onStep, onBack, onNext, nextLabel, nex
           <button type="button" onClick={onBack} disabled={index === 0} className={BTN_SECONDARY}>
             {tx('Atrás')}
           </button>
-          <button type="button" onClick={onNext} disabled={nextDisabled} className={BTN_PRIMARY}>
-            {nextLabel ?? tx('Siguiente')}
-          </button>
+          <div className="flex flex-wrap items-center justify-end gap-3">
+            {secondaryAction ? (
+              <button type="button" onClick={secondaryAction.onClick} disabled={Boolean(secondaryAction.disabled)} className={BTN_SECONDARY}>
+                {secondaryAction.label}
+              </button>
+            ) : null}
+            <button type="button" onClick={onNext} disabled={nextDisabled} className={BTN_PRIMARY}>
+              {nextLabel ?? tx('Siguiente')}
+            </button>
+          </div>
         </div>
       </div>
     </div>

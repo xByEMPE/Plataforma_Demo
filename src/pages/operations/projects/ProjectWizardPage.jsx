@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, FolderKanban } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { tx } from '@/i18n/tx';
@@ -16,10 +16,13 @@ import OfflineBanner from '@/components/feedback/OfflineBanner';
 import EmptyState from '@/components/ui/EmptyState';
 import { BTN_DANGER, BTN_SECONDARY, FOCUS_RING } from '@/lib/classes';
 import { cn } from '@/lib/utils';
-import { INITIAL_DRAFT, WIZARD_STEPS, WIZARD_VERSION, avanceUnit, draftFingerprint, projectFields, stepErrors, validateStep } from './projectWizardLogic';
+import { INITIAL_DRAFT, WIZARD_VERSION, avanceUnit, draftFingerprint, projectFields, stepErrors, validateStep, wizardSteps } from './projectWizardLogic';
 import { DatesStep, LocationStep, ServiceStep, TeamStep } from './ProjectWizardSteps';
+import ProjectDamagesTab from './damages/ProjectDamagesTab';
 
-const STEP_LABELS = Object.freeze({ service: 'Servicio y línea', location: 'Ubicación', dates: 'Fechas y alcance', team: 'Equipo' });
+const STEP_LABELS = Object.freeze({ service: 'Servicio y línea', location: 'Ubicación', dates: 'Fechas y alcance', team: 'Equipo', damages: 'Daños' });
+// Valor de `?paso=` que abre el asistente de edición directo en el paso 5.
+const DAMAGES_PARAM = 'danos';
 
 const WizardHeader = ({ title, subtitle, actions }) => (
   <div className="p-4 pb-0 sm:p-6 sm:pb-0 lg:p-8 lg:pb-0">
@@ -43,8 +46,11 @@ const BackLink = ({ to, children }) => (
  * Asistente de 4 pasos con autoguardado local (alta o edición). Los catálogos (servicios, parques, personal) salen de
  * la base. Sin `project` crea el proyecto en Planeación; con `project` ({ id, code }) guarda los cambios de ese
  * proyecto sin tocar su código ni sus aprobaciones. Recargar a mitad no pierde lo capturado.
+ * En la línea Palas hay un paso 5 «Daños» que trabaja sobre el proyecto ya guardado: el paso 4 ofrece «Guardar y seguir
+ * con daños» (en alta crea el proyecto y abre su edición en el paso 5; en edición guarda y `onSavedToDamages` recarga
+ * el proyecto ya en el paso 5). Solo se abre en edición y sin cambios sin guardar.
  */
-const WizardScreen = ({ storageKey, initialDraft, project }) => {
+const WizardScreen = ({ storageKey, initialDraft, project, onSavedToDamages }) => {
   useTranslation();
   const navigate = useNavigate();
   const repo = getProjectsRepository();
@@ -59,6 +65,11 @@ const WizardScreen = ({ storageKey, initialDraft, project }) => {
   const [submitError, setSubmitError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const busy = useRef(false);
+  // A dónde ir tras guardar ('damages' = paso 5, 'finish' = detalle): «Reintentar» repite la misma intención.
+  const intent = useRef('finish');
+  // Daños del proyecto según la última carga del paso 5 (null = aún no se sabe) y el aviso de la tarjeta 5 bloqueada.
+  const [damageCount, setDamageCount] = useState(null);
+  const [damagesNotice, setDamagesNotice] = useState(false);
   const year = new Date().getFullYear();
 
   const load = useCallback(() => {
@@ -96,8 +107,14 @@ const WizardScreen = ({ storageKey, initialDraft, project }) => {
   }, [draft.parkId]);
   const parkTurbines = turbines.parkId === draft.parkId ? turbines.list : [];
   const turbinesFailed = turbines.parkId === draft.parkId && Boolean(turbines.failed);
-  const stepIndex = Math.max(0, WIZARD_STEPS.indexOf(draft.step));
-  const step = WIZARD_STEPS[stepIndex];
+  const steps = wizardSteps(service?.line);
+  const offersDamages = steps.includes('damages');
+  // El paso 5 trabaja sobre el proyecto guardado: solo en edición y si el borrador es igual al proyecto de la base.
+  const baselineFingerprint = useMemo(() => draftFingerprint(initialDraft), [initialDraft]);
+  const canOpenDamages = editing && offersDamages && draftFingerprint(draft) === baselineFingerprint;
+  const requestedIndex = Math.max(0, steps.indexOf(draft.step));
+  const stepIndex = steps[requestedIndex] === 'damages' && !canOpenDamages ? steps.indexOf('team') : requestedIndex;
+  const step = steps[stepIndex];
   const errors = useMemo(() => stepErrors(step, draft, ctx), [step, draft, service, park]); // eslint-disable-line react-hooks/exhaustive-deps
   const blocked = errors.missing.length + errors.invalid.length > 0;
   const code = editing ? project.code : nextProjectCode(catalog.codes, year);
@@ -108,13 +125,26 @@ const WizardScreen = ({ storageKey, initialDraft, project }) => {
   );
 
   const canGoTo = (id) => {
-    const target = WIZARD_STEPS.indexOf(id);
-    return target <= stepIndex || WIZARD_STEPS.slice(0, target).every((s) => validateStep(s, draft, ctx).length === 0);
+    const target = steps.indexOf(id);
+    if (target < 0) return false;
+    if (id === 'damages') return canOpenDamages;
+    return target <= stepIndex || steps.slice(0, target).every((s) => validateStep(s, draft, ctx).length === 0);
+  };
+  const goTo = (id) => {
+    setDamagesNotice(false);
+    set({ step: id });
+  };
+  const onStep = (id) => {
+    if (canGoTo(id)) goTo(id);
+    // La tarjeta 5 no abre con datos viejos (ni en alta, donde aún no hay proyecto): avisa por qué.
+    else if (id === 'damages') setDamagesNotice(true);
   };
 
-  const submit = async () => {
+  /** Guarda (alta o edición) y sigue a `next`: 'damages' abre el paso 5 del proyecto guardado; 'finish', su detalle. */
+  const submit = async (next = intent.current) => {
     if (busy.current) return;
     busy.current = true;
+    intent.current = next;
     setSubmitting(true);
     setSubmitError('');
     try {
@@ -129,7 +159,11 @@ const WizardScreen = ({ storageKey, initialDraft, project }) => {
         id = await repo.createProject({ code: nextProjectCode(freshCodes, year), ...fields });
       }
       clear();
-      navigate(`/operaciones/proyectos/${id}`);
+      if (next !== 'damages') navigate(`/operaciones/proyectos/${id}`);
+      // En edición se recarga el proyecto guardado (equipos nuevos ya con id) y se abre en el paso 5.
+      else if (editing) onSavedToDamages?.();
+      // En alta el proyecto ya existe: se sigue en su edición (recargar ahí vuelve al paso 5, no a un alta vacía).
+      else navigate(`/operaciones/proyectos/${id}/editar?paso=${DAMAGES_PARAM}`, { replace: true });
     } catch (e) {
       setSubmitError(e?.message || (editing ? tx('No se pudo guardar el proyecto.') : tx('No se pudo crear el proyecto.')));
     } finally {
@@ -138,8 +172,23 @@ const WizardScreen = ({ storageKey, initialDraft, project }) => {
     }
   };
 
-  const onNext = () => (stepIndex === WIZARD_STEPS.length - 1 ? submit() : set({ step: WIZARD_STEPS[stepIndex + 1] }));
-  const onBack = () => set({ step: WIZARD_STEPS[Math.max(0, stepIndex - 1)] });
+  // Terminar el paso 5: los daños ya se guardaron al capturarlos; el borrador (igual al proyecto) se descarta.
+  const finish = () => {
+    clear();
+    navigate(`/operaciones/proyectos/${project.id}`);
+  };
+
+  const onNext = () => {
+    if (step === 'damages') return finish();
+    if (step === 'team') return submit(offersDamages ? 'damages' : 'finish');
+    return goTo(steps[stepIndex + 1]);
+  };
+  const onBack = () => goTo(steps[Math.max(0, stepIndex - 1)]);
+  const finishLabel = editing ? tx('Guardar cambios') : tx('Enviar a planeación');
+  const nextLabel = { team: offersDamages ? tx('Guardar y seguir con daños') : finishLabel, damages: tx('Terminar') }[step];
+  // En Palas el paso 4 conserva el cierre de siempre como botón secundario (terminar sin capturar daños).
+  const secondaryAction =
+    step === 'team' && offersDamages ? { label: finishLabel, onClick: () => submit('finish'), disabled: blocked || submitting } : undefined;
 
   // Lo capturado en cada paso, solo con las partes que tienen dato.
   const joinParts = (parts) => parts.filter(Boolean).join(' • ');
@@ -166,6 +215,8 @@ const WizardScreen = ({ storageKey, initialDraft, project }) => {
             techCount === 1 ? tx('1 técnico') : tx('{{n}} técnicos', { n: techCount }),
           ])
         : '',
+    // Antes de abrir el paso 5 no se sabe cuántos hay: queda «Sin capturar».
+    damages: damageCount == null ? '' : damageCount === 0 ? tx('Sin daños') : tx('{{n}} daños', { n: damageCount }),
   };
 
   const body = {
@@ -178,6 +229,8 @@ const WizardScreen = ({ storageKey, initialDraft, project }) => {
         {turbinesFailed ? <p role="status" className="mt-3 text-xs text-ink-muted">{tx('No se pudieron cargar los aerogeneradores del parque.')}</p> : null}
       </>
     ),
+    // Solo se llega en edición (`canOpenDamages`): la misma pantalla que la pestaña «Daños» del detalle.
+    damages: editing ? <ProjectDamagesTab project={{ id: project.id }} onCountChange={setDamageCount} /> : null,
   }[step];
 
   return (
@@ -201,18 +254,19 @@ const WizardScreen = ({ storageKey, initialDraft, project }) => {
         skeleton={<Skeleton lines={8} className="p-8" />}
       >
         <WizardTemplate
-          steps={WIZARD_STEPS.map((id) => ({
+          steps={steps.map((id) => ({
             id,
             label: tx(STEP_LABELS[id]),
             detail: stepDetails[id],
-            activeDetail: id === 'team' ? tx('Asignando personal y equipos') : undefined,
+            activeDetail: { team: tx('Asignando personal y equipos'), damages: tx('Capturando daños') }[id],
           }))}
           current={step}
-          onStep={(id) => canGoTo(id) && set({ step: id })}
+          onStep={onStep}
           onBack={onBack}
           onNext={onNext}
-          nextLabel={stepIndex === WIZARD_STEPS.length - 1 ? (editing ? tx('Guardar cambios') : tx('Enviar a planeación')) : undefined}
-          nextDisabled={blocked || submitting}
+          nextLabel={nextLabel}
+          nextDisabled={step !== 'damages' && (blocked || submitting)}
+          secondaryAction={secondaryAction}
           stepsNote={editing ? null : tx('El código definitivo se asigna al enviar.')}
           autosave={<AutosaveIndicator savedAt={savedAt} status={saveStatus} />}
         >
@@ -234,11 +288,16 @@ const WizardScreen = ({ storageKey, initialDraft, project }) => {
               </button>
             </div>
           ) : null}
+          {damagesNotice ? (
+            <div role="status" className={NOTICE}>
+              {tx('Guarda los cambios para capturar daños')}
+            </div>
+          ) : null}
           {body}
           {submitError ? (
             <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-error-border bg-error-bg px-4 py-3 text-sm text-error-text">
               <span className="min-w-0 flex-1">{submitError}</span>
-              <button type="button" onClick={submit} className={`${BTN_DANGER} h-9 px-3 text-xs sm:h-9`}>
+              <button type="button" onClick={() => submit()} className={`${BTN_DANGER} h-9 px-3 text-xs sm:h-9`}>
                 {tx('Reintentar')}
               </button>
             </div>
@@ -256,7 +315,13 @@ const WizardScreen = ({ storageKey, initialDraft, project }) => {
 const EditProjectWizard = () => {
   useTranslation();
   const { id } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  // Se lee de la URL al entrar y pasa a true al guardar y seguir con daños. Es estado propio (no la URL) porque el
+  // router aplica la navegación como transición y el proyecto releído podría llegar antes que la URL nueva.
+  const [startOnDamages, setStartOnDamages] = useState(() => searchParams.get('paso') === DAMAGES_PARAM);
   const [state, setState] = useState({ status: 'loading', project: null, error: '' });
+  // Sube al guardar y seguir con daños: vuelve a leer el proyecto guardado (nueva base del borrador).
+  const [revision, setRevision] = useState(0);
 
   const load = useCallback(() => {
     let cancelled = false;
@@ -268,26 +333,46 @@ const EditProjectWizard = () => {
     return () => {
       cancelled = true;
     };
-  }, [id]);
+  }, [id, revision]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => load(), [load]);
 
+  const savedToDamages = useCallback(() => {
+    // En la URL para que recargar la página vuelva al paso 5.
+    setSearchParams({ paso: DAMAGES_PARAM }, { replace: true });
+    setStartOnDamages(true);
+    // A «cargando» de inmediato: el asistente no se vuelve a montar con el proyecto de antes de guardar.
+    setState((s) => ({ ...s, status: 'loading', error: '' }));
+    setRevision((r) => r + 1);
+  }, [setSearchParams]);
+
   const { status, project, error } = state;
-  if (status === 'ready') {
+  // El borrador se arma una vez por lectura: `?paso=danos` abre el paso 5 (el asistente lo ignora si la línea no es
+  // Palas o hay cambios sin guardar). El paso no cuenta en la huella.
+  const wizard = useMemo(() => {
+    if (status !== 'ready') return null;
     // El motivo de devolución y el flujo no son parte del borrador (no se guardan ni cuentan en su huella).
     const { status: projectStatus, code, returnReason, workflowState, ...draft } = project;
     // `return_reason` también guarda motivos de pausa, cancelación o rechazo: solo es devolución comercial en
     // EN_PLANEACION (la misma condición con la que updateProject lo limpia).
     const commercialReturn = workflowState === 'EN_PLANEACION' && returnReason ? returnReason : null;
-    if (!isProjectLocked(projectStatus)) {
-      return (
-        <WizardScreen
-          key={id}
-          storageKey={`project-wizard-edit:${id}`}
-          initialDraft={draft}
-          project={{ id, code, commercialReturn }}
-        />
-      );
-    }
+    return {
+      locked: isProjectLocked(projectStatus),
+      draft: startOnDamages ? { ...draft, step: 'damages' } : draft,
+      code,
+      commercialReturn,
+    };
+  }, [status, project, startOnDamages]);
+
+  if (wizard && !wizard.locked) {
+    return (
+      <WizardScreen
+        key={`${id}:${revision}`}
+        storageKey={`project-wizard-edit:${id}`}
+        initialDraft={wizard.draft}
+        project={{ id, code: wizard.code, commercialReturn: wizard.commercialReturn }}
+        onSavedToDamages={savedToDamages}
+      />
+    );
   }
 
   return (

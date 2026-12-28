@@ -66,6 +66,16 @@ describe('lista', () => {
     expect(screen.getAllByText('Sin equipo: no se puede armar su informe')).toHaveLength(1);
   });
 
+  it('onCountChange recibe el total de daños tras cada carga (sin filtros)', async () => {
+    const onCountChange = vi.fn();
+    renderTab({ onCountChange });
+    await screen.findByText('3 daños');
+    expect(onCountChange).toHaveBeenLastCalledWith(3);
+    fireEvent.change(screen.getByLabelText('Filtrar por equipo'), { target: { value: '__none__' } });
+    expect(screen.getByText('1 daños')).toBeInTheDocument();
+    expect(onCountChange).toHaveBeenLastCalledWith(3);
+  });
+
   it('vacío: «Sin daños en este proyecto»', async () => {
     mocks.repo.listDamages.mockResolvedValue([]);
     renderTab();

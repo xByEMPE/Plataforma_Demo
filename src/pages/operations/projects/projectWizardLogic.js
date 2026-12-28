@@ -2,6 +2,15 @@ import { tx } from '@/i18n/tx';
 
 export const WIZARD_VERSION = 2;
 export const WIZARD_STEPS = Object.freeze(['service', 'location', 'dates', 'team']);
+const WIZARD_STEPS_PALAS = Object.freeze([...WIZARD_STEPS, 'damages']);
+
+/**
+ * Pasos del asistente según la línea del servicio: la línea Palas agrega el paso 5 «Daños» (se captura sobre el
+ * proyecto ya guardado); las demás se quedan con los 4 de siempre.
+ * @param {string|undefined} line
+ * @returns {readonly string[]}
+ */
+export const wizardSteps = (line) => (line === 'Palas' ? WIZARD_STEPS_PALAS : WIZARD_STEPS);
 
 /** Borrador inicial del asistente (se guarda tal cual en el equipo). */
 export const INITIAL_DRAFT = Object.freeze({

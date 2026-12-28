@@ -1,7 +1,7 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
-import { MemoryRouter, Routes, Route } from 'react-router-dom';
+import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom';
 import '@/i18n/i18n';
 import ProjectWizardPage from './ProjectWizardPage';
 import { INITIAL_DRAFT, validateStep, avanceUnit, draftFingerprint } from './projectWizardLogic';
@@ -13,8 +13,11 @@ const mocks = vi.hoisted(() => ({
     listServices: vi.fn(), listParks: vi.fn(), listCollaborators: vi.fn(), listCodesForYear: vi.fn(), createProject: vi.fn(),
     getProjectDraft: vi.fn(), updateProject: vi.fn(),
   },
+  // Pantalla de daños del paso 5 (la misma de la pestaña «Daños»).
+  damages: { getPermissions: vi.fn(), listDamages: vi.fn(), getCatalogs: vi.fn(), listPhotos: vi.fn() },
 }));
 vi.mock('@/data/repositories/projectsRepository', () => ({ getProjectsRepository: () => mocks.repo }));
+vi.mock('@/data/repositories/projectDamagesRepository', () => ({ getProjectDamagesRepository: () => mocks.damages }));
 // nextProjectCode real, espiado: en edición nunca se recalcula el código.
 vi.mock('@/data/repositories/projectCode', async (importOriginal) => {
   const actual = await importOriginal();
@@ -108,6 +111,11 @@ beforeEach(() => {
   mocks.repo.listCollaborators.mockResolvedValue(PEOPLE);
   mocks.repo.listCodesForYear.mockResolvedValue([`PE-162-${YY}`, `PE-160-${YY}`]);
   mocks.repo.createProject.mockResolvedValue('new-id');
+  Object.values(mocks.damages).forEach((f) => f.mockReset());
+  mocks.damages.getPermissions.mockResolvedValue({ canManage: true, canRead: true });
+  mocks.damages.listDamages.mockResolvedValue([]);
+  mocks.damages.getCatalogs.mockResolvedValue({ teams: [], turbines: [], locations: [], families: [], types: [], aliases: [] });
+  mocks.damages.listPhotos.mockResolvedValue({});
   vi.mocked(nextProjectCode).mockClear();
 });
 afterEach(() => localStorage.clear());
@@ -950,6 +958,269 @@ describe('ProjectWizardPage', () => {
         expect(screen.queryByRole('link', { name: 'Cancelar' })).toBeNull();
         expect(screen.queryByText('Se recuperaron tus cambios sin guardar.')).toBeNull();
       });
+    });
+  });
+
+  describe('paso 5 «Daños» (línea Palas)', () => {
+    const PID = '22222222-2222-4222-8222-222222222222';
+    const EDIT_KEY = `vnd-draft:project-wizard-edit:${PID}`;
+    const SAVED = {
+      step: 'service', serviceId: 's-rep', parkId: 'f1', startDate: '2026-12-01', endDate: '2027-01-15', turbines: '12',
+      supervisorId: 'c1', plannerId: 'c2', coordinatorId: '', technicianIds: ['c3'], status: 'programado', code: 'PE-0170-26',
+      name: 'Reparación de palas · P.E. Sierra Norte', clientId: 'cl1', turbinesPlanned: '12',
+      teams: [{ key: 't-1', id: 't-1', name: 'Equipo demo' }], technicianTeams: { c3: 't-1' },
+    };
+    const DAMAGE = {
+      id: 'd1', repairNumber: 1, turbineId: 't1', turbineName: 'WTG 01', bladePosition: 'A', locationId: 'l1', locationCode: 'Root-LE',
+      damageTypeId: 'ty1', damageTypeName: 'Erosión', familyCode: 'ER', severity: 3, lengthMm: 120, widthMm: 40, radiusStartMm: null,
+      radiusEndMm: null, teamId: 't-1', teamName: 'Equipo demo', status: 'pendiente', hasFieldWork: false, photoCount: 0,
+      sourceFindingId: null, createdAt: '2026-12-01',
+    };
+    const cards = () => within(screen.getByRole('list', { name: 'Pasos' })).getAllByRole('listitem');
+    // Muestra la URL actual para comprobar a dónde lleva cada botón.
+    const Where = () => {
+      const { pathname, search } = useLocation();
+      return <output data-testid="where">{`${pathname}${search}`}</output>;
+    };
+    const renderAt = (url) =>
+      render(
+        <MemoryRouter initialEntries={[url]}>
+          <Routes>
+            <Route path="/operaciones/proyectos/nuevo" element={<ProjectWizardPage />} />
+            <Route path="/operaciones/proyectos/:id/editar" element={<ProjectWizardPage mode="edit" />} />
+            <Route path="/operaciones/proyectos/:id" element={<p>detalle del proyecto</p>} />
+          </Routes>
+          <Where />
+        </MemoryRouter>,
+      );
+    const where = () => screen.getByTestId('where').textContent;
+    const damagesStep = () => screen.findByText('Sin daños en este proyecto');
+
+    beforeEach(() => {
+      mocks.repo.getProjectDraft.mockResolvedValue(SAVED);
+      mocks.repo.updateProject.mockResolvedValue(undefined);
+    });
+
+    it('Palas tiene 5 tarjetas con «5. Daños»; Mantenimiento se queda con 4', async () => {
+      renderAt('/operaciones/proyectos/nuevo');
+      await waitReady();
+      expect(cards()).toHaveLength(4);
+      choose('Servicio', 's-rep');
+      expect(cards()).toHaveLength(5);
+      expect(cards()[4]).toHaveTextContent('5. Daños');
+      expect(cards()[4]).toHaveTextContent('Sin capturar');
+      choose('Servicio', 's-mtto');
+      expect(cards()).toHaveLength(4);
+      expect(screen.queryByRole('button', { name: '5. Daños' })).toBeNull();
+    });
+
+    it('Mantenimiento: el paso 4 conserva «Enviar a planeación» sin botón secundario', async () => {
+      renderAt('/operaciones/proyectos/nuevo');
+      await waitReady();
+      choose('Servicio', 's-mtto');
+      next();
+      choose('Parque', 'f1');
+      next();
+      choose('Fecha de inicio', '2026-12-01');
+      choose('Fecha de fin', '2027-01-15');
+      choose('Aerogeneradores asignados', '12');
+      next();
+      expect(screen.getByRole('button', { name: 'Enviar a planeación' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Guardar y seguir con daños' })).toBeNull();
+    });
+
+    it('alta: la tarjeta 5 no abre (aún no hay proyecto) y lo avisa', async () => {
+      renderAt('/operaciones/proyectos/nuevo');
+      await fillAll();
+      fireEvent.click(screen.getByRole('button', { name: '5. Daños' }));
+      expect(screen.getByText('Guarda los cambios para capturar daños')).toHaveAttribute('role', 'status');
+      expect(screen.getByLabelText('Supervisor')).toBeInTheDocument();
+      expect(mocks.damages.listDamages).not.toHaveBeenCalled();
+    });
+
+    it('alta: «Guardar y seguir con daños» crea una vez, limpia el borrador y abre el paso 5 del proyecto creado', async () => {
+      mocks.repo.createProject.mockResolvedValue(PID);
+      renderAt('/operaciones/proyectos/nuevo');
+      await fillAll();
+      const secondary = screen.getByRole('button', { name: 'Enviar a planeación' });
+      expect(secondary).toBeEnabled();
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar y seguir con daños' }));
+      expect(await damagesStep()).toBeInTheDocument();
+      expect(mocks.repo.createProject).toHaveBeenCalledTimes(1);
+      expect(mocks.repo.createProject).toHaveBeenCalledWith(expect.objectContaining({ code: `PE-0163-${YY}`, serviceLine: 'Palas' }));
+      expect(where()).toBe(`/operaciones/proyectos/${PID}/editar?paso=danos`);
+      expect(localStorage.getItem('vnd-draft:project-wizard')).toBeNull();
+      expect(mocks.repo.getProjectDraft).toHaveBeenCalledWith(PID);
+      expect(mocks.damages.listDamages).toHaveBeenCalledWith(PID);
+      expect(within(cards()[4]).getByText('Paso activo')).toBeInTheDocument();
+      expect(cards()[4]).toHaveTextContent('Capturando daños');
+    });
+
+    it('alta: error al crear muestra la alerta, conserva el borrador y «Reintentar» crea una sola vez y sigue al paso 5', async () => {
+      mocks.repo.createProject.mockRejectedValueOnce(new Error('permission denied')).mockResolvedValueOnce(PID);
+      renderAt('/operaciones/proyectos/nuevo');
+      await fillAll();
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar y seguir con daños' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent(/permission denied/);
+      expect(screen.getByLabelText('Supervisor')).toHaveValue('c1');
+      expect(where()).toBe('/operaciones/proyectos/nuevo');
+      fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+      // Mientras se reintenta, ni la alerta ni el botón principal permiten otro envío.
+      expect(screen.queryByRole('button', { name: 'Reintentar' })).toBeNull();
+      expect(await damagesStep()).toBeInTheDocument();
+      expect(mocks.repo.createProject).toHaveBeenCalledTimes(2);
+      expect(where()).toBe(`/operaciones/proyectos/${PID}/editar?paso=danos`);
+    });
+
+    it('alta: doble clic en «Guardar y seguir con daños» no crea dos proyectos', async () => {
+      let resolve;
+      mocks.repo.createProject.mockImplementation(() => new Promise((r) => { resolve = r; }));
+      renderAt('/operaciones/proyectos/nuevo');
+      await fillAll();
+      const btn = screen.getByRole('button', { name: 'Guardar y seguir con daños' });
+      fireEvent.click(btn);
+      fireEvent.click(btn);
+      await waitFor(() => expect(mocks.repo.createProject).toHaveBeenCalledTimes(1));
+      await act(async () => resolve(PID));
+      expect(await damagesStep()).toBeInTheDocument();
+      expect(mocks.repo.createProject).toHaveBeenCalledTimes(1);
+    });
+
+    it('alta: «Enviar a planeación» (secundario) sigue creando y yendo al detalle', async () => {
+      mocks.repo.createProject.mockResolvedValue(PID);
+      renderAt('/operaciones/proyectos/nuevo');
+      await fillAll();
+      fireEvent.click(screen.getByRole('button', { name: 'Enviar a planeación' }));
+      expect(await screen.findByText('detalle del proyecto')).toBeInTheDocument();
+      expect(where()).toBe(`/operaciones/proyectos/${PID}`);
+      expect(mocks.repo.createProject).toHaveBeenCalledTimes(1);
+    });
+
+    it('edición: «Guardar y seguir con daños» guarda, relee el proyecto y muestra el paso 5', async () => {
+      renderAt(`/operaciones/proyectos/${PID}/editar`);
+      await screen.findByLabelText('Servicio');
+      next();
+      next();
+      choose('Fecha de fin', '2027-02-28');
+      next();
+      expect(screen.getByRole('button', { name: 'Guardar cambios' })).toBeEnabled();
+      // Lo guardado es la nueva base del borrador.
+      mocks.repo.getProjectDraft.mockResolvedValue({ ...SAVED, endDate: '2027-02-28' });
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar y seguir con daños' }));
+      expect(await damagesStep()).toBeInTheDocument();
+      expect(mocks.repo.updateProject).toHaveBeenCalledTimes(1);
+      expect(mocks.repo.updateProject.mock.calls[0][1]).toMatchObject({ endDate: '2027-02-28' });
+      expect(mocks.repo.getProjectDraft).toHaveBeenCalledTimes(2);
+      // El router aplica el cambio de URL como transición: puede llegar después del paso 5.
+      await waitFor(() => expect(where()).toBe(`/operaciones/proyectos/${PID}/editar?paso=danos`));
+      expect(localStorage.getItem(EDIT_KEY)).toBeNull();
+      // Sin cambios pendientes: volver al paso 4 y regresar a la tarjeta 5 sí se puede.
+      fireEvent.click(screen.getByRole('button', { name: 'Atrás' }));
+      expect(await screen.findByLabelText('Supervisor')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: '5. Daños' }));
+      expect(await damagesStep()).toBeInTheDocument();
+    });
+
+    it('edición: «Guardar cambios» (secundario) guarda y va al detalle como siempre', async () => {
+      renderAt(`/operaciones/proyectos/${PID}/editar`);
+      await screen.findByLabelText('Servicio');
+      next();
+      next();
+      next();
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+      expect(await screen.findByText('detalle del proyecto')).toBeInTheDocument();
+      expect(mocks.repo.updateProject).toHaveBeenCalledTimes(1);
+    });
+
+    it('edición: error al guardar y seguir muestra la alerta, no abre el paso 5 y conserva los cambios', async () => {
+      mocks.repo.updateProject.mockRejectedValueOnce(new Error('Proyecto concluido: no se puede editar'));
+      renderAt(`/operaciones/proyectos/${PID}/editar`);
+      await screen.findByLabelText('Servicio');
+      next();
+      next();
+      choose('Fecha de fin', '2027-02-28');
+      next();
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar y seguir con daños' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent(/Proyecto concluido/);
+      expect(screen.queryByText('Sin daños en este proyecto')).toBeNull();
+      expect(mocks.repo.getProjectDraft).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByRole('button', { name: 'Editar Fechas y alcance' }));
+      expect(screen.getByLabelText('Fecha de fin')).toHaveValue('2027-02-28');
+    });
+
+    it('edición sin cambios: la tarjeta 5 se abre directo', async () => {
+      renderAt(`/operaciones/proyectos/${PID}/editar`);
+      await screen.findByLabelText('Servicio');
+      fireEvent.click(screen.getByRole('button', { name: '5. Daños' }));
+      expect(await damagesStep()).toBeInTheDocument();
+      expect(mocks.repo.updateProject).not.toHaveBeenCalled();
+    });
+
+    it('edición con cambios sin guardar: la tarjeta 5 no abre y avisa', async () => {
+      renderAt(`/operaciones/proyectos/${PID}/editar`);
+      await screen.findByLabelText('Servicio');
+      next();
+      choose('Parque', 'f2');
+      fireEvent.click(screen.getByRole('button', { name: '5. Daños' }));
+      expect(screen.getByText('Guarda los cambios para capturar daños')).toHaveAttribute('role', 'status');
+      expect(screen.getByLabelText('Parque')).toHaveValue('f2');
+      expect(mocks.damages.listDamages).not.toHaveBeenCalled();
+      // Al moverse a otro paso el aviso se va.
+      next();
+      expect(screen.queryByText('Guarda los cambios para capturar daños')).toBeNull();
+    });
+
+    it('abrir /editar?paso=danos muestra el paso 5 y «Terminar» lleva al detalle sin dejar borrador', async () => {
+      renderAt(`/operaciones/proyectos/${PID}/editar?paso=danos`);
+      expect(await damagesStep()).toBeInTheDocument();
+      expect(screen.queryByLabelText('Servicio')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Atrás' }));
+      expect(await screen.findByLabelText('Supervisor')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: '5. Daños' }));
+      await damagesStep();
+      fireEvent.click(screen.getByRole('button', { name: 'Terminar' }));
+      expect(await screen.findByText('detalle del proyecto')).toBeInTheDocument();
+      expect(where()).toBe(`/operaciones/proyectos/${PID}`);
+      expect(localStorage.getItem(EDIT_KEY)).toBeNull();
+    });
+
+    it('tarjeta 5: «Capturando daños» activa; «{{n}} daños» o «Sin daños» al salir', async () => {
+      mocks.damages.listDamages.mockResolvedValue([DAMAGE, { ...DAMAGE, id: 'd2', repairNumber: 2 }]);
+      const first = renderAt(`/operaciones/proyectos/${PID}/editar?paso=danos`);
+      expect(await screen.findByText('2 daños')).toBeInTheDocument();
+      expect(cards()[4]).toHaveTextContent('Capturando daños');
+      fireEvent.click(screen.getByRole('button', { name: 'Atrás' }));
+      await screen.findByLabelText('Supervisor');
+      expect(cards()[4].querySelector('p').textContent).toBe('2 daños');
+      first.unmount();
+      localStorage.clear();
+
+      mocks.damages.listDamages.mockResolvedValue([]);
+      renderAt(`/operaciones/proyectos/${PID}/editar?paso=danos`);
+      await damagesStep();
+      fireEvent.click(screen.getByRole('button', { name: 'Atrás' }));
+      await screen.findByLabelText('Supervisor');
+      expect(cards()[4].querySelector('p').textContent).toBe('Sin daños');
+    });
+
+    it('?paso=danos en un proyecto de Mantenimiento abre el paso 1 con 4 tarjetas', async () => {
+      mocks.repo.getProjectDraft.mockResolvedValue({ ...SAVED, serviceId: 's-mtto' });
+      renderAt(`/operaciones/proyectos/${PID}/editar?paso=danos`);
+      expect(await screen.findByLabelText('Servicio')).toHaveValue('s-mtto');
+      expect(cards()).toHaveLength(4);
+      expect(mocks.damages.listDamages).not.toHaveBeenCalled();
+    });
+
+    it('recargar con cambios sin guardar recuperados no abre el paso 5 con datos viejos (queda en el paso 4)', async () => {
+      const { status: _s, code: _c, ...base } = SAVED;
+      localStorage.setItem(
+        EDIT_KEY,
+        JSON.stringify({ version: 2, value: { ...base, endDate: '2027-03-01', step: 'damages' }, savedAt: new Date().toISOString(), fingerprint: draftFingerprint(base) }),
+      );
+      renderAt(`/operaciones/proyectos/${PID}/editar?paso=danos`);
+      expect(await screen.findByLabelText('Supervisor')).toBeInTheDocument();
+      expect(screen.getByText('Se recuperaron tus cambios sin guardar.')).toBeInTheDocument();
+      expect(mocks.damages.listDamages).not.toHaveBeenCalled();
     });
   });
 

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { tx } from '@/i18n/tx';
 import { getProjectDamagesRepository } from '@/data/repositories/projectDamagesRepository';
@@ -20,10 +20,14 @@ const SELECT = `${INPUT} min-w-[10rem]`;
  * en lote) y «Quitar». Escribe solo quien `getPermissions` marca con `canManage`; el resto la ve en solo lectura
  * (`canRead`; la página oculta la pestaña sin él y, si aun así se monta, muestra un error en vez de la lista vacía).
  * `toolbar` es el área donde las tareas de captura e importación añaden sus botones (solo con `canManage`).
+ * `onCountChange(n)` (opcional) recibe cuántos daños tiene el proyecto tras cada carga (sin contar los filtros).
  */
-const ProjectDamagesTab = ({ project, toolbar = null }) => {
+const ProjectDamagesTab = ({ project, toolbar = null, onCountChange }) => {
   useTranslation();
   const projectId = project.id;
+  // En una ref para que un callback nuevo en cada render del padre no vuelva a cargar la lista.
+  const countChange = useRef(onCountChange);
+  countChange.current = onCountChange;
   const [state, setState] = useState({ status: 'loading', error: '' });
   const [data, setData] = useState({ canManage: false, damages: [], teams: [], photos: {}, catalogs: null });
   const [dialog, setDialog] = useState(null);
@@ -49,6 +53,7 @@ const ProjectDamagesTab = ({ project, toolbar = null }) => {
       : {};
     setData({ canManage: perm.canManage, damages, teams: catalogs.teams, photos, catalogs });
     setSelected(new Set());
+    countChange.current?.(damages.length);
   }, [projectId]);
 
   useEffect(() => {
