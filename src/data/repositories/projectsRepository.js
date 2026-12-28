@@ -540,6 +540,7 @@ const repository = {
    * @returns {Promise<string>} id del proyecto
    */
   async createProject(draft) {
+    if (Array.isArray(draft.teams)) assertTurbinesNotShared(draft.teams);
     const { data } = unwrap(
       await supabase
         .from('projects_backoffice')

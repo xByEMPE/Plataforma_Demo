@@ -458,6 +458,17 @@ describe('createProject con equipos', () => {
     expect(state.calls.indexOf(writes[0])).toBeLessThan(state.calls.indexOf(callsOf('project_technicians')[0]));
   });
 
+  it('un aerogenerador en dos equipos se rechaza antes de crear el proyecto ni los equipos', async () => {
+    await expect(
+      repo.createProject({
+        ...draft,
+        teams: [{ key: 'new-1', name: 'A', turbineIds: ['w1'] }, { key: 'new-2', name: 'B', turbineIds: ['w1'] }],
+      }),
+    ).rejects.toThrow(/dos equipos/);
+    expect(callsOf('projects_backoffice')).toHaveLength(0);
+    expect(callsOf('project_teams')).toHaveLength(0);
+  });
+
   it('un error al crear equipos se propaga con su mensaje, no guarda técnicos y borra el proyecto', async () => {
     state.responses.projects_backoffice = (call) =>
       opsOf(call, 'delete').length ? { data: [{ id: 'new-id' }], error: null } : { data: { id: 'new-id' }, error: null };
