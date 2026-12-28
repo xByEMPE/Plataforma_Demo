@@ -1,5 +1,6 @@
 -- cal_07_informe_pro002.sql  (parte 1 APLICADA en avances-norm-db el 2026-12-24, reaplicada con la corrección 1 de la revisión;
--- parte 2 APLICADA el 2026-12-24; pruebas 87 (partes 1 y 2), 84 y 29 en verde)
+-- parte 2 APLICADA el 2026-12-24; reaplicada el 2026-12-28 con el CHECK de firma por definición y el equipo del daño;
+-- pruebas 87 (partes 1 y 2, T25), 84 y 29 en verde)
 -- Etapa 3, parte 2 de Calidad: informe de reparación VND-F01-COP-OPE-PRO-002 (spec
 -- docs/superpowers/specs/2026-12-23-informe-reparacion-pro002-design.md; plan 2026-12-24-informe-reparacion-pro002, tareas 2 y 3).
 -- SOLO Docker (ensayo en avances-norm-db). Nunca se aplica en Supabase nube.
@@ -16,7 +17,7 @@
 --
 -- 1) public.service_report_drafts: un borrador por informe (report_id PK → service_reports ON DELETE CASCADE), holder
 --    'tecnico' | 'coordinador' (quién lo tiene), content jsonb, return_reason (motivo de la última devolución; la escribe la
---    parte 2 y el envío lo limpia), updated_by/updated_at. RLS: lo lee el equipo del daño (private.is_damage_member), el
+--    parte 2 y el envío lo limpia), updated_by/updated_at. RLS: lo lee el equipo del daño (private.is_repair_team_member), el
 --    coordinador o planner de palas con el daño visible y Calidad (quality:write); nunca el cliente. authenticated solo SELECT:
 --    nadie lo escribe directo. Auditado.
 -- 2) service_report_versions: columnas snapshot jsonb, coordinator_approved_by (→ staff_members, como released_by),
@@ -29,7 +30,7 @@
 --    OJO: la prueba 29 (cal_01) recorría el circuito con un informe de reparación insertado a mano; desde cal_07 lo recorre con
 --    uno de inspección (los informes de reparación se prueban en la 87).
 -- 3) Quién tiene el borrador (private.holds_repair_report): holder 'tecnico' → técnico activo del equipo del daño
---    (private.is_damage_member, el mismo criterio de la app); holder 'coordinador' → coord_palas o planner_palas con el daño
+--    (private.is_repair_team_member, ver «Equipo del daño» abajo); holder 'coordinador' → coord_palas o planner_palas con el daño
 --    visible (private.is_repair_report_coordinator). Y además no hay versión abierta: la última no existe o está RECHAZADO.
 --    Tras enviar, holder se queda como estaba, pero nadie lo tiene hasta que la parte 2 lo devuelva.
 -- 4) private.build_repair_report_content(p_damage): contenido editable armado de los datos de campo:
@@ -184,7 +185,16 @@
 -- Cambios de la parte 1 por la revisión de la tarea 2: save_repair_report_draft completa procesos nuevos (ver 7), submit avisa a
 -- quality:write (ver 8) y el guarda de la versión frena el UPDATE directo de authenticated (ver 2).
 --
--- Pruebas: docker/local-db/tests/87_cal_07_informe_pro002.sql (parte 1: T1–T12; parte 2: T13–T24) y
+-- Equipo del daño (decisión del 28-dic, «solo debe de verlo el equipo que lo reparó»; sustituye a «cualquier técnico activo del
+-- proyecto»): el lado del técnico del informe es private.is_repair_team_member(daño) = técnico activo del proyecto cuyo
+-- project_technicians.team_id es repair_damages.team_id. Lo usan start_repair_report, holds_repair_report (guardar, enviar,
+-- vista previa del técnico), la política service_report_drafts_select, private.can_read_report_of (informes, versiones y
+-- observaciones de reparación; inspección y mantenimiento siguen con el equipo del proyecto) y los avisos al técnico
+-- (private.repair_report_technician_user solo da una cuenta que hoy sea del equipo del daño). Un daño sin equipo (team_id NULL)
+-- no tiene técnico del informe: start responde P0001 «El daño no tiene equipo asignado» (red de seguridad: ops_06 pone team_id
+-- NOT NULL). private.is_damage_member NO cambia: la app de campo (procesos, fotos, consumos) sigue con la regla del proyecto.
+--
+-- Pruebas: docker/local-db/tests/87_cal_07_informe_pro002.sql (parte 1: T1–T12; parte 2: T13–T24; equipo del daño: T25) y
 -- docker/local-db/tests/84_cal_05_revision_de_procesos.sql (liberar como postgres)
 
 BEGIN;
@@ -222,6 +232,23 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $$
      AND p_damage IN (SELECT private.visible_damage_ids());
 $$;
 
+-- Equipo del daño (decisión del 28-dic: «solo debe de verlo el equipo que lo reparó»): técnico activo del mismo proyecto y del
+-- equipo del daño (project_technicians.team_id = repair_damages.team_id). Un daño sin equipo (team_id NULL) no tiene técnico del
+-- informe («no debería haber daños sin equipo»; start lo dice con «El daño no tiene equipo asignado»). No reemplaza a
+-- private.is_damage_member: la app de campo (procesos, fotos, consumos) sigue con la regla del proyecto.
+CREATE OR REPLACE FUNCTION private.is_repair_team_user(p_damage uuid, p_user uuid) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $$
+  SELECT p_user IS NOT NULL AND EXISTS (
+    SELECT 1 FROM public.repair_damages d
+      JOIN public.project_technicians pt ON pt.project_id = d.project_id AND pt.team_id = d.team_id AND pt.is_active
+      JOIN public.collaborators c ON c.id = pt.collaborator_id
+     WHERE d.id = p_damage AND c.user_id = p_user);
+$$;
+CREATE OR REPLACE FUNCTION private.is_repair_team_member(p_damage uuid) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $$
+  SELECT private.is_repair_team_user(p_damage, (SELECT auth.uid()));
+$$;
+
 -- Tiene el borrador en sus manos: es de su lado (holder) y no hay una versión abierta (la última no existe o fue RECHAZADO)
 CREATE OR REPLACE FUNCTION private.holds_repair_report(p_report uuid) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $$
@@ -231,7 +258,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $$
        AND NOT (SELECT private.has_role('client'))
        AND coalesce((SELECT v.status FROM public.service_report_versions v WHERE v.report_id = p_report
                       ORDER BY v.version_no DESC LIMIT 1), 'RECHAZADO') = 'RECHAZADO'
-       AND CASE dr.holder WHEN 'tecnico' THEN private.is_damage_member(r.repair_damage_id)
+       AND CASE dr.holder WHEN 'tecnico' THEN private.is_repair_team_member(r.repair_damage_id)
                           WHEN 'coordinador' THEN private.is_repair_report_coordinator(r.repair_damage_id)
                           ELSE false END);
 $$;
@@ -467,16 +494,23 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path TO '' AS $$
 DECLARE
   v_number text;
   v_project_code text;
+  v_team uuid;
   v_folio text;
   v_report uuid;
   v_content jsonb;
   v_merged jsonb;
 BEGIN
-  SELECT nullif(btrim(d.repair_number), ''), p.code INTO v_number, v_project_code
+  SELECT nullif(btrim(d.repair_number), ''), p.code, d.team_id INTO v_number, v_project_code, v_team
     FROM public.repair_damages d JOIN public.projects_backoffice p ON p.id = d.project_id
    WHERE d.id = p_damage
      FOR UPDATE OF d;
-  IF NOT FOUND OR NOT private.is_damage_member(p_damage) OR (SELECT private.has_role('client')) THEN
+  IF NOT FOUND OR (SELECT private.has_role('client')) THEN
+    RAISE EXCEPTION 'Solo el técnico del daño inicia su informe' USING ERRCODE = '42501';
+  END IF;
+  IF v_team IS NULL THEN   -- sin equipo nadie es «el técnico del daño»: se dice claro en vez de un 42501
+    RAISE EXCEPTION 'El daño no tiene equipo asignado' USING ERRCODE = 'P0001';
+  END IF;
+  IF NOT private.is_repair_team_member(p_damage) THEN
     RAISE EXCEPTION 'Solo el técnico del daño inicia su informe' USING ERRCODE = '42501';
   END IF;
   PERFORM private.assert_repair_report_ready(p_damage);
@@ -807,6 +841,8 @@ CREATE TRIGGER service_report_versions_guard_repair BEFORE INSERT OR UPDATE ON p
 ALTER FUNCTION private.report_damage_id(uuid) OWNER TO postgres;
 ALTER FUNCTION private.is_repair_report_coordinator(uuid) OWNER TO postgres;
 ALTER FUNCTION private.holds_repair_report(uuid) OWNER TO postgres;
+ALTER FUNCTION private.is_repair_team_user(uuid, uuid) OWNER TO postgres;
+ALTER FUNCTION private.is_repair_team_member(uuid) OWNER TO postgres;
 ALTER FUNCTION private.assert_repair_report_ready(uuid) OWNER TO postgres;
 ALTER FUNCTION private.assert_repair_report_content(uuid, jsonb) OWNER TO postgres;
 ALTER FUNCTION private.build_repair_report_content(uuid) OWNER TO postgres;
@@ -827,9 +863,13 @@ REVOKE ALL ON FUNCTION private.report_damage_id(uuid), private.is_repair_report_
   private.assert_repair_report_ready(uuid), private.assert_repair_report_content(uuid, jsonb), private.build_repair_report_content(uuid),
   private.build_repair_report_snapshot(uuid), private.guard_repair_report_version(), private.json_array_or_empty(jsonb),
   private.json_string_or_null(jsonb), private.is_iso_date(jsonb), private.repair_value_key_allowed(uuid, numeric, text),
-  private.complete_repair_report_processes(uuid, jsonb), private.repair_report_lists_process(jsonb, jsonb)
+  private.complete_repair_report_processes(uuid, jsonb), private.repair_report_lists_process(jsonb, jsonb),
+  private.is_repair_team_member(uuid), private.is_repair_team_user(uuid, uuid)
   FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION private.report_damage_id(uuid), private.is_repair_report_coordinator(uuid) TO authenticated;
+-- is_repair_team_member la usa la política del borrador (corre como authenticated); is_repair_team_user (con una cuenta
+-- cualquiera) solo la llaman las funciones SECURITY DEFINER
+GRANT EXECUTE ON FUNCTION private.report_damage_id(uuid), private.is_repair_report_coordinator(uuid), private.is_repair_team_member(uuid)
+  TO authenticated;
 REVOKE ALL ON FUNCTION public.start_repair_report(uuid), public.save_repair_report_draft(uuid, jsonb), public.submit_repair_report(uuid),
   public.preview_repair_report(uuid) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.start_repair_report(uuid), public.save_repair_report_draft(uuid, jsonb), public.submit_repair_report(uuid),
@@ -839,7 +879,7 @@ ALTER TABLE public.service_report_drafts ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS service_report_drafts_select ON public.service_report_drafts;
 CREATE POLICY service_report_drafts_select ON public.service_report_drafts FOR SELECT TO authenticated
   USING (NOT (SELECT private.has_role('client'))
-         AND (private.is_damage_member(private.report_damage_id(report_id))
+         AND (private.is_repair_team_member(private.report_damage_id(report_id))
               OR private.is_repair_report_coordinator(private.report_damage_id(report_id))
               OR (SELECT private.has_permission('quality', 'write'))));
 REVOKE ALL ON public.service_report_drafts FROM PUBLIC, anon, authenticated;
@@ -900,15 +940,18 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $$
 $$;
 
 -- Cuenta del técnico del informe: quien envió la última versión del lado del técnico (la que no creó el coordinador que la
--- aprobó); si no hay, el colaborador que finalizó el daño.
+-- aprobó); si no hay, el colaborador que finalizó el daño. Solo cuentan quienes hoy son técnicos activos del equipo del daño
+-- (private.is_repair_team_user): a quien salió del equipo no le llegan los avisos del informe (sin nadie, NULL: notify_user no
+-- inserta).
 CREATE OR REPLACE FUNCTION private.repair_report_technician_user(p_report uuid) RETURNS uuid
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $$
   SELECT coalesce(
     (SELECT v.created_by FROM public.service_report_versions v
       WHERE v.report_id = p_report AND v.coordinator_approved_by IS DISTINCT FROM v.created_by
+        AND private.is_repair_team_user(private.report_damage_id(p_report), v.created_by)
       ORDER BY v.version_no DESC LIMIT 1),
     (SELECT c.user_id FROM public.repair_damages d JOIN public.collaborators c ON c.id = d.finalized_by
-      WHERE d.id = private.report_damage_id(p_report)));
+      WHERE d.id = private.report_damage_id(p_report) AND private.is_repair_team_user(d.id, c.user_id)));
 $$;
 
 -- 11) Revisar una versión: paso del coordinador o de Calidad -----------------------------------------------------------------------
@@ -1098,8 +1141,11 @@ ALTER TABLE public.service_report_versions ADD CONSTRAINT service_report_version
 --     OJO: volver a correr cal_01 o per_08 después de cal_07 regresaría la lectura amplia; correr cal_07 otra vez.
 CREATE OR REPLACE FUNCTION private.can_read_report_of(p_project uuid, p_report uuid) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $$
-  -- per_08: sin «cualquier gerencia»; cal_07: en reparación, quien revisa o administra proyectos solo ve los daños que ve
-  SELECT private.is_project_team_member(p_project) OR private.has_permission('quality', 'read')
+  -- per_08: sin «cualquier gerencia»; cal_07: en reparación, quien revisa o administra proyectos solo ve los daños que ve, y del
+  -- lado del técnico solo el equipo del daño (no todo el equipo del proyecto)
+  SELECT (CASE WHEN x.damage IS NULL THEN private.is_project_team_member(p_project)
+               ELSE private.is_repair_team_member(x.damage) END)
+      OR private.has_permission('quality', 'read')
       OR (CASE WHEN x.damage IS NULL
                THEN private.can_access_registry('proyectos') OR private.has_permission('repair_reviews', 'approve')
                ELSE (private.can_access_registry('proyectos') OR private.has_permission('repair_reviews', 'approve'))
@@ -1251,6 +1297,15 @@ BEGIN
                         AND conname <> 'service_report_versions_client_signature_check'
                         AND pg_get_constraintdef(oid) LIKE '%client_signature_file_id%'),
          'cal_07: sigue otro CHECK sobre client_signature_file_id (el de cal_01 haría fallar toda firma electrónica)';
+  -- equipo del daño (28-dic): el lado del técnico del informe ya no es todo el equipo del proyecto
+  ASSERT (SELECT prosrc LIKE '%is_repair_team_member%' FROM pg_proc WHERE oid = 'private.holds_repair_report(uuid)'::regprocedure)
+     AND (SELECT prosrc LIKE '%is_repair_team_member%' AND prosrc LIKE '%El daño no tiene equipo asignado%' FROM pg_proc
+           WHERE oid = 'public.start_repair_report(uuid)'::regprocedure)
+     AND (SELECT prosrc LIKE '%is_repair_team_member%' FROM pg_proc WHERE oid = 'private.can_read_report_of(uuid, uuid)'::regprocedure)
+     AND (SELECT prosrc LIKE '%is_repair_team_user%' FROM pg_proc WHERE oid = 'private.repair_report_technician_user(uuid)'::regprocedure)
+     AND (SELECT qual LIKE '%is_repair_team_member%' FROM pg_policies
+           WHERE schemaname = 'public' AND tablename = 'service_report_drafts' AND policyname = 'service_report_drafts_select'),
+         'cal_07: el lado del técnico del informe no está limitado al equipo del daño';
 END $$;
 
 COMMIT;
@@ -1265,7 +1320,7 @@ COMMIT;
 --     private.holds_repair_report(uuid), private.is_repair_report_coordinator(uuid), private.report_damage_id(uuid),
 --     private.repair_value_key_allowed(uuid, numeric, text), private.is_iso_date(jsonb), private.json_string_or_null(jsonb),
 --     private.json_array_or_empty(jsonb), private.complete_repair_report_processes(uuid, jsonb), private.quality_writer_ids(),
---     private.repair_report_lists_process(jsonb, jsonb);
+--     private.repair_report_lists_process(jsonb, jsonb), private.is_repair_team_member(uuid), private.is_repair_team_user(uuid, uuid);
 --   ALTER TABLE public.service_report_versions DROP COLUMN snapshot, DROP COLUMN coordinator_approved_by,
 --     DROP COLUMN coordinator_approved_at, DROP COLUMN coordinator_name, DROP COLUMN client_signer_name;
 -- COMMIT;

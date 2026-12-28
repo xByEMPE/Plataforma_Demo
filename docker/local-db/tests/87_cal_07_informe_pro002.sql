@@ -117,12 +117,19 @@ END $$;
 UPDATE public.project_technicians SET is_active = false
  WHERE project_id = current_setting('t.p1')::uuid AND collaborator_id = current_setting('t.aux')::uuid;
 
+-- 28-dic: el lado del técnico es el equipo del daño; los daños de la prueba son del equipo de repairer@ en PE-0001-26
+SELECT set_config('t.equipo', (SELECT team_id::text FROM public.project_technicians
+                                 WHERE project_id = current_setting('t.p1')::uuid AND collaborator_id = current_setting('t.tec')::uuid
+                                   AND is_active), true);
+DO $$ BEGIN
+  ASSERT current_setting('t.equipo') <> '', 'datos: repairer@ no es técnico activo de un equipo de PE-0001-26';
+END $$;
 INSERT INTO public.repair_damages (id, project_id, turbine_id, blade_id, blade_position, status, repair_number, is_archived, severity,
                                    depth, depth_mm, shell_side, edge_side, radius_start_mm, radius_end_mm, length_mm, width_mm,
-                                   relative_humidity, ambient_temperature, inspection_date, repair_type, blade_serial, finalized_by)
+                                   relative_humidity, ambient_temperature, inspection_date, repair_type, blade_serial, finalized_by, team_id)
 SELECT x.id, current_setting('t.p1')::uuid, current_setting('t.turbina')::uuid, current_setting('t.pala')::uuid, 'A', x.estado, x.numero,
        x.archivado, 3, 'superficial', 2.5, 'LW', 'LE', 12000, 12350, 350, 120, 45, 28, date '2026-12-18', 'Estructural', 'SN-87',
-       CASE WHEN x.estado = 'finalizado' THEN current_setting('t.tec')::uuid END
+       CASE WHEN x.estado = 'finalizado' THEN current_setting('t.tec')::uuid END, current_setting('t.equipo')::uuid
   FROM (VALUES (current_setting('t.d1')::uuid, 'finalizado', 'INF-87-001', false),
                (current_setting('t.d2')::uuid, 'en_proceso', 'INF-87-002', false),
                (current_setting('t.d3')::uuid, 'finalizado', 'INF-87-003', false),
@@ -794,9 +801,10 @@ INSERT INTO public.project_technicians (project_id, collaborator_id, team_id, is
 VALUES (current_setting('t.p4')::uuid, current_setting('t.tec')::uuid,
         (SELECT id FROM public.project_teams WHERE project_id = current_setting('t.p4')::uuid ORDER BY id LIMIT 1), true)
 ON CONFLICT (project_id, collaborator_id) DO UPDATE SET team_id = EXCLUDED.team_id, is_active = true;
-INSERT INTO public.repair_damages (id, project_id, turbine_id, blade_id, blade_position, status, repair_number, finalized_by)
+INSERT INTO public.repair_damages (id, project_id, turbine_id, blade_id, blade_position, status, repair_number, finalized_by, team_id)
 SELECT x.id::uuid, x.proyecto::uuid, current_setting('t.turbina')::uuid, current_setting('t.pala')::uuid, 'A', 'finalizado', 'INF-87-001',
-       current_setting('t.tec')::uuid
+       current_setting('t.tec')::uuid,
+       (SELECT team_id FROM public.project_technicians WHERE project_id = x.proyecto::uuid AND collaborator_id = current_setting('t.tec')::uuid)
   FROM (VALUES (current_setting('t.d5'), current_setting('t.p4')), (current_setting('t.d6'), current_setting('t.p1'))) AS x(id, proyecto);
 INSERT INTO public.process_runs (id, damage_id, process_id, collaborator_id, status, params, submitted_at)
 SELECT gen_random_uuid(), x.dano::uuid, (SELECT id FROM public.repair_processes WHERE code = 'EPDR'), current_setting('t.tec')::uuid,
@@ -1421,6 +1429,89 @@ BEGIN
   ASSERT r LIKE '42501 permission denied%', format('T24 quality@ llamó release_repair_damage («%s»)', r);
   ASSERT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'storage' AND tablename = 'objects' AND policyname = 'field_photos_client_report_select'),
          'T24 falta la política de fotos del cliente';
+END $$;
+
+-- T25 (28-dic) el lado del técnico es el equipo del daño, no todo el equipo del proyecto; un daño sin equipo no inicia -----------
+-- auxiliar@ vuelve a PE-0001-26 en OTRO equipo (Equipo 87 B). D7 (equipo de repairer@, lo finalizó auxiliar@) y D8 sin equipo.
+-- D8 necesita team_id NULL: si ops_06 ya puso NOT NULL se quita aquí (todo se revierte).
+SELECT set_config('t.equipo_b', '87870000-0000-4000-8000-0000000000e2', true),
+       set_config('t.d7', '87870000-0000-4000-8000-0000000000d7', true),
+       set_config('t.d8', '87870000-0000-4000-8000-0000000000d8', true);
+INSERT INTO public.project_teams (id, project_id, name) VALUES (current_setting('t.equipo_b')::uuid, current_setting('t.p1')::uuid, 'Equipo 87 B');
+INSERT INTO public.project_technicians (project_id, collaborator_id, team_id, is_active)
+VALUES (current_setting('t.p1')::uuid, current_setting('t.aux')::uuid, current_setting('t.equipo_b')::uuid, true)
+ON CONFLICT (project_id, collaborator_id) DO UPDATE SET team_id = EXCLUDED.team_id, is_active = true;
+ALTER TABLE public.repair_damages ALTER COLUMN team_id DROP NOT NULL;
+INSERT INTO public.repair_damages (id, project_id, turbine_id, blade_id, blade_position, status, repair_number, finalized_by, team_id)
+SELECT x.id::uuid, current_setting('t.p1')::uuid, current_setting('t.turbina')::uuid, current_setting('t.pala')::uuid, 'A', 'finalizado',
+       x.numero, current_setting('t.aux')::uuid, x.equipo::uuid
+  FROM (VALUES (current_setting('t.d7'), 'INF-87-007', current_setting('t.equipo')),
+               (current_setting('t.d8'), 'INF-87-008', NULL)) AS x(id, numero, equipo);
+INSERT INTO public.process_runs (id, damage_id, process_id, collaborator_id, status, params, submitted_at)
+SELECT gen_random_uuid(), x.dano::uuid, (SELECT id FROM public.repair_processes WHERE code = 'EPDR'), current_setting('t.tec')::uuid,
+       'APROBADO', '{}', now()
+  FROM (VALUES (current_setting('t.d7')), (current_setting('t.d8'))) AS x(dano);
+DO $$
+DECLARE r text; inf uuid; q_inf text; q_borr text; q_ver text; contenido jsonb;
+BEGIN
+  ASSERT has_function_privilege('authenticated', 'private.is_repair_team_member(uuid)', 'EXECUTE')
+     AND NOT has_function_privilege('authenticated', 'private.is_repair_team_user(uuid, uuid)', 'EXECUTE')
+     AND NOT has_function_privilege('anon', 'private.is_repair_team_member(uuid)', 'EXECUTE'),
+         'T25 permisos de las ayudas del equipo del daño';
+  -- la app de campo no cambia: auxiliar@ sigue siendo del equipo del proyecto para procesos, fotos y consumos
+  PERFORM pg_temp.como('auxiliar@vindgroup.test');
+  ASSERT private.is_damage_member(current_setting('t.d7')::uuid), 'T25 is_damage_member cambió (la app de campo depende de él)';
+  ASSERT NOT private.is_repair_team_member(current_setting('t.d7')::uuid), 'T25 auxiliar@ (otro equipo) cuenta como equipo del daño';
+  PERFORM pg_temp.como('repairer@vindgroup.test');
+  ASSERT private.is_repair_team_member(current_setting('t.d7')::uuid), 'T25 repairer@ no cuenta como equipo del daño';
+  ASSERT NOT private.is_repair_team_member(current_setting('t.d8')::uuid), 'T25 un daño sin equipo tiene equipo';
+
+  -- iniciar: el otro equipo no; el equipo del daño sí; sin equipo, error claro (y el cliente sigue con 42501)
+  r := pg_temp.error_de('auxiliar@vindgroup.test', format('SELECT public.start_repair_report(%L::uuid)', current_setting('t.d7')));
+  ASSERT r = '42501 Solo el técnico del daño inicia su informe', format('T25 otro equipo inició («%s»)', r);
+  r := pg_temp.error_de('repairer@vindgroup.test', format('SELECT public.start_repair_report(%L::uuid)', current_setting('t.d8')));
+  ASSERT r = 'P0001 El daño no tiene equipo asignado', format('T25 daño sin equipo («%s»)', r);
+  r := pg_temp.error_de('client@vindgroup.test', format('SELECT public.start_repair_report(%L::uuid)', current_setting('t.d8')));
+  ASSERT r = '42501 Solo el técnico del daño inicia su informe', format('T25 cliente ante un daño sin equipo («%s»)', r);
+  ASSERT NOT EXISTS (SELECT 1 FROM public.service_reports WHERE repair_damage_id IN (current_setting('t.d7')::uuid, current_setting('t.d8')::uuid)),
+         'T25 un inicio rechazado dejó informe';
+  PERFORM pg_temp.como('repairer@vindgroup.test');
+  SET LOCAL ROLE authenticated;
+  inf := public.start_repair_report(current_setting('t.d7')::uuid);
+  RESET ROLE;
+  ASSERT inf IS NOT NULL, 'T25 el equipo del daño no inició';
+
+  -- leer, guardar y la vista previa: solo el equipo del daño
+  q_inf := format('SELECT 1 FROM public.service_reports WHERE id = %L', inf);
+  q_borr := format('SELECT 1 FROM public.service_report_drafts WHERE report_id = %L', inf);
+  q_ver := format('SELECT 1 FROM public.service_report_versions WHERE report_id = %L', inf);
+  ASSERT pg_temp.cuantas('repairer@vindgroup.test', q_inf) = 1 AND pg_temp.cuantas('repairer@vindgroup.test', q_borr) = 1,
+         'T25 el equipo del daño no lee su informe o su borrador';
+  ASSERT pg_temp.cuantas('auxiliar@vindgroup.test', q_inf) = 0 AND pg_temp.cuantas('auxiliar@vindgroup.test', q_borr) = 0,
+         'T25 otro equipo lee el informe o el borrador';
+  SELECT content INTO contenido FROM public.service_report_drafts WHERE report_id = inf;
+  r := pg_temp.error_de('auxiliar@vindgroup.test', format('SELECT public.save_repair_report_draft(%L::uuid, %L::jsonb)', inf, contenido));
+  ASSERT r = '42501 El informe no está en tus manos', format('T25 otro equipo guardó («%s»)', r);
+  r := pg_temp.error_de('auxiliar@vindgroup.test', format('SELECT public.preview_repair_report(%L::uuid)', inf));
+  ASSERT r = '42501 Sin permiso para ver este informe', format('T25 otro equipo pidió la vista previa («%s»)', r);
+  r := pg_temp.error_de('auxiliar@vindgroup.test', format('SELECT public.submit_repair_report(%L::uuid)', inf));
+  ASSERT r = '42501 El informe no está en tus manos', format('T25 otro equipo envió («%s»)', r);
+  r := pg_temp.error_de('repairer@vindgroup.test', format('SELECT public.save_repair_report_draft(%L::uuid, %L::jsonb)', inf, contenido));
+  ASSERT r = 'sin error', format('T25 el equipo del daño no guardó («%s»)', r);
+
+  -- avisos del técnico: quien finalizó (auxiliar@) ya no es del equipo del daño → nadie; tras el envío, quien envió
+  ASSERT private.repair_report_technician_user(inf) IS NULL, 'T25 el aviso del técnico va a alguien fuera del equipo del daño';
+  r := pg_temp.error_de('repairer@vindgroup.test', format('SELECT public.submit_repair_report(%L::uuid)', inf));
+  ASSERT r = 'sin error', format('T25 el equipo del daño no envió («%s»)', r);
+  ASSERT private.repair_report_technician_user(inf) = current_setting('t.tec_user')::uuid, 'T25 el aviso del técnico no va a quien envió';
+  ASSERT pg_temp.cuantas('repairer@vindgroup.test', q_ver) = 1 AND pg_temp.cuantas('auxiliar@vindgroup.test', q_ver) = 0,
+         'T25 las versiones no siguen al equipo del daño';
+  -- si quien envió sale del equipo, tampoco le llegan
+  UPDATE public.project_technicians SET is_active = false
+   WHERE project_id = current_setting('t.p1')::uuid AND collaborator_id = current_setting('t.tec')::uuid;
+  ASSERT private.repair_report_technician_user(inf) IS NULL, 'T25 el aviso va a quien salió del equipo';
+  UPDATE public.project_technicians SET is_active = true
+   WHERE project_id = current_setting('t.p1')::uuid AND collaborator_id = current_setting('t.tec')::uuid;
 END $$;
 
 SELECT 'OK: todas las pruebas de cal_07 (borrador, foto fija, revisión, aceptación y firma del informe PRO-002) pasaron' AS resultado;
