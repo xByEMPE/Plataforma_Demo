@@ -115,10 +115,13 @@ describe('WizardTemplate', () => {
   it('el paso activo usa activeDetail y agrega « • » y el autoguardado en una región aria-live', () => {
     setup({ current: 's4' });
     const four = items()[3];
-    expect(four).toHaveTextContent('Asignando personal y equipos • guardado');
+    expect(four).toHaveTextContent(/Asignando personal y equipos • guardado/);
+    expect(within(four).getByText(/Asignando personal y equipos/).textContent).toBe('Asignando personal y equipos • guardado');
     expect(within(four).queryByText('2 equipos • 3 técnicos')).toBeNull();
     const live = within(four).getByText('guardado').closest('[aria-live]');
     expect(live).toHaveAttribute('aria-live', 'polite');
+    expect(live.closest('button')).toBeNull();
+    expect(within(four).getByRole('button', { name: '4. Equipo' })).toBeInTheDocument();
     expect(items()[0]).not.toHaveTextContent('guardado');
   });
 

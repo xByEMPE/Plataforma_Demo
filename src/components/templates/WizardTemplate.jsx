@@ -28,44 +28,47 @@ const WizardTemplate = ({ steps, current, onStep, onBack, onNext, nextLabel, nex
             const isCurrent = i === index;
             const text = (isCurrent ? step.activeDetail ?? step.detail : step.detail) || tx('Sin capturar');
             return (
-              <li key={step.id} className="relative">
+              <li
+                key={step.id}
+                className={cn(
+                  'relative flex h-full flex-col items-start gap-1.5 rounded-lg border bg-surface-card p-4 text-left focus-within:border-brand',
+                  isCurrent ? 'border-brand/50' : 'border-line-subtle hover:border-line-medium',
+                  done && 'pr-12',
+                )}
+              >
+                {/* El botón cubre toda la tarjeta (after:inset-0); el texto de abajo queda fuera de su nombre accesible. */}
+                <span
+                  className={cn(
+                    PILL,
+                    done ? 'bg-status-done/15 text-status-done' : isCurrent ? 'bg-brand/15 text-brand' : 'bg-line-subtle text-ink-muted',
+                  )}
+                >
+                  {done ? <Check size={12} aria-hidden="true" /> : null}
+                  {done ? tx('Completado') : isCurrent ? tx('Paso activo') : tx('Pendiente')}
+                </span>
                 <button
                   type="button"
                   onClick={() => onStep?.(step.id)}
                   aria-current={isCurrent ? 'step' : undefined}
-                  className={cn(
-                    'flex h-full w-full flex-col items-start gap-1.5 rounded-lg border bg-surface-card p-4 text-left',
-                    done && 'pr-11',
-                    isCurrent ? 'border-brand/50' : 'border-line-subtle hover:border-line-medium',
-                    FOCUS_RING,
-                  )}
+                  className={cn("rounded text-left text-sm font-semibold text-ink after:absolute after:inset-0 after:content-['']", FOCUS_RING)}
                 >
-                  <span
-                    className={cn(
-                      PILL,
-                      done ? 'bg-status-done/15 text-status-done' : isCurrent ? 'bg-brand/15 text-brand' : 'bg-line-subtle text-ink-muted',
-                    )}
-                  >
-                    {done ? <Check size={12} aria-hidden="true" /> : null}
-                    {done ? tx('Completado') : isCurrent ? tx('Paso activo') : tx('Pendiente')}
-                  </span>
-                  <span className="text-sm font-semibold text-ink">{tx('{{n}}. {{paso}}', { n: i + 1, paso: step.label })}</span>
-                  <span className="text-xs text-ink-muted">
-                    {text}
-                    {isCurrent && autosave ? (
-                      <span aria-live="polite">
-                        {' • '}
-                        {autosave}
-                      </span>
-                    ) : null}
-                  </span>
+                  {tx('{{n}}. {{paso}}', { n: i + 1, paso: step.label })}
                 </button>
+                <p className="text-xs text-ink-muted">
+                  {text}
+                  {isCurrent && autosave ? (
+                    <span aria-live="polite">
+                      {' • '}
+                      {autosave}
+                    </span>
+                  ) : null}
+                </p>
                 {done ? (
                   <button
                     type="button"
                     onClick={() => onStep?.(step.id)}
                     aria-label={tx('Editar {{paso}}', { paso: step.label })}
-                    className={cn('absolute right-2 top-2 inline-flex h-8 w-8 items-center justify-center rounded-md text-ink-muted hover:text-ink', FOCUS_RING)}
+                    className={cn('absolute right-2 top-2 inline-flex z-10 h-9 w-9 items-center justify-center rounded-md text-ink-muted hover:text-ink', FOCUS_RING)}
                   >
                     <Pencil size={14} aria-hidden="true" />
                   </button>

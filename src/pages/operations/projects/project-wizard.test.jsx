@@ -311,6 +311,44 @@ describe('ProjectWizardPage', () => {
       expect(within(cards()[1]).getByText('Paso activo')).toBeInTheDocument();
     });
 
+    it('un paso futuro no se abre si los anteriores no son válidos', async () => {
+      renderWizard();
+      await waitReady();
+      fireEvent.click(screen.getByRole('button', { name: '3. Fechas y alcance' }));
+      expect(screen.getByLabelText('Servicio')).toBeInTheDocument();
+      expect(within(cards()[0]).getByText('Paso activo')).toBeInTheDocument();
+      expect(within(cards()[2]).getByText('Pendiente')).toBeInTheDocument();
+    });
+
+    it('paso 3 sin total del parque («12 WTG») y sin fechas, sin « • » sueltos', async () => {
+      mocks.repo.listParks.mockResolvedValue([{ ...PARKS[0], turbineCount: null, model: '' }, PARKS[1]]);
+      renderWizard();
+      await waitReady();
+      choose('Servicio', 's-rep');
+      next();
+      choose('Parque', 'f1');
+      next();
+      choose('Aerogeneradores asignados', '12');
+      expect(cards()[2].querySelector('p').textContent).toMatch(/^12 WTG( • .*)?$/);
+      fireEvent.click(screen.getByRole('button', { name: 'Editar Ubicación' }));
+      expect(cards()[2].querySelector('p').textContent).toBe('12 WTG');
+    });
+
+    it('paso 4: los técnicos con un equipo que ya no existe no se cuentan', async () => {
+      mocks.repo.getProjectDraft.mockResolvedValue({
+        step: 'service', serviceId: 's-rep', parkId: 'f1', startDate: '2026-12-01', endDate: '2027-01-15', turbines: '12',
+        supervisorId: 'c1', plannerId: 'c2', coordinatorId: '', technicianIds: ['c3', 'c4'],
+        teams: [{ key: 't-1', id: 't-1', name: 'Equipo demo' }], technicianTeams: { c3: 't-1', c4: 't-viejo' },
+      });
+      render(
+        <MemoryRouter initialEntries={['/operaciones/proyectos/p1/editar']}>
+          <Routes><Route path="/operaciones/proyectos/:id/editar" element={<ProjectWizardPage mode="edit" />} /></Routes>
+        </MemoryRouter>,
+      );
+      await screen.findByLabelText('Servicio');
+      expect(cards()[3]).toHaveTextContent('1 equipo • 1 técnico');
+    });
+
     it('paso 4 inactivo: «{n} equipos • {n} técnicos» con técnicos que tienen equipo (y singulares)', async () => {
       renderWizard();
       await fillToTeam();
