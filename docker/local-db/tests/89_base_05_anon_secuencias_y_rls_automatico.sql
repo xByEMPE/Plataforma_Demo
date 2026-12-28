@@ -5,12 +5,15 @@
 -- Ya aplicada (por stdin):
 --   docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < docker/local-db/tests/89_base_05_anon_secuencias_y_rls_automatico.sql
 -- Cuenta del seed ficticio: repairer@vindgroup.test (técnico de PE-0001-26, es staff: puede abrir tickets).
---   T1 anon: SELECT e INSERT en collaborators, vehicles y materials → 42501 (privilegio, no RLS); nextval/setval de
---      tickets_folio_seq → 42501; SELECT de app-releases sigue funcionando.
+--   T1 anon: SELECT de collaborators, vehicles y materials, e INSERT/UPDATE/DELETE de manufacturers → 42501 con
+--      «permission denied» (privilegio, no RLS: antes el INSERT daba «new row violates row-level security policy» y el
+--      UPDATE/DELETE devolvían 0 filas sin error); nextval/setval de tickets_folio_seq → 42501; SELECT de app-releases
+--      sigue funcionando.
 --   T2 repairer@: setval('public.tickets_folio_seq', 1) y nextval a mano → 42501; abrir un ticket (folio identity)
 --      sigue funcionando y recibe folio; también lee collaborators como antes (RLS).
 --   T3 tabla nueva: creada por postgres en public nace con RLS y sin permisos para anon (authenticated conserva arwd,
---      pero sin política no ve filas); CREATE TABLE AS también nace con RLS.
+--      pero sin política no ve filas); CREATE TABLE AS, SELECT … INTO y una tabla particionada con su partición también
+--      nacen con RLS; una tabla de private y una temporal no.
 --   T4 catálogo: anon solo tiene SELECT en app-releases; ninguna secuencia de public da nada a anon ni SELECT/UPDATE a
 --      authenticated; privilegios por omisión de postgres sin anon (tablas y secuencias) y con solo USAGE para
 --      authenticated en secuencias; event trigger activo con la función de private.
@@ -31,17 +34,34 @@ DO $$
 DECLARE
   t text;
   estado text;
+  mensaje text;
   n int;
 BEGIN
   FOREACH t IN ARRAY ARRAY['collaborators', 'vehicles', 'materials'] LOOP
-    estado := NULL;
-    BEGIN EXECUTE format('SELECT count(*) FROM public.%I', t); EXCEPTION WHEN OTHERS THEN estado := SQLSTATE; END;
-    ASSERT estado = '42501', format('T1 anon leyó %s (SQLSTATE %s)', t, coalesce(estado, 'sin error'));
+    estado := NULL; mensaje := NULL;
+    BEGIN EXECUTE format('SELECT count(*) FROM public.%I', t);
+    EXCEPTION WHEN OTHERS THEN estado := SQLSTATE; mensaje := SQLERRM; END;
+    ASSERT estado = '42501' AND mensaje ILIKE 'permission denied%',
+           format('T1 anon leyó %s (SQLSTATE %s: %s)', t, coalesce(estado, 'sin error'), mensaje);
   END LOOP;
 
-  estado := NULL;
-  BEGIN INSERT INTO public.manufacturers (name) VALUES ('t89 anon'); EXCEPTION WHEN OTHERS THEN estado := SQLSTATE; END;
-  ASSERT estado = '42501', format('T1 anon insertó en manufacturers (SQLSTATE %s)', coalesce(estado, 'sin error'));
+  -- escrituras: antes de base_05 el INSERT también daba 42501, pero por la RLS («new row violates row-level security
+  -- policy») y el UPDATE/DELETE devolvían 0 filas sin error; ahora los cuatro fallan por privilegio
+  estado := NULL; mensaje := NULL;
+  BEGIN INSERT INTO public.manufacturers (name) VALUES ('t89 anon');
+  EXCEPTION WHEN OTHERS THEN estado := SQLSTATE; mensaje := SQLERRM; END;
+  ASSERT estado = '42501' AND mensaje ILIKE 'permission denied%',
+         format('T1 anon INSERT en manufacturers no falló por privilegio (SQLSTATE %s: %s)', coalesce(estado, 'sin error'), mensaje);
+  estado := NULL; mensaje := NULL;
+  BEGIN UPDATE public.manufacturers SET name = name WHERE false;
+  EXCEPTION WHEN OTHERS THEN estado := SQLSTATE; mensaje := SQLERRM; END;
+  ASSERT estado = '42501' AND mensaje ILIKE 'permission denied%',
+         format('T1 anon UPDATE en manufacturers no falló por privilegio (SQLSTATE %s: %s)', coalesce(estado, 'sin error'), mensaje);
+  estado := NULL; mensaje := NULL;
+  BEGIN DELETE FROM public.manufacturers WHERE false;
+  EXCEPTION WHEN OTHERS THEN estado := SQLSTATE; mensaje := SQLERRM; END;
+  ASSERT estado = '42501' AND mensaje ILIKE 'permission denied%',
+         format('T1 anon DELETE en manufacturers no falló por privilegio (SQLSTATE %s: %s)', coalesce(estado, 'sin error'), mensaje);
 
   estado := NULL;
   BEGIN PERFORM setval('public.tickets_folio_seq', 1); EXCEPTION WHEN OTHERS THEN estado := SQLSTATE; END;
@@ -92,12 +112,25 @@ RESET ROLE;
 CREATE TABLE public.t89_tabla_nueva (id int);
 INSERT INTO public.t89_tabla_nueva VALUES (1);
 CREATE TABLE public.t89_tabla_as AS SELECT 1 AS id;
+SELECT 1 AS id INTO public.t89_select_into;
+CREATE TABLE public.t89_padre (id int, k int) PARTITION BY LIST (k);
+CREATE TABLE public.t89_hija PARTITION OF public.t89_padre FOR VALUES IN (1);
+-- negativos: fuera de public no se toca
+CREATE TABLE private.t89_privada (id int);
+CREATE TEMP TABLE t89_temporal (id int);
 DO $$
+DECLARE
+  v_lista text;
 BEGIN
-  ASSERT (SELECT relrowsecurity FROM pg_class WHERE oid = 'public.t89_tabla_nueva'::regclass),
-         'T3 una tabla nueva de public nació sin RLS';
-  ASSERT (SELECT relrowsecurity FROM pg_class WHERE oid = 'public.t89_tabla_as'::regclass),
-         'T3 una tabla de CREATE TABLE AS nació sin RLS';
+  SELECT string_agg(t, ', ') INTO v_lista
+    FROM unnest(ARRAY['public.t89_tabla_nueva', 'public.t89_tabla_as', 'public.t89_select_into',
+                      'public.t89_padre', 'public.t89_hija']) t
+   WHERE NOT (SELECT relrowsecurity FROM pg_class WHERE oid = t::regclass);
+  ASSERT v_lista IS NULL, format('T3 tablas nuevas de public que nacieron sin RLS: %s', v_lista);
+  ASSERT NOT (SELECT relrowsecurity FROM pg_class WHERE oid = 'private.t89_privada'::regclass),
+         'T3 una tabla nueva de private recibió RLS (el trigger solo debe actuar en public)';
+  ASSERT NOT (SELECT relrowsecurity FROM pg_class WHERE oid = 't89_temporal'::regclass),
+         'T3 una tabla temporal recibió RLS (el trigger solo debe actuar en public)';
   ASSERT NOT has_table_privilege('anon', 'public.t89_tabla_nueva', 'SELECT')
      AND NOT has_table_privilege('anon', 'public.t89_tabla_nueva', 'INSERT')
      AND NOT has_table_privilege('anon', 'public.t89_tabla_nueva', 'UPDATE')
