@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { tx } from '@/i18n/tx';
 import { INPUT } from '@/lib/classes';
 import { cn } from '@/lib/utils';
-import { avanceUnit, validateStep } from './projectWizardLogic';
+import { avanceUnit, clearTeamTurbines, validateStep } from './projectWizardLogic';
 import TeamBoard from './TeamBoard';
 
 const Field = ({ id, label, children, hint }) => (
@@ -97,7 +97,11 @@ export const LocationStep = ({ draft, set, parks, park }) => {
   const onPark = (id) => {
     const picked = parks.find((p) => p.id === id);
     const empty = draft.turbines === '' || draft.turbines == null;
-    set(empty && picked?.turbineCount ? { parkId: id, turbines: String(picked.turbineCount) } : { parkId: id });
+    set((prev) => ({
+      parkId: id,
+      ...(empty && picked?.turbineCount && { turbines: String(picked.turbineCount) }),
+      ...(id !== prev.parkId && { teams: clearTeamTurbines(prev.teams) }),
+    }));
   };
   return (
     <div className="flex flex-col gap-5">
@@ -172,7 +176,7 @@ export const DatesStep = ({ draft, set, park, service, invalid }) => {
  * Si nadie tiene el puesto de un menú, una pista lo dice (el coordinador es opcional: solo avisa).
  * `damageCounts` (id de equipo → daños asignados) llega de la base y bloquea «Quitar» en esos equipos.
  */
-export const TeamStep = ({ draft, set, people, line, damageCounts }) => {
+export const TeamStep = ({ draft, set, people, line, damageCounts, turbines = [] }) => {
   useTranslation();
   const errors = useMemo(() => validateStep('team', draft), [draft]);
   const personSelect = (id, label, field, role, nobody, optional = false) => {
@@ -204,7 +208,7 @@ export const TeamStep = ({ draft, set, people, line, damageCounts }) => {
           : personSelect('wz-plan', tx('Planner de palas'), 'plannerId', 'planner_palas', tx('Nadie tiene el puesto de planner de palas. Asígnalo en Colaboradores.'))}
         {personSelect('wz-coord', tx('Coordinador'), 'coordinatorId', 'coord_palas', tx('Nadie tiene el puesto de coordinador. Asígnalo en Colaboradores.'), true)}
       </div>
-      <TeamBoard draft={draft} set={set} people={people} damageCounts={damageCounts} />
+      <TeamBoard draft={draft} set={set} people={people} damageCounts={damageCounts} turbines={turbines} />
       {errors.length > 0 ? (
         <ul role="status" aria-live="polite" className="rounded-lg border border-error-border bg-error-bg px-4 py-3 text-sm text-error-text">
           {errors.map((m, i) => (

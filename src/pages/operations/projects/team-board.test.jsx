@@ -19,13 +19,14 @@ const BASE = { teams: TEAMS, technicianIds: [], technicianTeams: {} };
 
 // Réplica del `set` de la página: acepta un parche o una función `prev => parche`.
 const latest = { draft: null };
-const Harness = ({ initial = BASE, damageCounts }) => {
+const WTGS = [1, 2, 3].map((n) => ({ id: `w${n}`, name: `WTG 0${n}` }));
+const Harness = ({ initial = BASE, damageCounts, turbines = [] }) => {
   const [draft, setDraft] = useState(initial);
   latest.draft = draft;
   const set = (patch) => setDraft((prev) => ({ ...prev, ...(typeof patch === 'function' ? patch(prev) : patch) }));
-  return <TeamBoard draft={draft} set={set} people={PEOPLE} damageCounts={damageCounts} />;
+  return <TeamBoard draft={draft} set={set} people={PEOPLE} damageCounts={damageCounts} turbines={turbines} />;
 };
-const setup = (initial, damageCounts) => render(<Harness initial={initial} damageCounts={damageCounts} />);
+const setup = (initial, damageCounts, turbines) => render(<Harness initial={initial} damageCounts={damageCounts} turbines={turbines} />);
 
 const dataTransfer = () => {
   const store = {};
@@ -245,6 +246,42 @@ describe('TeamBoard', () => {
     expect(within(card('Equipo 2')).getByText('Colaborador inactivo')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Quitar a Colaborador inactivo del proyecto' }));
     expect(latest.draft.technicianIds).toEqual(['p4']);
+  });
+
+  describe('aerogeneradores por equipo', () => {
+    const open = (team) => fireEvent.click(within(card(team)).getByRole('button', { name: 'Elegir aerogeneradores' }));
+
+    it('muestra el conteo y los nombres de los aerogeneradores del equipo', () => {
+      setup({ ...BASE, teams: [{ ...TEAMS[0], turbineIds: ['w1', 'w3'] }, TEAMS[1], TEAMS[2]] }, undefined, WTGS);
+      expect(within(card('Equipo 1')).getByText('Aerogeneradores (2)')).toBeInTheDocument();
+      expect(within(card('Equipo 1')).getByText('WTG 01, WTG 03')).toBeInTheDocument();
+      expect(within(card('Equipo 2')).getByText('Aerogeneradores (0)')).toBeInTheDocument();
+    });
+
+    it('marcar una casilla lo agrega al equipo y desmarcarla lo quita', () => {
+      setup(undefined, undefined, WTGS);
+      open('Equipo 2');
+      fireEvent.click(within(card('Equipo 2')).getByRole('checkbox', { name: 'WTG 02' }));
+      expect(latest.draft.teams[1].turbineIds).toEqual(['w2']);
+      fireEvent.click(within(card('Equipo 2')).getByRole('checkbox', { name: 'WTG 02' }));
+      expect(latest.draft.teams[1].turbineIds).toEqual([]);
+    });
+
+    it('uno que tiene otro equipo dice cuál y al marcarlo se mueve', () => {
+      setup({ ...BASE, teams: [{ ...TEAMS[0], turbineIds: ['w3'] }, TEAMS[1], TEAMS[2]] }, undefined, WTGS);
+      open('Equipo 2');
+      const box = within(card('Equipo 2')).getByRole('checkbox', { name: 'WTG 03 (Equipo 1)' });
+      expect(box).not.toBeChecked();
+      fireEvent.click(box);
+      expect(latest.draft.teams[1].turbineIds).toEqual(['w3']);
+      expect(latest.draft.teams[0].turbineIds).toEqual([]);
+      expect(within(card('Equipo 1')).getByText('Aerogeneradores (0)')).toBeInTheDocument();
+    });
+
+    it('sin aerogeneradores del parque (sin parque) no ofrece elegirlos', () => {
+      setup();
+      expect(screen.queryByRole('button', { name: 'Elegir aerogeneradores' })).toBeNull();
+    });
   });
 
   it('no usa fotos ni avatares', () => {

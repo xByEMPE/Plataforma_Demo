@@ -244,6 +244,38 @@ const applyTeams = async ({ projectId, current, resolved, dropped, maxSort }) =>
 /** Deja los equipos del proyecto como `teams` (ver `planTeams` y `applyTeams`). */
 const syncTeams = async (projectId, teams) => applyTeams(await planTeams(projectId, teams));
 
+/**
+ * Deja `project_team_turbines` como piden los equipos (`turbineIds` de cada uno, ya con id real en `ids`): borra lo que
+ * sobra y después inserta lo que falta, así un aerogenerador que cambia de equipo no choca con el índice único. Las filas
+ * de un equipo desactivado se borran aquí (la cascada solo actúa al borrar el equipo). Un equipo sin `turbineIds` no se toca.
+ * Sin diferencias no escribe nada.
+ */
+const syncTeamTurbines = async (projectId, teams, ids, dropped = new Set()) => {
+  const { data } = unwrap(await supabase.from('project_team_turbines').select('team_id, turbine_id').eq('project_id', projectId));
+  const rows = data ?? [];
+  const keyOf = (teamId, turbineId) => `${teamId}|${turbineId}`;
+  const wanted = new Map();
+  const managed = new Set();
+  for (const team of teams) {
+    const teamId = ids.get(team.key);
+    if (!teamId || !Array.isArray(team.turbineIds)) continue;
+    managed.add(teamId);
+    team.turbineIds.forEach((turbineId) => wanted.set(keyOf(teamId, turbineId), { project_id: projectId, team_id: teamId, turbine_id: turbineId }));
+  }
+  const have = new Set(rows.map((r) => keyOf(r.team_id, r.turbine_id)));
+  const removeByTeam = new Map();
+  for (const r of rows) {
+    const gone = dropped.has(r.team_id) || (managed.has(r.team_id) && !wanted.has(keyOf(r.team_id, r.turbine_id)));
+    if (gone) removeByTeam.set(r.team_id, [...(removeByTeam.get(r.team_id) ?? []), r.turbine_id]);
+  }
+  const msg = 'No se pudo guardar los aerogeneradores de los equipos';
+  for (const [teamId, turbineIds] of removeByTeam) {
+    failOn(await supabase.from('project_team_turbines').delete().eq('team_id', teamId).in('turbine_id', turbineIds), msg);
+  }
+  const added = [...wanted.entries()].filter(([key]) => !have.has(key)).map(([, row]) => row);
+  if (added.length > 0) failOn(await supabase.from('project_team_turbines').insert(added), msg);
+};
+
 /** Traduce `technicianTeams` (colaborador → clave local o id) a ids de equipo; una clave desconocida queda sin equipo. */
 const teamsByTechnician = (technicianTeams, ids) => {
   const teamId = (key) => {
@@ -454,6 +486,15 @@ const repository = {
     }));
   },
 
+  /** Aerogeneradores del parque, en orden natural («WTG 2» antes de «WTG 10»), para repartirlos entre los equipos. */
+  async listParkTurbines(parkId) {
+    if (!UUID.test(String(parkId ?? ''))) return [];
+    const { data } = unwrap(await supabase.from('wind_turbines').select('id, name').eq('farm_id', parkId));
+    return (data ?? [])
+      .map((t) => ({ id: t.id, name: t.name ?? DASH }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'es', { numeric: true, sensitivity: 'base' }));
+  },
+
   /** Servicios activos con su línea derivada de la categoría (paso 1 del asistente). */
   async listServices() {
     const { data } = unwrap(await supabase.from('services').select('id, name, category').eq('is_active', true).order('name'));
@@ -497,6 +538,7 @@ const repository = {
     try {
       // Los equipos van antes que los técnicos: cada técnico se guarda con el id de su equipo.
       const { ids } = Array.isArray(draft.teams) ? await syncTeams(projectId, draft.teams) : { ids: null };
+      if (ids) await syncTeamTurbines(projectId, draft.teams, ids);
       const teamOf = teamsByTechnician(draft.technicianTeams, ids);
       if (technicianIds.length > 0) {
         const { error } = await supabase
@@ -530,6 +572,11 @@ const repository = {
     );
     const activeTeamIds = new Set((teamRows ?? []).map((t) => t.id));
     const damages = await damagesByTeam([...activeTeamIds]);
+    const turbinesByTeam = new Map();
+    if (activeTeamIds.size > 0) {
+      const { data: links } = unwrap(await supabase.from('project_team_turbines').select('team_id, turbine_id').eq('project_id', id));
+      (links ?? []).forEach((l) => turbinesByTeam.set(l.team_id, [...(turbinesByTeam.get(l.team_id) ?? []), l.turbine_id]));
+    }
     return {
       step: 'service',
       serviceId: data.service_id ?? '',
@@ -543,7 +590,7 @@ const repository = {
       technicianIds: activeTechnicians.map((t) => t.collaborator_id),
       // Equipos activos del proyecto (clave = id) y, por técnico activo, la clave de su equipo (null = sin equipo).
       // `damageCount` (daños no archivados del equipo) solo se muestra: no cuenta en la huella ni se guarda.
-      teams: (teamRows ?? []).map((t) => ({ key: t.id, id: t.id, name: t.name ?? '', damageCount: damages.get(t.id) ?? 0 })),
+      teams: (teamRows ?? []).map((t) => ({ key: t.id, id: t.id, name: t.name ?? '', damageCount: damages.get(t.id) ?? 0, turbineIds: turbinesByTeam.get(t.id) ?? [] })),
       technicianTeams: Object.fromEntries(activeTechnicians.map((t) => [t.collaborator_id, activeTeamIds.has(t.team_id) ? t.team_id : null])),
       // Lo guardado, tal cual: el asistente lo conserva si no cambian servicio, parque o WTG.
       name: data.name ?? '',
@@ -602,6 +649,7 @@ const repository = {
     if (!saved?.length) throw new Error('No se pudo guardar el proyecto: sin permiso o ya está concluido.');
     // También en ejecución: editar cambia técnicos y su equipo sin pasar por el reemplazo de personal.
     const { ids, dropped } = teamPlan ? await applyTeams(teamPlan) : { ids: null, dropped: new Set() };
+    if (ids) await syncTeamTurbines(id, draft.teams, ids, dropped);
     await syncTechnicians(id, draft.technicianIds, teamsByTechnician(draft.technicianTeams, ids), dropped);
   },
 

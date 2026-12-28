@@ -342,6 +342,21 @@ describe('catálogos del asistente', () => {
     expect(opsOf(callsOf('wind_farms')[0], 'select')[0][1]).toMatch(/\blat, lon\b/);
   });
 
+  it('listParkTurbines: del parque, en orden natural (WTG 2 antes que WTG 10)', async () => {
+    state.responses.wind_turbines = {
+      data: [{ id: 'a', name: 'WTG 10' }, { id: 'b', name: 'WTG 2' }, { id: 'c', name: 'WTG 01' }],
+      error: null,
+    };
+    const PARK = '11111111-1111-4111-8111-111111111111';
+    expect(await repo.listParkTurbines(PARK)).toEqual([{ id: 'c', name: 'WTG 01' }, { id: 'b', name: 'WTG 2' }, { id: 'a', name: 'WTG 10' }]);
+    expect(opsOf(callsOf('wind_turbines')[0], 'eq')).toEqual([['eq', 'farm_id', PARK]]);
+  });
+
+  it('listParkTurbines: id que no es UUID → [] sin consultar', async () => {
+    expect(await repo.listParkTurbines('')).toEqual([]);
+    expect(state.calls).toHaveLength(0);
+  });
+
   it('listServices agrega la línea derivada de la categoría', async () => {
     state.responses.services = {
       data: [{ id: 's1', name: 'Reparación de palas', category: 'Servicios de palas' }, { id: 's2', name: 'Apoyo a Service', category: 'Mantenimiento' }],
@@ -423,6 +438,24 @@ describe('createProject con equipos', () => {
       { project_id: 'new-id', collaborator_id: 't1', team_id: 'team-1' },
       { project_id: 'new-id', collaborator_id: 't2', team_id: 'team-2' },
     ]);
+  });
+
+  it('escribe los aerogeneradores de cada equipo ya con su id creado, antes de los técnicos', async () => {
+    state.responses.projects_backoffice = { data: { id: 'new-id' }, error: null };
+    state.responses.project_teams = teamInsert();
+    state.responses.project_technicians = { data: null, error: null };
+    await repo.createProject({
+      ...draft,
+      teams: [{ key: 'new-1', name: 'Equipo 1', turbineIds: ['w1', 'w2'] }, { key: 'new-2', name: 'Equipo 2', turbineIds: [] }],
+    });
+    const writes = callsOf('project_team_turbines').filter((c) => opsOf(c, 'insert').length);
+    expect(writes).toHaveLength(1);
+    expect(opsOf(writes[0], 'insert')[0][1]).toEqual([
+      { project_id: 'new-id', team_id: 'team-1', turbine_id: 'w1' },
+      { project_id: 'new-id', team_id: 'team-1', turbine_id: 'w2' },
+    ]);
+    expect(state.calls.indexOf(writes[0])).toBeGreaterThan(state.calls.indexOf(callsOf('project_teams')[2]));
+    expect(state.calls.indexOf(writes[0])).toBeLessThan(state.calls.indexOf(callsOf('project_technicians')[0]));
   });
 
   it('un error al crear equipos se propaga con su mensaje, no guarda técnicos y borra el proyecto', async () => {
@@ -537,7 +570,7 @@ describe('getProjectDraft', () => {
     expect(await repo.getProjectDraft(ID)).toEqual({
       step: 'service', serviceId: 's1', parkId: 'f1', startDate: '2026-12-01', endDate: '2027-01-15', turbines: '12',
       supervisorId: 'sup', plannerId: 'pl', coordinatorId: '', technicianIds: ['t1', 't3'], technicianTeams: { t1: 'team-1', t3: null },
-      teams: [{ key: 'team-1', id: 'team-1', name: 'Equipo A', damageCount: 0 }, { key: 'team-9', id: 'team-9', name: 'Equipo B', damageCount: 0 }],
+      teams: [{ key: 'team-1', id: 'team-1', name: 'Equipo A', damageCount: 0, turbineIds: [] }, { key: 'team-9', id: 'team-9', name: 'Equipo B', damageCount: 0, turbineIds: [] }],
       status: 'programado', code: 'PE-0163-26',
       name: 'Supervisión Salvacon', clientId: 'cl1', turbinesPlanned: '12', returnReason: 'Falta firma', workflowState: 'EN_PLANEACION',
     });
@@ -575,6 +608,15 @@ describe('getProjectDraft', () => {
     expect(opsOf(calls[0], 'eq')).toContainEqual(['eq', 'is_archived', false]);
     expect(opsOf(calls[0], 'range')[0]).toEqual(['range', 0, 999]);
     expect(opsOf(calls[1], 'range')[0]).toEqual(['range', 1000, 1999]);
+  });
+
+  it('cada equipo trae los ids de sus aerogeneradores', async () => {
+    state.responses.projects_backoffice = { data: { id: ID, code: 'X', status: 'programado', technicians: [] }, error: null };
+    state.responses.project_teams = { data: [{ id: 'team-1', name: 'A' }, { id: 'team-2', name: 'B' }], error: null };
+    state.responses.project_team_turbines = { data: [{ team_id: 'team-1', turbine_id: 'w1' }, { team_id: 'team-1', turbine_id: 'w3' }], error: null };
+    const { teams } = await repo.getProjectDraft(ID);
+    expect(teams.map((t) => [t.id, t.turbineIds])).toEqual([['team-1', ['w1', 'w3']], ['team-2', []]]);
+    expect(opsOf(callsOf('project_team_turbines')[0], 'eq')).toEqual([['eq', 'project_id', ID]]);
   });
 
   it('sin equipos activos no consulta los daños', async () => {
@@ -992,6 +1034,72 @@ describe('updateProject', () => {
       const inserts = teamWrites().filter((c) => opsOf(c, 'insert').length);
       expect(inserts).toHaveLength(1);
       expect(opsOf(inserts[0], 'insert')[0][1]).toMatchObject({ name: 'Equipo 1', sort_order: 2 });
+    });
+
+    describe('aerogeneradores por equipo', () => {
+      const turbineWrites = () => callsOf('project_team_turbines').filter((c) => opsOf(c, 'insert').length || opsOf(c, 'delete').length);
+      const withTurbines = (rows, teamRows = existing) => {
+        setup(teamRows);
+        state.responses.project_team_turbines = (call) =>
+          opsOf(call, 'insert').length || opsOf(call, 'delete').length ? { data: null, error: null } : { data: rows, error: null };
+      };
+      const rows = [{ team_id: 'team-1', turbine_id: 'w1' }, { team_id: 'team-2', turbine_id: 'w2' }];
+      const teamsWith = (one, two) => [{ ...sameTeams[0], turbineIds: one }, { ...sameTeams[1], turbineIds: two }];
+
+      it('guardar sin cambios no escribe en project_team_turbines', async () => {
+        withTurbines(rows);
+        await repo.updateProject(ID, { ...draft, teams: teamsWith(['w1'], ['w2']), technicianTeams: {} });
+        expect(turbineWrites()).toHaveLength(0);
+      });
+
+      it('inserta y borra solo la diferencia (primero lo que sobra)', async () => {
+        withTurbines(rows);
+        await repo.updateProject(ID, { ...draft, teams: teamsWith(['w1', 'w3'], []), technicianTeams: {} });
+        const writes = turbineWrites();
+        expect(writes).toHaveLength(2);
+        expect(opsOf(writes[0], 'delete')).toHaveLength(1);
+        expect(opsOf(writes[0], 'eq')).toContainEqual(['eq', 'team_id', 'team-2']);
+        expect(opsOf(writes[0], 'in')).toContainEqual(['in', 'turbine_id', ['w2']]);
+        expect(opsOf(writes[1], 'insert')[0][1]).toEqual([{ project_id: ID, team_id: 'team-1', turbine_id: 'w3' }]);
+      });
+
+      it('mover un aerogenerador de equipo borra del origen e inserta en el destino', async () => {
+        withTurbines(rows);
+        await repo.updateProject(ID, { ...draft, teams: teamsWith([], ['w2', 'w1']), technicianTeams: {} });
+        const writes = turbineWrites();
+        expect(opsOf(writes[0], 'delete')).toHaveLength(1);
+        expect(opsOf(writes[0], 'in')).toContainEqual(['in', 'turbine_id', ['w1']]);
+        expect(opsOf(writes[1], 'insert')[0][1]).toEqual([{ project_id: ID, team_id: 'team-2', turbine_id: 'w1' }]);
+      });
+
+      it('quitar un equipo borra sus filas explícitamente (se desactiva, la cascada no actúa)', async () => {
+        withTurbines(rows);
+        await repo.updateProject(ID, { ...draft, teams: [{ ...sameTeams[0], turbineIds: ['w1'] }], technicianTeams: {} });
+        const writes = turbineWrites();
+        expect(writes).toHaveLength(1);
+        expect(opsOf(writes[0], 'eq')).toContainEqual(['eq', 'team_id', 'team-2']);
+        expect(opsOf(writes[0], 'in')).toContainEqual(['in', 'turbine_id', ['w2']]);
+      });
+
+      it('un equipo nuevo recibe los suyos con el id recién creado', async () => {
+        withTurbines([]);
+        await repo.updateProject(ID, { ...draft, teams: [...sameTeams, { key: 'new-1', name: 'Equipo 3', turbineIds: ['w5'] }], technicianTeams: {} });
+        const writes = turbineWrites();
+        expect(opsOf(writes[0], 'insert')[0][1]).toEqual([{ project_id: ID, team_id: 'created-1', turbine_id: 'w5' }]);
+      });
+
+      it('un equipo sin turbineIds no se toca', async () => {
+        withTurbines(rows);
+        await repo.updateProject(ID, { ...draft, teams: sameTeams, technicianTeams: {} });
+        expect(turbineWrites()).toHaveLength(0);
+      });
+
+      it('un error al guardarlos se propaga con el mensaje de la base', async () => {
+        withTurbines([]);
+        state.responses.project_team_turbines = (call) =>
+          opsOf(call, 'insert').length ? { data: null, error: { message: 'El aerogenerador ya es de otro equipo del proyecto' } } : { data: [], error: null };
+        await expect(repo.updateProject(ID, { ...draft, teams: teamsWith(['w1'], []), technicianTeams: {} })).rejects.toThrow(/ya es de otro equipo/);
+      });
     });
 
     it('un error al crear equipos se propaga y no guarda técnicos', async () => {

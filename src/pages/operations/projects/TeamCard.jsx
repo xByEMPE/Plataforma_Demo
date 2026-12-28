@@ -15,9 +15,13 @@ const countLabel = (n) => (n === 1 ? tx('1 técnico') : tx('{{n}} técnicos', { 
  * Tarjeta de un equipo: zona para soltar el nombre de un técnico (arrastrado desde la lista o desde otra tarjeta),
  * con sus fichas (cada una se quita con «✕»), «Editar» para renombrarlo y «Quitar» (bloqueado si tiene daños).
  */
-const TeamCard = ({ team, index, label, members, damages, onAssign, onUnassign, onRename, onRemove }) => {
+const TeamCard = ({ team, index, label, members, damages, turbines = [], turbineOwner = () => null, onTurbines = () => {}, onAssign, onUnassign, onRename, onRemove }) => {
   useTranslation();
   const [over, setOver] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const chosen = team.turbineIds ?? [];
+  const chosenNames = turbines.filter((t) => chosen.includes(t.id)).map((t) => t.name);
+  const toggleTurbine = (id, on) => onTurbines(team.key, on ? [...chosen, id] : chosen.filter((x) => x !== id));
   const [editing, setEditing] = useState(false);
   const inputRef = useRef(null);
   const rootRef = useRef(null);
@@ -123,6 +127,34 @@ const TeamCard = ({ team, index, label, members, damages, onAssign, onUnassign, 
           ))}
         </ul>
       ) : null}
+      <div className="flex flex-col gap-1">
+        <p className="text-xs font-medium text-ink">{tx('Aerogeneradores ({{n}})', { n: chosen.length })}</p>
+        {chosenNames.length > 0 ? <p className="text-xs text-ink-muted">{chosenNames.join(', ')}</p> : null}
+        {turbines.length > 0 ? (
+          <button
+            type="button"
+            onClick={() => setPicking((on) => !on)}
+            aria-expanded={picking}
+            className={cn(BTN_SECONDARY, 'self-start')}
+          >
+            {tx('Elegir aerogeneradores')}
+          </button>
+        ) : null}
+        {picking ? (
+          <fieldset className="flex flex-wrap gap-x-4 gap-y-1 rounded-md border border-line-subtle p-2">
+            <legend className="px-1 text-xs text-ink-muted">{tx('Aerogeneradores de {{nombre}}', { nombre: label })}</legend>
+            {turbines.map((t) => {
+              const owner = turbineOwner(t.id);
+              return (
+                <label key={t.id} className="flex items-center gap-1.5 text-sm text-ink">
+                  <input type="checkbox" checked={chosen.includes(t.id)} onChange={(e) => toggleTurbine(t.id, e.target.checked)} />
+                  {owner ? `${t.name} ${tx('({{equipo}})', { equipo: owner })}` : t.name}
+                </label>
+              );
+            })}
+          </fieldset>
+        ) : null}
+      </div>
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"

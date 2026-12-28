@@ -4,6 +4,7 @@ import { useAutosaveDraft } from '@/hooks/useAutosaveDraft';
 import {
   INITIAL_DRAFT,
   WIZARD_VERSION,
+  clearTeamTurbines,
   draftFingerprint,
   newTeamKey,
   nextTeamName,
@@ -47,6 +48,29 @@ describe('borrador del asistente: versión y forma', () => {
     expect(draftFingerprint(withCount)).toBe(draftFingerprint(saved));
     const ctx = { service: { id: 'sv', name: 'S', line: 'Palas' }, park: { id: 'pk', name: 'P', clientId: 'c' } };
     expect(projectFields(withCount, ctx).teams).toEqual([{ key: 't-1', id: 't-1', name: 'Equipo 1' }]);
+  });
+});
+
+describe('aerogeneradores por equipo', () => {
+  it('la huella los incluye sin importar el orden y un borrador viejo sin turbineIds equivale a []', () => {
+    const a = draft({ teams: [team('t-1', 'E', { id: 't-1', turbineIds: ['w2', 'w1'] })] });
+    const b = draft({ teams: [team('t-1', 'E', { id: 't-1', turbineIds: ['w1', 'w2'] })] });
+    const c = draft({ teams: [team('t-1', 'E', { id: 't-1', turbineIds: ['w1'] })] });
+    expect(draftFingerprint(a)).toBe(draftFingerprint(b));
+    expect(draftFingerprint(a)).not.toBe(draftFingerprint(c));
+    expect(draftFingerprint(draft({ teams: [team('t-1', 'E', { id: 't-1' })] }))).toBe(
+      draftFingerprint(draft({ teams: [team('t-1', 'E', { id: 't-1', turbineIds: [] })] })),
+    );
+  });
+
+  it('el guardado manda turbineIds de cada equipo', () => {
+    const ctx = { service: { id: 'sv', name: 'S', line: 'Palas' }, park: { id: 'pk', name: 'P', clientId: 'c' } };
+    expect(projectFields(draft({ teams: [team('new-1', 'E', { turbineIds: ['w1'] })] }), ctx).teams).toEqual([team('new-1', 'E', { turbineIds: ['w1'] })]);
+  });
+
+  it('clearTeamTurbines vacía los de todos los equipos y conserva lo demás', () => {
+    const teams = [team('a', 'A', { id: 'a', turbineIds: ['w1'] }), team('b', 'B')];
+    expect(clearTeamTurbines(teams)).toEqual([team('a', 'A', { id: 'a', turbineIds: [] }), team('b', 'B', { turbineIds: [] })]);
   });
 });
 

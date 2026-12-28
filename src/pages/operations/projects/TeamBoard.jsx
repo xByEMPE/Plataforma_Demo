@@ -34,7 +34,7 @@ const unassignedNote = (n) =>
  * asignar pone al técnico en `technicianIds` y su equipo en `technicianTeams`; quitarlo lo saca de ambos.
  * `damageCounts` (id de equipo → daños, leído de la base) bloquea «Quitar» en esos equipos.
  */
-const TeamBoard = ({ draft, set, people, damageCounts = {} }) => {
+const TeamBoard = ({ draft, set, people, damageCounts = {}, turbines = [] }) => {
   useTranslation();
   const [announcement, setAnnouncement] = useState({ text: '', n: 0 });
   const addRef = useRef(null);
@@ -78,6 +78,22 @@ const TeamBoard = ({ draft, set, people, damageCounts = {} }) => {
       if (current.length === 0) prev.technicianIds.forEach((id) => (map[id] = team.key));
       return { teams: next, technicianTeams: map };
     });
+  // Un aerogenerador es de un solo equipo: quedarse con los de `turbineIds` los quita de los demás.
+  const setTurbines = (teamKey, turbineIds) =>
+    set((prev) => {
+      const taken = new Set(turbineIds);
+      return {
+        teams: (prev.teams ?? []).map((t) =>
+          t.key === teamKey
+            ? { ...t, turbineIds }
+            : { ...t, turbineIds: (t.turbineIds ?? []).filter((id) => !taken.has(id)) },
+        ),
+      };
+    });
+  const turbineOwner = (id, teamKey) => {
+    const at = teams.findIndex((t) => t.key !== teamKey && (t.turbineIds ?? []).includes(id));
+    return at < 0 ? null : labeled[at].label;
+  };
   const rename = (key, name) => set((prev) => ({ teams: (prev.teams ?? []).map((t) => (t.key === key ? { ...t, name } : t)) }));
   const remove = (key) => {
     set((prev) => ({
@@ -116,6 +132,9 @@ const TeamBoard = ({ draft, set, people, damageCounts = {} }) => {
                 label={labeled[i].label}
                 members={roster.filter((p) => draft.technicianIds.includes(p.id) && assigned[p.id] === t.key)}
                 damages={(t.id && damageCounts[t.id]) || 0}
+                turbines={turbines}
+                turbineOwner={(id) => turbineOwner(id, t.key)}
+                onTurbines={setTurbines}
                 onAssign={assign}
                 onUnassign={unassign}
                 onRename={rename}

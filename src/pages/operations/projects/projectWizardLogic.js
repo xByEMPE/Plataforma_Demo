@@ -29,8 +29,11 @@ export const draftFingerprint = (d) =>
     d.supervisorId ?? '', d.plannerId ?? '', d.coordinatorId ?? '', [...(d.technicianIds ?? [])].sort(),
     d.name ?? '', d.clientId ?? '', d.turbinesPlanned ?? '',
     Object.entries(d.technicianTeams ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
-    (d.teams ?? []).map((t) => [t.key, t.id ?? null, t.name ?? '']),
+    (d.teams ?? []).map((t) => [t.key, t.id ?? null, t.name ?? '', [...(t.turbineIds ?? [])].sort()]),
   ]);
+
+/** Al cambiar de parque los aerogeneradores elegidos ya no pertenecen a él: se vacían en todos los equipos. */
+export const clearTeamTurbines = (teams = []) => teams.map((t) => ({ ...t, turbineIds: [] }));
 
 /**
  * Campos que el asistente guarda. En alta (`baseline` ausente) van todos. En edición `baseline` es el proyecto tal como
