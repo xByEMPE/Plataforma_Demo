@@ -152,28 +152,76 @@ const syncTechnicians = async (projectId, wanted, teams = {}, droppedTeams = new
   }
 };
 
+const PAGE = 1000;
+const normTeamName = (name) => String(name ?? '').trim().toLowerCase();
+const TEAM_WITH_DAMAGES = 'No se puede quitar un equipo que tiene daños asignados: el informe PRO-002 dejaría de mostrarlos.';
+
 /**
- * Deja los equipos del proyecto como `teams` ({ key, id?, name }, en orden): inserta los que no traen `id`, renombra los
- * existentes que cambiaron de nombre (y reordena solo si el orden cambió) y desactiva los activos que ya no vienen
- * (nunca se borran). Devuelve el mapa clave → id y los ids desactivados.
+ * Daños no archivados por equipo (`team_id` → n) de los equipos dados: una sola consulta, paginada de 1000 en 1000.
+ * Solo es informativo para la pantalla (el bloqueo real lo hace `planTeams`).
  */
-const syncTeams = async (projectId, teams) => {
+const damagesByTeam = async (teamIds) => {
+  const counts = new Map();
+  if (teamIds.length === 0) return counts;
+  for (let from = 0; ; from += PAGE) {
+    const { data } = unwrap(
+      await supabase.from('repair_damages').select('team_id').in('team_id', teamIds).eq('is_archived', false).order('id').range(from, from + PAGE - 1),
+    );
+    (data ?? []).forEach((d) => counts.set(d.team_id, (counts.get(d.team_id) ?? 0) + 1));
+    if ((data ?? []).length < PAGE) return counts;
+  }
+};
+
+/**
+ * Primera mitad de `syncTeams`, sin escribir nada: lee los equipos activos, resuelve el id de cada entrada de `teams`
+ * ({ key, id?, name }) y calcula cuáles se desactivarían. Una entrada sin id (o con un id que ya no está activo) reutiliza
+ * el equipo activo con el mismo nombre (sin distinguir mayúsculas ni espacios) que ninguna otra entrada reclama: así un
+ * reintento tras un guardado a medias no duplica los equipos ya creados. Rechaza desactivar un equipo con daños
+ * asignados (el informe PRO-002 lista los daños por el equipo activo del técnico; se ocultarían).
+ */
+const planTeams = async (projectId, teams) => {
   const { data } = unwrap(
     await supabase.from('project_teams').select('id, name, sort_order').eq('project_id', projectId).eq('is_active', true).order('sort_order').order('created_at'),
   );
   const current = new Map((data ?? []).map((t) => [t.id, t]));
+  const claimed = new Set(teams.filter((t) => t.id && current.has(t.id)).map((t) => t.id));
+  const resolved = teams.map((t) => {
+    if (t.id && current.has(t.id)) return { ...t, id: t.id };
+    const name = normTeamName(t.name);
+    const match = name ? [...current.values()].find((c) => !claimed.has(c.id) && normTeamName(c.name) === name) : null;
+    if (!match) return { ...t, id: null };
+    claimed.add(match.id);
+    return { ...t, id: match.id };
+  });
+  const dropped = [...current.keys()].filter((id) => !claimed.has(id));
+  if (dropped.length > 0) {
+    const { count } = unwrap(
+      await supabase.from('repair_damages').select('id', { count: 'exact', head: true }).in('team_id', dropped).eq('is_archived', false),
+    );
+    if ((count ?? 0) > 0) throw new Error(TEAM_WITH_DAMAGES);
+  }
   // Los nuevos van después del mayor orden existente (puede haber equipos viejos con 99), nunca por su posición.
   const maxSort = Math.max(0, ...(data ?? []).map((t) => t.sort_order ?? 0));
+  return { projectId, current, resolved, dropped, maxSort };
+};
+
+/**
+ * Segunda mitad de `syncTeams`: inserta las entradas sin id, renombra las existentes que cambiaron de nombre (y
+ * reordena solo si el orden cambió) y desactiva las que ya no vienen (nunca se borran). Devuelve el mapa clave → id y
+ * los ids desactivados.
+ */
+const applyTeams = async ({ projectId, current, resolved, dropped, maxSort }) => {
   let added = 0;
   const msg = 'No se pudo guardar los equipos';
   const ids = new Map();
-  const kept = teams.filter((t) => t.id && current.has(t.id));
+  const kept = resolved.filter((t) => t.id);
+  const keptIds = new Set(kept.map((t) => t.id));
   // El orden relativo de los existentes cambió respecto al guardado → se reescribe `sort_order`.
-  const reordered = kept.map((t) => t.id).join() !== [...current.keys()].filter((id) => kept.some((t) => t.id === id)).join();
-  for (const [index, team] of teams.entries()) {
+  const reordered = kept.map((t) => t.id).join() !== [...current.keys()].filter((id) => keptIds.has(id)).join();
+  for (const [index, team] of resolved.entries()) {
     const name = String(team.name ?? '').trim();
     const sortOrder = index + 1;
-    if (!team.id || !current.has(team.id)) {
+    if (!team.id) {
       added += 1;
       // Con un reordenamiento real se renumera todo por posición; si no, va tras el mayor existente.
       const newOrder = reordered ? sortOrder : maxSort + added;
@@ -187,12 +235,14 @@ const syncTeams = async (projectId, teams) => {
     const patch = { ...(name !== current.get(team.id).name && { name }), ...(reordered && { sort_order: sortOrder }) };
     if (Object.keys(patch).length > 0) failOn(await supabase.from('project_teams').update(patch).eq('id', team.id), msg);
   }
-  const dropped = [...current.keys()].filter((id) => !teams.some((t) => t.id === id));
   if (dropped.length > 0) {
     failOn(await supabase.from('project_teams').update({ is_active: false }).eq('project_id', projectId).in('id', dropped), msg);
   }
   return { ids, dropped: new Set(dropped) };
 };
+
+/** Deja los equipos del proyecto como `teams` (ver `planTeams` y `applyTeams`). */
+const syncTeams = async (projectId, teams) => applyTeams(await planTeams(projectId, teams));
 
 /** Traduce `technicianTeams` (colaborador → clave local o id) a ids de equipo; una clave desconocida queda sin equipo. */
 const teamsByTechnician = (technicianTeams, ids) => {
@@ -479,6 +529,7 @@ const repository = {
       await supabase.from('project_teams').select('id, name').eq('project_id', id).eq('is_active', true).order('sort_order').order('created_at'),
     );
     const activeTeamIds = new Set((teamRows ?? []).map((t) => t.id));
+    const damages = await damagesByTeam([...activeTeamIds]);
     return {
       step: 'service',
       serviceId: data.service_id ?? '',
@@ -491,7 +542,8 @@ const repository = {
       coordinatorId: data.coordinator_id ?? '',
       technicianIds: activeTechnicians.map((t) => t.collaborator_id),
       // Equipos activos del proyecto (clave = id) y, por técnico activo, la clave de su equipo (null = sin equipo).
-      teams: (teamRows ?? []).map((t) => ({ key: t.id, id: t.id, name: t.name ?? '' })),
+      // `damageCount` (daños no archivados del equipo) solo se muestra: no cuenta en la huella ni se guarda.
+      teams: (teamRows ?? []).map((t) => ({ key: t.id, id: t.id, name: t.name ?? '', damageCount: damages.get(t.id) ?? 0 })),
       technicianTeams: Object.fromEntries(activeTechnicians.map((t) => [t.collaborator_id, activeTeamIds.has(t.team_id) ? t.team_id : null])),
       // Lo guardado, tal cual: el asistente lo conserva si no cambian servicio, parque o WTG.
       name: data.name ?? '',
@@ -533,6 +585,8 @@ const repository = {
     // Un proyecto devuelto por comercial vuelve a la cola de aprobación cuando el planner guarda la corrección.
     // (Cualquier motivo no vacío, como el filtro de la cola en listProjects.)
     const returned = current.workflow_state === 'EN_PLANEACION' && Boolean(current.return_reason);
+    // Los equipos se revisan antes de escribir nada: quitar uno con daños se rechaza sin dejar el proyecto a medias.
+    const teamPlan = Array.isArray(draft.teams) ? await planTeams(id, draft.teams) : null;
     let update = supabase
       .from('projects_backoffice')
       .update({ ...editableColumns(draft), ...(returned && { return_reason: null }) })
@@ -547,7 +601,7 @@ const repository = {
     // Sin filas guardadas: la RLS no lo permitió o el proyecto se concluyó mientras se editaba.
     if (!saved?.length) throw new Error('No se pudo guardar el proyecto: sin permiso o ya está concluido.');
     // También en ejecución: editar cambia técnicos y su equipo sin pasar por el reemplazo de personal.
-    const { ids, dropped } = Array.isArray(draft.teams) ? await syncTeams(id, draft.teams) : { ids: null, dropped: new Set() };
+    const { ids, dropped } = teamPlan ? await applyTeams(teamPlan) : { ids: null, dropped: new Set() };
     await syncTechnicians(id, draft.technicianIds, teamsByTechnician(draft.technicianTeams, ids), dropped);
   },
 
