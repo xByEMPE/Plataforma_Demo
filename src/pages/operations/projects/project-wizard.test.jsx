@@ -53,7 +53,18 @@ const choose = (label, value) => fireEvent.change(screen.getByLabelText(label), 
 const next = () => fireEvent.click(screen.getByRole('button', { name: 'Siguiente' }));
 const waitReady = () => screen.findByLabelText('Servicio');
 
-const addTeam = () => fireEvent.click(screen.getByRole('button', { name: 'Agregar equipo' }));
+const addTeam = () => fireEvent.click(screen.getByRole('button', { name: '+ Nuevo equipo' }));
+const card = (name) => screen.getByRole('group', { name });
+const pool = () => screen.getByRole('region', { name: /^Técnicos \(/ });
+// «Mover a ▾»: asigna al técnico a un equipo (o lo quita del proyecto con «Quitar del proyecto»).
+const assignTo = (person, option) => {
+  fireEvent.click(screen.getByRole('button', { name: `Mover a ${person}` }));
+  fireEvent.click(screen.getByRole('menuitem', { name: option }));
+};
+const rename = (label, n, value) => {
+  fireEvent.click(screen.getByRole('button', { name: `Editar ${label}` }));
+  fireEvent.change(screen.getByRole('textbox', { name: `Nombre del equipo ${n}` }), { target: { value } });
+};
 const optionsOf = (label) => within(screen.getByLabelText(label)).getAllByRole('option').map((o) => o.textContent);
 // Lista de errores del paso 4: región de estado (aria-live polite), no una alerta.
 const teamErrors = () => {
@@ -82,7 +93,7 @@ const fillToTeam = async () => {
 const fillAll = async () => {
   await fillToTeam();
   addTeam();
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Daniel Cruz' }));
+  assignTo('Daniel Cruz', 'Equipo 1');
 };
 
 beforeEach(() => {
@@ -316,16 +327,16 @@ describe('ProjectWizardPage', () => {
       expect(screen.getByRole('button', { name: 'Enviar a planeación' })).toBeDisabled();
     });
 
-    it('«Agregar equipo» crea «Equipo 1», «Equipo 2» (también con clics seguidos) y el nombre se edita', async () => {
+    it('«+ Nuevo equipo» crea «Equipo 1», «Equipo 2» (también con clics seguidos) y el nombre se edita', async () => {
       renderWizard();
       await fillToTeam();
-      const add = screen.getByRole('button', { name: 'Agregar equipo' });
+      const add = screen.getByRole('button', { name: '+ Nuevo equipo' });
       fireEvent.click(add);
       fireEvent.click(add);
-      expect(screen.getByLabelText('Nombre del equipo 1')).toHaveValue('Equipo 1');
-      expect(screen.getByLabelText('Nombre del equipo 2')).toHaveValue('Equipo 2');
-      choose('Nombre del equipo 2', 'Cuadrilla norte');
-      expect(screen.getByLabelText('Nombre del equipo 2')).toHaveValue('Cuadrilla norte');
+      expect(card('Equipo 1')).toBeInTheDocument();
+      expect(card('Equipo 2')).toBeInTheDocument();
+      rename('Equipo 2', 2, 'Cuadrilla norte');
+      expect(card('Cuadrilla norte')).toBeInTheDocument();
     });
 
     it('equipos con el mismo nombre o sin nombre bloquean con mensaje', async () => {
@@ -333,51 +344,39 @@ describe('ProjectWizardPage', () => {
       await fillToTeam();
       addTeam();
       addTeam();
-      choose('Nombre del equipo 2', ' equipo 1 ');
+      rename('Equipo 2', 2, ' equipo 1 ');
       expect(teamErrors()).toHaveTextContent('Hay equipos con el mismo nombre');
-      choose('Nombre del equipo 2', '');
+      fireEvent.change(screen.getByRole('textbox', { name: 'Nombre del equipo 2' }), { target: { value: '' } });
       expect(teamErrors()).toHaveTextContent('Ponle nombre a cada equipo');
       expect(screen.getByRole('button', { name: 'Enviar a planeación' })).toBeDisabled();
     });
 
-    it('con un solo equipo, marcar un técnico lo asigna solo; crear el primer equipo asigna a los ya marcados', async () => {
-      renderWizard();
-      await fillToTeam();
-      fireEvent.click(screen.getByRole('checkbox', { name: 'Daniel Cruz' }));
-      expect(screen.queryByLabelText(/^Equipo de /)).toBeNull(); // aún no hay equipos
-      addTeam();
-      expect(screen.getByLabelText('Equipo de Daniel Cruz')).toHaveValue('new-1');
-      fireEvent.click(screen.getByRole('checkbox', { name: 'Sofía Ramos' }));
-      expect(screen.getByLabelText('Equipo de Sofía Ramos')).toHaveValue('new-1');
-    });
-
-    it('con varios equipos, el técnico marcado queda «Sin equipo» y bloquea hasta elegir', async () => {
+    it('un técnico en el proyecto sin equipo bloquea hasta darle uno; un equipo sin técnicos también', async () => {
       renderWizard();
       await fillToTeam();
       addTeam();
       addTeam();
-      fireEvent.click(screen.getByRole('checkbox', { name: 'Daniel Cruz' }));
-      const team = screen.getByLabelText('Equipo de Daniel Cruz');
-      expect(team).toHaveValue('');
-      expect(within(team).getAllByRole('option').map((o) => o.textContent)).toEqual(['Sin equipo', 'Equipo 1', 'Equipo 2']);
-      expect(teamErrors()).toHaveTextContent('Asigna un equipo a cada técnico');
-      choose('Equipo de Daniel Cruz', 'new-1');
+      assignTo('Daniel Cruz', 'Equipo 1');
+      expect(within(card('Equipo 1')).getByText('Daniel Cruz')).toBeInTheDocument();
       expect(teamErrors()).toHaveTextContent('El equipo Equipo 2 no tiene técnicos');
       expect(screen.getByRole('button', { name: 'Enviar a planeación' })).toBeDisabled();
+      assignTo('Sofía Ramos', 'Equipo 2');
+      expect(screen.getByRole('button', { name: 'Enviar a planeación' })).toBeEnabled();
     });
 
-    it('«Quitar» elimina el equipo y deja a sus técnicos «Sin equipo»', async () => {
+    it('«Quitar» elimina el equipo y deja a sus técnicos «Sin equipo» con su aviso', async () => {
       renderWizard();
       await fillToTeam();
       addTeam();
       addTeam();
-      fireEvent.click(screen.getByRole('checkbox', { name: 'Daniel Cruz' }));
-      choose('Equipo de Daniel Cruz', 'new-2');
+      assignTo('Daniel Cruz', 'Equipo 2');
       fireEvent.click(screen.getByRole('button', { name: 'Quitar Equipo 2' }));
-      expect(screen.queryByLabelText('Nombre del equipo 2')).toBeNull();
-      expect(screen.getByLabelText('Equipo de Daniel Cruz')).toHaveValue('');
-      // El foco no se pierde: pasa a «Agregar equipo».
-      expect(screen.getByRole('button', { name: 'Agregar equipo' })).toHaveFocus();
+      expect(screen.queryByRole('group', { name: 'Equipo 2' })).toBeNull();
+      expect(within(within(pool()).getByText('Daniel Cruz').closest('li')).getByText('Sin equipo')).toBeInTheDocument();
+      expect(screen.getByText('1 técnico del proyecto sin equipo · Arrastra cada nombre a su equipo')).toBeInTheDocument();
+      expect(teamErrors()).toHaveTextContent('Asigna un equipo a cada técnico');
+      // El foco no se pierde: pasa a «+ Nuevo equipo».
+      expect(screen.getByRole('button', { name: '+ Nuevo equipo' })).toHaveFocus();
     });
 
     it('«Quitar» de un equipo sin nombre usa «Nombre del equipo N» como etiqueta', async () => {
@@ -385,7 +384,7 @@ describe('ProjectWizardPage', () => {
       await fillToTeam();
       addTeam();
       addTeam();
-      choose('Nombre del equipo 2', '   ');
+      rename('Equipo 2', 2, '   ');
       expect(screen.getByRole('button', { name: 'Quitar Nombre del equipo 2' })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Quitar Equipo 1' })).toBeInTheDocument();
     });
@@ -522,9 +521,9 @@ describe('ProjectWizardPage', () => {
       expect(screen.getByLabelText('Aerogeneradores asignados')).toHaveValue(12);
       next();
       expect(screen.getByLabelText('Supervisor')).toHaveValue('c1');
-      expect(screen.getByRole('checkbox', { name: 'Daniel Cruz' })).toBeChecked();
-      fireEvent.click(screen.getByRole('checkbox', { name: 'Daniel Cruz' }));
-      fireEvent.click(screen.getByRole('checkbox', { name: 'Sofía Ramos' }));
+      expect(within(card('Equipo demo')).getByText('Daniel Cruz')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Quitar a Daniel Cruz del proyecto' }));
+      assignTo('Sofía Ramos', 'Equipo demo');
       expect(screen.queryByRole('button', { name: 'Enviar a planeación' })).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
       expect(await screen.findByText('detalle del proyecto')).toBeInTheDocument();
@@ -532,7 +531,6 @@ describe('ProjectWizardPage', () => {
       expect(mocks.repo.updateProject).toHaveBeenCalledWith(PID, {
         windFarmId: 'f1', serviceId: 's-rep', serviceLine: 'Palas', supervisorId: 'c1',
         plannerId: 'c2', coordinatorId: null, startDate: '2026-12-01', endDate: '2027-01-15', technicianIds: ['c4'],
-        // Con un solo equipo, el técnico marcado entra solo a él.
         teams: [{ key: 't-1', id: 't-1', name: 'Equipo demo' }], technicianTeams: { c4: 't-1' },
       });
       expect(mocks.repo.createProject).not.toHaveBeenCalled();
@@ -541,23 +539,18 @@ describe('ProjectWizardPage', () => {
       expect(localStorage.getItem(EDIT_KEY)).toBeNull();
     });
 
-    it('con equipos: cada técnico seleccionado tiene su selector de equipo y el cambio se guarda', async () => {
+    it('con equipos: cada técnico está en su tarjeta, «Mover a» cambia de equipo y se guarda', async () => {
       mocks.repo.getProjectDraft.mockResolvedValue({ ...EDIT_DRAFT, teams: TWO_TEAMS });
       renderEdit();
       await screen.findByLabelText('Servicio');
       goToTeam();
-      expect(screen.getByLabelText('Nombre del equipo 1')).toHaveValue('Equipo demo');
-      expect(screen.getByLabelText('Nombre del equipo 2')).toHaveValue('Equipo norte');
-      const team = screen.getByLabelText('Equipo de Daniel Cruz');
-      expect(team).toHaveValue('t-1');
-      expect(within(team).getAllByRole('option').map((o) => o.textContent)).toEqual(['Sin equipo', 'Equipo demo', 'Equipo norte']);
-      // Solo los técnicos seleccionados llevan selector.
-      expect(screen.queryByLabelText('Equipo de Sofía Ramos')).toBeNull();
-      fireEvent.click(screen.getByRole('checkbox', { name: 'Sofía Ramos' }));
-      expect(screen.getByLabelText('Equipo de Sofía Ramos')).toHaveValue('');
-      // Equipo norte sin técnicos bloquea; Sofía pasa a Equipo demo y Daniel a Equipo norte.
-      choose('Equipo de Daniel Cruz', 't-2');
-      choose('Equipo de Sofía Ramos', 't-1');
+      expect(within(card('Equipo demo')).getByText('Daniel Cruz')).toBeInTheDocument();
+      expect(card('Equipo norte')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Mover a Sofía Ramos' }));
+      expect(screen.getAllByRole('menuitem').map((o) => o.textContent)).toEqual(['Equipo demo', 'Equipo norte']);
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Equipo demo' }));
+      // Equipo norte sin técnicos bloquea; Daniel pasa a Equipo norte y Sofía se queda en Equipo demo.
+      assignTo('Daniel Cruz', 'Equipo norte');
       fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
       await screen.findByText('detalle del proyecto');
       expect(mocks.repo.updateProject).toHaveBeenCalledWith(
@@ -577,23 +570,22 @@ describe('ProjectWizardPage', () => {
       });
     });
 
-    it('un técnico marcado sin equipo bloquea Guardar con el aviso visible', async () => {
+    it('un técnico sin equipo bloquea Guardar con el aviso visible', async () => {
       mocks.repo.getProjectDraft.mockResolvedValue({ ...EDIT_DRAFT, teams: TWO_TEAMS });
       renderEdit();
       await screen.findByLabelText('Servicio');
       goToTeam();
-      choose('Equipo de Daniel Cruz', '');
+      fireEvent.click(screen.getByRole('button', { name: 'Quitar Equipo demo' }));
       expect(teamErrors()).toHaveTextContent('Asigna un equipo a cada técnico');
       expect(screen.getByRole('button', { name: 'Guardar cambios' })).toBeDisabled();
     });
 
-    it('proyecto sin equipos: pide agregar uno y no muestra selector de equipo', async () => {
+    it('proyecto sin equipos: pide agregar uno y avisa de los técnicos sin equipo', async () => {
       mocks.repo.getProjectDraft.mockResolvedValue({ ...EDIT_DRAFT, teams: [], technicianTeams: {} });
       renderEdit();
       await screen.findByLabelText('Servicio');
       goToTeam();
-      expect(screen.getByRole('checkbox', { name: 'Daniel Cruz' })).toBeChecked();
-      expect(screen.queryByLabelText(/^Equipo de /)).toBeNull();
+      expect(screen.getByText('1 técnico del proyecto sin equipo · Arrastra cada nombre a su equipo')).toBeInTheDocument();
       expect(teamErrors()).toHaveTextContent('Agrega al menos un equipo');
       expect(screen.getByRole('button', { name: 'Guardar cambios' })).toBeDisabled();
     });
@@ -651,27 +643,24 @@ describe('ProjectWizardPage', () => {
       expect(await screen.findByRole('button', { name: 'Quitar Equipo demo' })).toBeDisabled();
     });
 
-    it('un técnico seleccionado que no es técnico (o está inactivo) se lista igual y puede tener equipo', async () => {
+    it('un seleccionado que no es técnico (o está inactivo) sigue en su equipo y se puede quitar', async () => {
       mocks.repo.getProjectDraft.mockResolvedValue({
         ...EDIT_DRAFT, teams: TWO_TEAMS, technicianIds: ['c3', 'c1', 'c-baja'], technicianTeams: { c3: 't-1', c1: 't-2', 'c-baja': 't-1' },
       });
       renderEdit();
       await screen.findByLabelText('Servicio');
       goToTeam();
-      expect(screen.getByRole('checkbox', { name: 'Ricardo Méndez (no es técnico)' })).toBeChecked();
-      expect(screen.getByLabelText('Equipo de Ricardo Méndez')).toHaveValue('t-2');
-      expect(screen.getByRole('checkbox', { name: 'Colaborador inactivo' })).toBeChecked();
-      expect(screen.getByLabelText('Equipo de Colaborador inactivo')).toHaveValue('t-1');
-      // Un no técnico sin seleccionar no aparece.
-      expect(screen.queryByRole('checkbox', { name: /Laura Soto/ })).toBeNull();
-      // La búsqueda no oculta a los seleccionados.
-      fireEvent.change(screen.getByLabelText('Buscar técnico'), { target: { value: 'Sofía' } });
-      expect(screen.getByRole('checkbox', { name: 'Sofía Ramos' })).not.toBeChecked();
-      expect(screen.getByRole('checkbox', { name: 'Daniel Cruz' })).toBeChecked();
-      expect(screen.getByRole('checkbox', { name: 'Ricardo Méndez (no es técnico)' })).toBeChecked();
-      // Al desmarcarlo, deja de listarse (no es técnico).
-      fireEvent.click(screen.getByRole('checkbox', { name: 'Ricardo Méndez (no es técnico)' }));
-      expect(screen.queryByRole('checkbox', { name: /Ricardo Méndez/ })).toBeNull();
+      expect(within(card('Equipo norte')).getByText('Ricardo Méndez (no es técnico)')).toBeInTheDocument();
+      expect(within(card('Equipo demo')).getByText('Colaborador inactivo')).toBeInTheDocument();
+      // Un no técnico sin seleccionar no aparece en la lista.
+      expect(within(pool()).queryByText(/Laura Soto/)).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Quitar a Ricardo Méndez del proyecto' }));
+      expect(within(pool()).queryByText(/Ricardo Méndez/)).toBeNull();
+      // La búsqueda filtra la lista, no las tarjetas.
+      fireEvent.change(screen.getByPlaceholderText('Buscar técnico por nombre…'), { target: { value: 'Sofía' } });
+      expect(within(pool()).getByText('Sofía Ramos')).toBeInTheDocument();
+      expect(within(pool()).queryByText('Daniel Cruz')).toBeNull();
+      expect(within(card('Equipo demo')).getByText('Daniel Cruz')).toBeInTheDocument();
     });
 
     it('editar solo fechas no renombra, no cambia el cliente ni reescribe el texto de WTG', async () => {

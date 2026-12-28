@@ -1,11 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo } from 'react';
 import { Wrench, Zap } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { tx } from '@/i18n/tx';
 import { INPUT } from '@/lib/classes';
 import { cn } from '@/lib/utils';
 import { avanceUnit, validateStep } from './projectWizardLogic';
-import TeamsSection from './TeamsSection';
+import TeamBoard from './TeamBoard';
 
 const Field = ({ id, label, children, hint }) => (
   <div className="flex flex-col gap-1.5">
@@ -168,39 +168,13 @@ export const DatesStep = ({ draft, set, park, service, invalid }) => {
 
 /**
  * Paso 4: supervisor, planner de la línea y coordinador (cada menú solo lista a quien tiene ese rol), equipos del
- * proyecto y técnicos con su equipo. Los errores del paso se muestran aquí mismo (los de otros pasos los pinta la página).
+ * proyecto y técnicos (se arrastran a su equipo). Los errores del paso se muestran aquí mismo (los de otros pasos los pinta la página).
  * Si nadie tiene el puesto de un menú, una pista lo dice (el coordinador es opcional: solo avisa).
  * `damageCounts` (id de equipo → daños asignados) llega de la base y bloquea «Quitar» en esos equipos.
  */
 export const TeamStep = ({ draft, set, people, line, damageCounts }) => {
   useTranslation();
-  const [filter, setFilter] = useState('');
-  const teams = draft.teams ?? [];
   const errors = useMemo(() => validateStep('team', draft), [draft]);
-  // Los técnicos seleccionados siempre se listan (aunque la búsqueda o el rol los oculten) para poder darles equipo.
-  // Un seleccionado que no viene en `people` (colaborador inactivo) se lista con un nombre genérico.
-  const technicians = useMemo(() => {
-    const term = filter.trim().toLowerCase();
-    const selected = new Set(draft.technicianIds);
-    const known = new Set(people.map((p) => p.id));
-    const listed = people.filter((p) => selected.has(p.id) || (p.isTechnician && (!term || p.name.toLowerCase().includes(term))));
-    const missing = draft.technicianIds
-      .filter((id) => !known.has(id))
-      .map((id) => ({ id, name: tx('Colaborador inactivo'), isTechnician: true }));
-    return [...listed, ...missing];
-  }, [people, filter, draft.technicianIds]);
-  // Con un solo equipo, quien se marca queda en él; al desmarcar se suelta su equipo.
-  const toggle = (id) =>
-    set((prev) => {
-      const on = prev.technicianIds.includes(id);
-      const only = (prev.teams ?? []).length === 1 ? prev.teams[0].key : null;
-      const { [id]: _released, ...rest } = prev.technicianTeams ?? {};
-      return {
-        technicianIds: on ? prev.technicianIds.filter((t) => t !== id) : [...prev.technicianIds, id],
-        technicianTeams: on || !only ? rest : { ...rest, [id]: only },
-      };
-    });
-  const setTeam = (id, teamKey) => set({ technicianTeams: { ...(draft.technicianTeams ?? {}), [id]: teamKey || null } });
   const personSelect = (id, label, field, role, nobody, optional = false) => {
     const saved = draft[field];
     const options = people.filter((p) => p.roles?.includes(role) || p.id === saved);
@@ -230,7 +204,7 @@ export const TeamStep = ({ draft, set, people, line, damageCounts }) => {
           : personSelect('wz-plan', tx('Planner de palas'), 'plannerId', 'planner_palas', tx('Nadie tiene el puesto de planner de palas. Asígnalo en Colaboradores.'))}
         {personSelect('wz-coord', tx('Coordinador'), 'coordinatorId', 'coord_palas', tx('Nadie tiene el puesto de coordinador. Asígnalo en Colaboradores.'), true)}
       </div>
-      <TeamsSection draft={draft} set={set} damageCounts={damageCounts} />
+      <TeamBoard draft={draft} set={set} people={people} damageCounts={damageCounts} />
       {errors.length > 0 ? (
         <ul role="status" aria-live="polite" className="rounded-lg border border-error-border bg-error-bg px-4 py-3 text-sm text-error-text">
           {errors.map((m, i) => (
@@ -238,50 +212,6 @@ export const TeamStep = ({ draft, set, people, line, damageCounts }) => {
           ))}
         </ul>
       ) : null}
-      <fieldset className="flex flex-col gap-2">
-        <legend className="mb-1 text-sm font-medium text-ink">
-          {tx('Técnicos')} <span className="text-xs font-normal text-ink-muted">({draft.technicianIds.length})</span>
-        </legend>
-        <input
-          type="search"
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-          aria-label={tx('Buscar técnico')}
-          placeholder={tx('Buscar técnico')}
-          className={INPUT}
-        />
-        <ul className="max-h-56 overflow-y-auto rounded-lg border border-line-subtle">
-          {technicians.length === 0 ? <li className="p-3 text-sm text-ink-muted">{tx('Sin técnicos que coincidan.')}</li> : null}
-          {technicians.map((p) => {
-            const selected = draft.technicianIds.includes(p.id);
-            return (
-              <li key={p.id} className="flex flex-wrap items-center border-b border-line-subtle last:border-0 sm:flex-nowrap sm:pr-3">
-                <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 px-3 py-2 text-sm text-ink hover:bg-surface-card/50">
-                  <input type="checkbox" checked={selected} onChange={() => toggle(p.id)} />
-                  {p.isTechnician ? p.name : `${p.name} ${tx('(no es técnico)')}`}
-                </label>
-                {selected && teams.length > 0 ? (
-                  <div className="w-full px-3 pb-2 sm:w-48 sm:shrink-0 sm:p-0">
-                    <select
-                      value={draft.technicianTeams?.[p.id] ?? ''}
-                      onChange={(e) => setTeam(p.id, e.target.value)}
-                      aria-label={tx('Equipo de {{nombre}}', { nombre: p.name })}
-                      className={INPUT}
-                    >
-                      <option value="">{tx('Sin equipo')}</option>
-                      {teams.map((t) => (
-                        <option key={t.key} value={t.key}>
-                          {t.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                ) : null}
-              </li>
-            );
-          })}
-        </ul>
-      </fieldset>
     </div>
   );
 };

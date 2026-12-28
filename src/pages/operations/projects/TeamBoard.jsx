@@ -1,0 +1,130 @@
+import React, { useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { tx } from '@/i18n/tx';
+import { BTN_SECONDARY } from '@/lib/classes';
+import { newTeamKey, nextTeamName } from './projectWizardLogic';
+import TeamCard from './TeamCard';
+import TechnicianPool from './TechnicianPool';
+import { teamColor } from './teamColors';
+
+/**
+ * Técnicos que se pueden poner en un equipo: los que son técnicos y, aunque ya no lo sean, los que están en el proyecto.
+ * Un id guardado que no viene en `people` (colaborador inactivo) se lista con un nombre genérico.
+ */
+const buildRoster = (people, technicianIds) => {
+  const selected = new Set(technicianIds);
+  const known = new Set(people.map((p) => p.id));
+  const listed = people
+    .filter((p) => p.isTechnician || selected.has(p.id))
+    .map((p) => ({ id: p.id, name: p.name, label: p.isTechnician ? p.name : `${p.name} ${tx('(no es técnico)')}` }));
+  const missing = technicianIds
+    .filter((id) => !known.has(id))
+    .map((id) => ({ id, name: tx('Colaborador inactivo'), label: tx('Colaborador inactivo') }));
+  return [...listed, ...missing];
+};
+
+const unassignedNote = (n) =>
+  n === 1
+    ? tx('1 técnico del proyecto sin equipo · Arrastra cada nombre a su equipo')
+    : tx('{{n}} técnicos del proyecto sin equipo · Arrastra cada nombre a su equipo', { n });
+
+/**
+ * Paso 4, equipos y técnicos en dos paneles: a la izquierda los equipos (tarjetas donde se suelta el nombre de un técnico),
+ * a la derecha los técnicos (arrastrables, con «Mover a ▾» como alternativa). Estar en el proyecto = estar en un equipo:
+ * asignar pone al técnico en `technicianIds` y su equipo en `technicianTeams`; quitarlo lo saca de ambos.
+ * `damageCounts` (id de equipo → daños, leído de la base) bloquea «Quitar» en esos equipos.
+ */
+const TeamBoard = ({ draft, set, people, damageCounts = {} }) => {
+  useTranslation();
+  const [announcement, setAnnouncement] = useState('');
+  const addRef = useRef(null);
+  const teams = draft.teams ?? [];
+  const assigned = draft.technicianTeams ?? {};
+  const roster = useMemo(() => buildRoster(people, draft.technicianIds), [people, draft.technicianIds]);
+  const labeled = teams.map((t, i) => ({ key: t.key, label: (t.name ?? '').trim() ? t.name : tx('Nombre del equipo {{n}}', { n: i + 1 }), color: teamColor(i) }));
+  const teamOf = (id) => (teams.some((t) => t.key === assigned[id]) ? assigned[id] : null);
+  const unassigned = draft.technicianIds.filter((id) => !teamOf(id)).length;
+
+  const assign = (id, teamKey) => {
+    const person = roster.find((p) => p.id === id);
+    const team = labeled.find((t) => t.key === teamKey);
+    if (!person || !team) return;
+    if (draft.technicianIds.includes(id) && assigned[id] === teamKey) return;
+    set((prev) => ({
+      technicianIds: prev.technicianIds.includes(id) ? prev.technicianIds : [...prev.technicianIds, id],
+      technicianTeams: { ...(prev.technicianTeams ?? {}), [id]: teamKey },
+    }));
+    setAnnouncement(tx('{{nombre}} agregado a {{equipo}}', { nombre: person.name, equipo: team.label }));
+  };
+  const unassign = (id) =>
+    set((prev) => {
+      const { [id]: _released, ...rest } = prev.technicianTeams ?? {};
+      return { technicianIds: prev.technicianIds.filter((t) => t !== id), technicianTeams: rest };
+    });
+  const move = (id, teamKey) => (teamKey ? assign(id, teamKey) : unassign(id));
+
+  const add = () =>
+    // Se calcula sobre el borrador más reciente para que un doble clic no repita clave ni nombre.
+    set((prev) => {
+      const current = prev.teams ?? [];
+      const team = { key: newTeamKey(current), name: nextTeamName(current) };
+      const next = [...current, team];
+      const map = { ...(prev.technicianTeams ?? {}) };
+      // Un proyecto sin equipos con técnicos: el primer equipo los recibe.
+      if (next.length === 1) prev.technicianIds.forEach((id) => (map[id] = map[id] ?? team.key));
+      return { teams: next, technicianTeams: map };
+    });
+  const rename = (key, name) => set((prev) => ({ teams: (prev.teams ?? []).map((t) => (t.key === key ? { ...t, name } : t)) }));
+  const remove = (key) => {
+    set((prev) => ({
+      teams: (prev.teams ?? []).filter((t) => t.key !== key),
+      technicianTeams: Object.fromEntries(Object.entries(prev.technicianTeams ?? {}).map(([id, k]) => [id, k === key ? null : k])),
+    }));
+    // El botón quitado desaparece: el foco pasa a «+ Nuevo equipo» para no perderse.
+    addRef.current?.focus();
+  };
+
+  const total = draft.technicianIds.length - unassigned;
+  return (
+    <div className="flex flex-col gap-3">
+      <p role="status" aria-live="polite" className="sr-only">
+        {announcement}
+      </p>
+      {unassigned > 0 ? (
+        <p className="rounded-lg border border-status-alert/40 bg-status-alert/10 px-3 py-2 text-sm text-status-alert">{unassignedNote(unassigned)}</p>
+      ) : null}
+      <div className="grid gap-4 lg:grid-cols-2">
+        <section aria-labelledby="wz-teams-title" className="flex flex-col gap-3 rounded-lg border border-line-subtle p-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 id="wz-teams-title" className="text-sm font-semibold text-ink">
+              {tx('Equipos ({{n}})', { n: teams.length })}
+            </h3>
+            <button ref={addRef} type="button" onClick={add} className={BTN_SECONDARY}>
+              {tx('+ Nuevo equipo')}
+            </button>
+          </div>
+          <div className="flex flex-col gap-3">
+            {teams.map((t, i) => (
+              <TeamCard
+                key={t.key}
+                team={t}
+                index={i}
+                label={labeled[i].label}
+                members={roster.filter((p) => draft.technicianIds.includes(p.id) && assigned[p.id] === t.key)}
+                damages={(t.id && damageCounts[t.id]) || 0}
+                onAssign={assign}
+                onUnassign={unassign}
+                onRename={rename}
+                onRemove={remove}
+              />
+            ))}
+          </div>
+          <p className="text-xs text-ink-muted">{total === 1 ? tx('1 técnico asignado') : tx('{{n}} técnicos asignados', { n: total })}</p>
+        </section>
+        <TechnicianPool roster={roster} teams={labeled} assignedIds={draft.technicianIds} teamOf={teamOf} onMove={move} />
+      </div>
+    </div>
+  );
+};
+
+export default TeamBoard;
