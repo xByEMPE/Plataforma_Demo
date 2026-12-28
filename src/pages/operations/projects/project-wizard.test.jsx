@@ -58,8 +58,8 @@ const card = (name) => screen.getByRole('group', { name });
 const pool = () => screen.getByRole('region', { name: /^Técnicos \(/ });
 // «Mover a ▾»: asigna al técnico a un equipo (o lo quita del proyecto con «Quitar del proyecto»).
 const assignTo = (person, option) => {
-  fireEvent.click(screen.getByRole('button', { name: `Mover a ${person}` }));
-  fireEvent.click(screen.getByRole('menuitem', { name: option }));
+  const select = screen.getByRole('combobox', { name: `Mover a ${person}` });
+  fireEvent.change(select, { target: { value: within(select).getByRole('option', { name: option }).value } });
 };
 const rename = (label, n, value) => {
   fireEvent.click(screen.getByRole('button', { name: `Editar ${label}` }));
@@ -546,9 +546,9 @@ describe('ProjectWizardPage', () => {
       goToTeam();
       expect(within(card('Equipo demo')).getByText('Daniel Cruz')).toBeInTheDocument();
       expect(card('Equipo norte')).toBeInTheDocument();
-      fireEvent.click(screen.getByRole('button', { name: 'Mover a Sofía Ramos' }));
-      expect(screen.getAllByRole('menuitem').map((o) => o.textContent)).toEqual(['Equipo demo', 'Equipo norte']);
-      fireEvent.click(screen.getByRole('menuitem', { name: 'Equipo demo' }));
+      const sofia = screen.getByRole('combobox', { name: 'Mover a Sofía Ramos' });
+      expect(within(sofia).getAllByRole('option').map((o) => o.textContent)).toEqual(['Mover a', 'Equipo demo', 'Equipo norte']);
+      assignTo('Sofía Ramos', 'Equipo demo');
       // Equipo norte sin técnicos bloquea; Daniel pasa a Equipo norte y Sofía se queda en Equipo demo.
       assignTo('Daniel Cruz', 'Equipo norte');
       fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));

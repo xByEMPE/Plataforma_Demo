@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { tx } from '@/i18n/tx';
 import { BTN_SECONDARY, INPUT } from '@/lib/classes';
 import { cn } from '@/lib/utils';
-import { droppedId, startDrag, teamColor } from './teamColors';
+import { droppedId, isTechnicianDrag, startDrag, teamColor } from './teamColors';
 
 const damagesNote = (n) =>
   n === 1 ? tx('Tiene 1 daño asignado; no se puede quitar todavía.') : tx('Tiene {{n}} daños asignados; no se puede quitar todavía.', { n });
@@ -39,6 +39,7 @@ const TeamCard = ({ team, index, label, members, damages, onAssign, onUnassign, 
       aria-label={label}
       data-over={over ? 'true' : undefined}
       onDragOver={(e) => {
+        if (!isTechnicianDrag(e)) return;
         e.preventDefault();
         setOver(true);
       }}
@@ -60,7 +61,7 @@ const TeamCard = ({ team, index, label, members, damages, onAssign, onUnassign, 
             className={cn(INPUT, 'min-w-0 flex-1')}
           />
         ) : (
-          <span className="min-w-0 flex-1 truncate text-sm font-semibold text-ink">{label}</span>
+          <span title={label} className="line-clamp-2 min-w-0 flex-1 break-words text-sm font-semibold text-ink">{label}</span>
         )}
         <span className={cn('shrink-0 rounded-full border px-2 py-0.5 text-xs font-medium', teamColor(index))}>{countLabel(members.length)}</span>
       </div>

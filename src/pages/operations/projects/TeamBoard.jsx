@@ -70,8 +70,8 @@ const TeamBoard = ({ draft, set, people, damageCounts = {} }) => {
       const team = { key: newTeamKey(current), name: nextTeamName(current) };
       const next = [...current, team];
       const map = { ...(prev.technicianTeams ?? {}) };
-      // Un proyecto sin equipos con técnicos: el primer equipo los recibe.
-      if (next.length === 1) prev.technicianIds.forEach((id) => (map[id] = map[id] ?? team.key));
+      // Sin equipos todo equipo guardado es obsoleto: el primer equipo recibe a los técnicos del proyecto.
+      if (current.length === 0) prev.technicianIds.forEach((id) => (map[id] = team.key));
       return { teams: next, technicianTeams: map };
     });
   const rename = (key, name) => set((prev) => ({ teams: (prev.teams ?? []).map((t) => (t.key === key ? { ...t, name } : t)) }));
