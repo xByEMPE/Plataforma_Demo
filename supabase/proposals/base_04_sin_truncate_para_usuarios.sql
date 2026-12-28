@@ -162,6 +162,39 @@ COMMIT;
 
 -- Reversa (NO recomendada: devuelve a los usuarios la posibilidad de vaciar tablas saltando la RLS). Solo Docker:
 -- ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT TRUNCATE, REFERENCES, TRIGGER, MAINTAIN ON TABLES TO anon, authenticated;
--- y, tabla por tabla, solo las que lo tenían antes (lista en
--- .superpowers/sdd/2026-12-24-informe-reparacion-pro002/base04-report.md):
--- GRANT TRUNCATE, REFERENCES, TRIGGER, MAINTAIN ON public.<tabla> TO authenticated;   -- (y anon en las 11 que lo tenían)
+-- y, relación por relación, solo las que lo tenían antes (listas completas, tomadas de la foto previa):
+-- GRANT TRUNCATE, REFERENCES, TRIGGER, MAINTAIN ON public.<x> TO authenticated;   -- para (A) y (B); (C) además a anon.
+-- (A) 39 tablas:
+--   access_methods, brands, collaborator_technician_roles, company_roles, departments, material_brands, material_fabric_weights,
+--   material_roles, material_usage_merge_log, project_members, project_role_event_members, repair_blade_photos, repair_damage_photos,
+--   repair_damage_sections, repair_damage_type_aliases, repair_damage_types, repair_damages, repair_locations, repair_material_usage,
+--   repair_material_usage_lots, repair_parameters, repair_photo_types, repair_photos, repair_process_material_roles, repair_process_parameters,
+--   repair_process_run_material_lots, repair_process_run_materials, repair_process_run_measurements, repair_process_run_sides,
+--   repair_process_runs, repair_processes, technician_roles, turbine_section_aliases, turbine_stitched_images, user_modules,
+--   wind_turbine_blade_legacy_refs, wind_turbine_blades, wtgm_missing_fields, wtgm_photos
+-- (B) 22 vistas:
+--   collaborator_training_status, controlled_document_revisions, corrective_action_status, daily_report_segments_effective,
+--   daily_report_time_totals_effective, equipment_condition, equipment_piece_location, equipment_status, hse_asset_inventory,
+--   kpi_monthly_results, material_stock, material_weekly_control, nonconformity_status, project_activation_checklist,
+--   project_closing_checklist, sst_calendar_compliance, team_material_balance, team_pending_returns, technician_material_balance,
+--   training_plan_item_status, vehicle_status, weekly_report_status
+-- (C) 11 tablas, a authenticated Y a anon:
+--   collaborators, company_contacts, components, job_positions, manufacturer_models, manufacturers, materials, projects_backoffice, services,
+--   vehicles, wind_farm_clients
+-- (D) 96 tablas que solo tenían MAINTAIN: GRANT MAINTAIN ON public.<x> TO authenticated;
+--   app_modules, business_parameters, client_access_requirements, client_platforms, collaborator_consents, collaborator_documents,
+--   collaborator_health, collaborator_identity, collaborator_trainings, controlled_document_versions, controlled_documents,
+--   corrective_action_files, corrective_action_reschedules, corrective_actions, courses, customer_complaints, daily_report_adjustments,
+--   daily_report_crew, daily_report_milestones, daily_report_segments, daily_report_time_totals, daily_reports, damage_day_progress,
+--   disciplinary_notices, document_types, equipment, equipment_assignments, equipment_checks, equipment_types, facilities,
+--   hour_adjustment_reasons, inventory_adjustment_items, inventory_adjustment_reasons, inventory_adjustments, kpi_definitions,
+--   kpi_monthly_reports, kpi_monthly_snapshots, kpi_report_signoffs, leave_request_approvals, leave_requests, leave_types, material_groups,
+--   measurement_units, module_actions, mx_states, nonconformities, nonconformity_causes, nonconformity_origins, odoo_requisitions,
+--   operating_zones, personnel_replacements, photos, planning_drafts, planning_versions, process_form_fields, process_runs,
+--   project_non_working_days, repair_damage_families, repair_damage_signoffs, repair_material_consumptions, report_signatures,
+--   role_assignments, role_keys, role_permissions, safety_incident_injuries, safety_incident_people, safety_incidents, service_profiles,
+--   service_ratings, service_report_observations, service_report_versions, service_reports, sgi_processes, sst_activity_types,
+--   sst_calendar_events, staffing_request_hires, staffing_requests, stored_files, team_material_movement_items, team_material_movement_pieces,
+--   team_material_movements, team_weekly_notes, training_plan_items, training_plans, uniform_deliveries, uniform_items, user_roles,
+--   vacation_entitlements, vehicle_assignments, vehicle_documents, vehicle_insurance_policies, vehicle_models, vehicle_services,
+--   warehouse_receipt_items, warehouse_receipts, weekly_report_signoffs
