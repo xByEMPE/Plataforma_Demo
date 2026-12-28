@@ -427,7 +427,7 @@ describe('createProject con equipos', () => {
 
   it('un error al crear equipos se propaga con su mensaje, no guarda técnicos y borra el proyecto', async () => {
     state.responses.projects_backoffice = (call) =>
-      opsOf(call, 'delete').length ? { data: null, error: null } : { data: { id: 'new-id' }, error: null };
+      opsOf(call, 'delete').length ? { data: [{ id: 'new-id' }], error: null } : { data: { id: 'new-id' }, error: null };
     state.responses.project_teams = { data: null, error: { message: 'new row violates row-level security' } };
     await expect(repo.createProject(draft)).rejects.toThrow(/row-level security/);
     expect(callsOf('project_technicians')).toHaveLength(0);
@@ -459,9 +459,19 @@ describe('createProject', () => {
     ]);
   });
 
+  it('si el rollback no borra el proyecto, el error lo dice', async () => {
+    state.responses.projects_backoffice = (call) =>
+      opsOf(call, 'delete').length ? { data: [], error: null } : { data: { id: 'new-id' }, error: null };
+    state.responses.project_technicians = { data: null, error: { message: 'violates foreign key' } };
+    await expect(repo.createProject(draft)).rejects.toThrow(/violates foreign key \(además no se pudo deshacer el proyecto/);
+    state.responses.projects_backoffice = (call) =>
+      opsOf(call, 'delete').length ? { data: null, error: { message: 'rls' } } : { data: { id: 'new-id' }, error: null };
+    await expect(repo.createProject(draft)).rejects.toThrow(/además no se pudo deshacer el proyecto: rls/);
+  });
+
   it('si fallan los técnicos, borra el proyecto recién creado y propaga el error', async () => {
     state.responses.projects_backoffice = (call) =>
-      opsOf(call, 'delete').length ? { data: null, error: null } : { data: { id: 'new-id' }, error: null };
+      opsOf(call, 'delete').length ? { data: [{ id: 'new-id' }], error: null } : { data: { id: 'new-id' }, error: null };
     state.responses.project_technicians = { data: null, error: { message: 'violates foreign key' } };
     await expect(repo.createProject(draft)).rejects.toThrow(/foreign key/);
     const deletes = callsOf('projects_backoffice').filter((c) => opsOf(c, 'delete').length);
@@ -536,6 +546,15 @@ describe('getProjectDraft', () => {
     const teamsCall = callsOf('project_teams')[0];
     expect(opsOf(teamsCall, 'eq')).toEqual([['eq', 'project_id', ID], ['eq', 'is_active', true]]);
     expect(opsOf(teamsCall, 'order')[0][1]).toBe('sort_order');
+  });
+
+  it('un técnico apuntando a un equipo que no está activo queda sin equipo', async () => {
+    state.responses.projects_backoffice = {
+      data: { id: ID, code: 'X', status: 'programado', technicians: [{ collaborator_id: 't1', is_active: true, team_id: 'viejo' }, { collaborator_id: 't2', is_active: true, team_id: 'team-1' }] },
+      error: null,
+    };
+    state.responses.project_teams = { data: [{ id: 'team-1', name: 'A' }], error: null };
+    expect((await repo.getProjectDraft(ID)).technicianTeams).toEqual({ t1: null, t2: 'team-1' });
   });
 
   it('conserva el texto original de turbines_planned aunque no sea un número', async () => {
@@ -868,6 +887,40 @@ describe('updateProject', () => {
       await repo.updateProject(ID, { ...draft, teams: sameTeams, technicianTeams: { b: 'team-1', c: 'team-2' } });
       expect(teamWrites()).toHaveLength(0);
       expect(callsOf('project_technicians').filter((c) => opsOf(c, 'update').length || opsOf(c, 'insert').length)).toHaveLength(0);
+    });
+
+    it('un equipo nuevo va después del mayor sort_order existente (equipos viejos con 99)', async () => {
+      setup([{ id: 'team-1', name: 'Equipo 1', sort_order: 99 }]);
+      await repo.updateProject(ID, { ...draft, teams: [sameTeams[0], { key: 'new-1', name: 'Equipo 2' }, { key: 'new-2', name: 'Equipo 3' }], technicianTeams: {} });
+      const ins = teamWrites().map((c) => opsOf(c, 'insert')[0][1].sort_order);
+      expect(ins).toEqual([100, 101]);
+      expect(teamWrites()).toHaveLength(2);
+    });
+
+    it('quitar uno del medio y agregar otro no empata sort_order ni reescribe los existentes', async () => {
+      setup([{ id: 'team-1', name: 'A', sort_order: 1 }, { id: 'team-2', name: 'B', sort_order: 2 }, { id: 'team-3', name: 'C', sort_order: 3 }]);
+      await repo.updateProject(ID, {
+        ...draft,
+        teams: [{ key: 'team-1', id: 'team-1', name: 'A' }, { key: 'team-3', id: 'team-3', name: 'C' }, { key: 'new-1', name: 'D' }],
+        technicianTeams: {},
+      });
+      const writes = teamWrites();
+      const insert = writes.find((c) => opsOf(c, 'insert').length);
+      expect(opsOf(insert, 'insert')[0][1].sort_order).toBe(4);
+      expect(writes.filter((c) => opsOf(c, 'update').some((o) => 'sort_order' in o[1]))).toHaveLength(0);
+    });
+
+    it('intercambiar dos equipos reescribe sort_order en ambos', async () => {
+      setup();
+      await repo.updateProject(ID, { ...draft, teams: [sameTeams[1], sameTeams[0]], technicianTeams: {} });
+      const patches = teamWrites().map((c) => [opsOf(c, 'eq')[0][2], opsOf(c, 'update')[0][1]]);
+      expect(patches).toEqual([['team-2', { sort_order: 1 }], ['team-1', { sort_order: 2 }]]);
+    });
+
+    it('lee los equipos con created_at como desempate', async () => {
+      setup();
+      await repo.updateProject(ID, { ...draft, teams: sameTeams, technicianTeams: {} });
+      expect(opsOf(callsOf('project_teams')[0], 'order').map((o) => o[1])).toEqual(['sort_order', 'created_at']);
     });
 
     it('un error al crear equipos se propaga y no guarda técnicos', async () => {

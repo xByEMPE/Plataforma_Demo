@@ -159,9 +159,12 @@ const syncTechnicians = async (projectId, wanted, teams = {}, droppedTeams = new
  */
 const syncTeams = async (projectId, teams) => {
   const { data } = unwrap(
-    await supabase.from('project_teams').select('id, name, sort_order').eq('project_id', projectId).eq('is_active', true).order('sort_order'),
+    await supabase.from('project_teams').select('id, name, sort_order').eq('project_id', projectId).eq('is_active', true).order('sort_order').order('created_at'),
   );
   const current = new Map((data ?? []).map((t) => [t.id, t]));
+  // Los nuevos van después del mayor orden existente (puede haber equipos viejos con 99), nunca por su posición.
+  const maxSort = Math.max(0, ...(data ?? []).map((t) => t.sort_order ?? 0));
+  let added = 0;
   const msg = 'No se pudo guardar los equipos';
   const ids = new Map();
   const kept = teams.filter((t) => t.id && current.has(t.id));
@@ -171,8 +174,11 @@ const syncTeams = async (projectId, teams) => {
     const name = String(team.name ?? '').trim();
     const sortOrder = index + 1;
     if (!team.id || !current.has(team.id)) {
+      added += 1;
+      // Con un reordenamiento real se renumera todo por posición; si no, va tras el mayor existente.
+      const newOrder = reordered ? sortOrder : maxSort + added;
       const { data: created } = unwrap(
-        await supabase.from('project_teams').insert({ project_id: projectId, name, sort_order: sortOrder, is_active: true }).select('id').single(),
+        await supabase.from('project_teams').insert({ project_id: projectId, name, sort_order: newOrder, is_active: true }).select('id').single(),
       );
       ids.set(team.key, created.id);
       continue;
@@ -189,8 +195,14 @@ const syncTeams = async (projectId, teams) => {
 };
 
 /** Traduce `technicianTeams` (colaborador → clave local o id) a ids de equipo; una clave desconocida queda sin equipo. */
-const teamsByTechnician = (technicianTeams, ids) =>
-  Object.fromEntries(Object.entries(technicianTeams ?? {}).map(([id, key]) => [id, key == null ? null : (ids?.get(key) ?? (ids ? null : key))]));
+const teamsByTechnician = (technicianTeams, ids) => {
+  const teamId = (key) => {
+    if (key == null) return null;
+    if (!ids) return key; // borrador sin `teams`: la clave ya es el id
+    return ids.get(key) ?? null;
+  };
+  return Object.fromEntries(Object.entries(technicianTeams ?? {}).map(([id, key]) => [id, teamId(key)]));
+};
 
 const joinPlace = (city, state) => [city, state].filter(Boolean).join(', ') || DASH;
 
@@ -443,7 +455,11 @@ const repository = {
         if (error) throw new Error(error.message || 'No se pudo asignar el equipo');
       }
     } catch (err) {
-      await supabase.from('projects_backoffice').delete().eq('id', projectId);
+      const { data: removed, error } = await supabase.from('projects_backoffice').delete().eq('id', projectId).select('id');
+      if (error || !removed?.length) {
+        const why = error?.message || 'no se borró ninguna fila';
+        throw new Error(`${err.message} (además no se pudo deshacer el proyecto: ${why})`);
+      }
       throw err;
     }
     return projectId;
@@ -460,8 +476,9 @@ const repository = {
     const turbines = data.turbines_planned_norm ?? data.turbines_involved;
     const activeTechnicians = (data.technicians ?? []).filter((t) => t?.is_active !== false && t?.collaborator_id);
     const { data: teamRows } = unwrap(
-      await supabase.from('project_teams').select('id, name').eq('project_id', id).eq('is_active', true).order('sort_order'),
+      await supabase.from('project_teams').select('id, name').eq('project_id', id).eq('is_active', true).order('sort_order').order('created_at'),
     );
+    const activeTeamIds = new Set((teamRows ?? []).map((t) => t.id));
     return {
       step: 'service',
       serviceId: data.service_id ?? '',
@@ -475,7 +492,7 @@ const repository = {
       technicianIds: activeTechnicians.map((t) => t.collaborator_id),
       // Equipos activos del proyecto (clave = id) y, por técnico activo, la clave de su equipo (null = sin equipo).
       teams: (teamRows ?? []).map((t) => ({ key: t.id, id: t.id, name: t.name ?? '' })),
-      technicianTeams: Object.fromEntries(activeTechnicians.map((t) => [t.collaborator_id, t.team_id ?? null])),
+      technicianTeams: Object.fromEntries(activeTechnicians.map((t) => [t.collaborator_id, activeTeamIds.has(t.team_id) ? t.team_id : null])),
       // Lo guardado, tal cual: el asistente lo conserva si no cambian servicio, parque o WTG.
       name: data.name ?? '',
       clientId: data.client_id ?? '',
@@ -538,7 +555,7 @@ const repository = {
   async listProjectTeams(projectId) {
     if (!UUID.test(String(projectId ?? ''))) return [];
     const { data } = unwrap(
-      await supabase.from('project_teams').select('id, name').eq('project_id', projectId).eq('is_active', true).order('sort_order'),
+      await supabase.from('project_teams').select('id, name').eq('project_id', projectId).eq('is_active', true).order('sort_order').order('created_at'),
     );
     return (data ?? []).map((t) => ({ id: t.id, name: t.name ?? DASH }));
   },
