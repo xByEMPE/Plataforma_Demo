@@ -217,6 +217,8 @@ export const getProjectDamagesRepository = () => ({
     const rows = await fetchIn('project_damage_photos', 'id, damage_id, storage_path, source, created_at', 'damage_id', damageIds,
       (q) => q.eq('is_active', true).order('created_at').order('id'));
     const out = {};
+    // Ojo: se descartan las filas cuya URL firmada falla, así que esta lista puede traer menos que las activas de la
+    // base; el tope de 10 lo decide el servidor (register_damage_photo), no este conteo.
     await Promise.all(rows.map(async (r) => {
       const { data } = await supabase.storage.from(BUCKET).createSignedUrl(r.storage_path, SIGNED_URL_SECONDS);
       if (!data?.signedUrl) return;

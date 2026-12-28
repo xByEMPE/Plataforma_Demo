@@ -324,6 +324,30 @@ describe('fotos con vista previa', () => {
     confirm.mockRestore();
   });
 
+  it('«Guardar» queda deshabilitado mientras se quita una foto', async () => {
+    let resolve;
+    mocks.repo.removePhoto.mockImplementation(() => new Promise((r) => { resolve = r; }));
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    renderDialog({ damage: DAMAGE, photos: PHOTOS });
+    expect(save()).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Quitar la foto 1 del daño' }));
+    await waitFor(() => expect(save()).toBeDisabled());
+    resolve();
+    await waitFor(() => expect(save()).toBeEnabled());
+    confirm.mockRestore();
+  });
+
+  it('«Quitar» de una foto subida se deshabilita mientras se guarda', async () => {
+    let resolve;
+    mocks.repo.updateDamage.mockImplementation(() => new Promise((r) => { resolve = r; }));
+    renderDialog({ damage: DAMAGE, photos: PHOTOS });
+    fireEvent.click(save());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Quitar la foto 1 del daño' })).toBeDisabled());
+    expect(screen.getByRole('button', { name: 'Quitar la foto 2 del daño' })).toBeDisabled();
+    resolve();
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
+
   it('si removePhoto falla muestra el error y la foto sigue', async () => {
     mocks.repo.removePhoto.mockRejectedValue(new Error('Sin permiso'));
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);

@@ -7,10 +7,12 @@ const WIZARD_STEPS_PALAS = Object.freeze([...WIZARD_STEPS, 'damages']);
 /**
  * Pasos del asistente según la línea del servicio: la línea Palas agrega el paso 5 «Daños» (se captura sobre el
  * proyecto ya guardado); las demás se quedan con los 4 de siempre.
+ * `damages: false` (quien no gestiona daños) deja los 4 pasos aun en Palas.
  * @param {string|undefined} line
+ * @param {{ damages?: boolean }} [options]
  * @returns {readonly string[]}
  */
-export const wizardSteps = (line) => (line === 'Palas' ? WIZARD_STEPS_PALAS : WIZARD_STEPS);
+export const wizardSteps = (line, { damages = true } = {}) => (line === 'Palas' && damages ? WIZARD_STEPS_PALAS : WIZARD_STEPS);
 
 /** Borrador inicial del asistente (se guarda tal cual en el equipo). */
 export const INITIAL_DRAFT = Object.freeze({

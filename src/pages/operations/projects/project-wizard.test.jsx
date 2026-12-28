@@ -15,9 +15,12 @@ const mocks = vi.hoisted(() => ({
   },
   // Pantalla de daños del paso 5 (la misma de la pestaña «Daños»).
   damages: { getPermissions: vi.fn(), listDamages: vi.fn(), getCatalogs: vi.fn(), listPhotos: vi.fn() },
+  // Rol fino de quien edita (el paso 5 solo es de planner_palas y coord_palas).
+  perm: { realRoleKey: 'planner_palas' },
 }));
 vi.mock('@/data/repositories/projectsRepository', () => ({ getProjectsRepository: () => mocks.repo }));
 vi.mock('@/data/repositories/projectDamagesRepository', () => ({ getProjectDamagesRepository: () => mocks.damages }));
+vi.mock('@/contexts/PermissionsContext', () => ({ useOptionalPermissions: () => mocks.perm }));
 // nextProjectCode real, espiado: en edición nunca se recalcula el código.
 vi.mock('@/data/repositories/projectCode', async (importOriginal) => {
   const actual = await importOriginal();
@@ -116,6 +119,7 @@ beforeEach(() => {
   mocks.damages.listDamages.mockResolvedValue([]);
   mocks.damages.getCatalogs.mockResolvedValue({ teams: [], turbines: [], locations: [], families: [], types: [], aliases: [] });
   mocks.damages.listPhotos.mockResolvedValue({});
+  mocks.perm.realRoleKey = 'planner_palas';
   vi.mocked(nextProjectCode).mockClear();
 });
 afterEach(() => localStorage.clear());
@@ -1164,7 +1168,7 @@ describe('ProjectWizardPage', () => {
       fireEvent.click(screen.getByRole('button', { name: '5. Daños' }));
       expect(screen.getByText('Guarda los cambios para capturar daños')).toHaveAttribute('role', 'status');
       expect(screen.getByLabelText('Parque')).toHaveValue('f2');
-      expect(mocks.damages.listDamages).not.toHaveBeenCalled();
+      expect(screen.queryByText('Sin daños en este proyecto')).toBeNull();
       // Al moverse a otro paso el aviso se va.
       next();
       expect(screen.queryByText('Guarda los cambios para capturar daños')).toBeNull();
@@ -1211,6 +1215,63 @@ describe('ProjectWizardPage', () => {
       expect(mocks.damages.listDamages).not.toHaveBeenCalled();
     });
 
+    it('comercial en un proyecto de Palas: 4 tarjetas, «Enviar a planeación» principal y sin botón secundario', async () => {
+      mocks.perm.realRoleKey = 'commercial';
+      renderAt('/operaciones/proyectos/nuevo');
+      await fillAll();
+      expect(cards()).toHaveLength(4);
+      expect(screen.queryByRole('button', { name: '5. Daños' })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Enviar a planeación' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Guardar y seguir con daños' })).toBeNull();
+    });
+
+    it('comercial en edición no consulta daños ni ofrece el paso 5', async () => {
+      mocks.perm.realRoleKey = 'planner_mtto';
+      renderAt(`/operaciones/proyectos/${PID}/editar`);
+      await screen.findByLabelText('Servicio');
+      expect(cards()).toHaveLength(4);
+      expect(mocks.damages.listDamages).not.toHaveBeenCalled();
+      expect(mocks.damages.getPermissions).not.toHaveBeenCalled();
+    });
+
+    it('coord_palas y planner_palas conservan los 5 pasos', async () => {
+      mocks.perm.realRoleKey = 'coord_palas';
+      renderAt('/operaciones/proyectos/nuevo');
+      await waitReady();
+      choose('Servicio', 's-rep');
+      expect(cards()).toHaveLength(5);
+    });
+
+    it('edición: si la base dice que no gestiona los daños del proyecto, se quita el paso 5', async () => {
+      mocks.damages.getPermissions.mockResolvedValue({ canManage: false, canRead: true });
+      renderAt(`/operaciones/proyectos/${PID}/editar`);
+      await screen.findByLabelText('Servicio');
+      await waitFor(() => expect(cards()).toHaveLength(4));
+      expect(mocks.damages.getPermissions).toHaveBeenCalledWith(PID);
+    });
+
+    it('edición: la tarjeta 5 muestra «{n} daños» antes de abrir el paso (una sola lectura)', async () => {
+      mocks.damages.listDamages.mockResolvedValue([DAMAGE, { ...DAMAGE, id: 'd2', repairNumber: 2 }]);
+      renderAt(`/operaciones/proyectos/${PID}/editar`);
+      await screen.findByLabelText('Servicio');
+      await waitFor(() => expect(cards()[4]).toHaveTextContent('2 daños'));
+      expect(mocks.damages.listDamages).toHaveBeenCalledTimes(1);
+      expect(mocks.damages.listDamages).toHaveBeenCalledWith(PID);
+    });
+
+    it('edición: sin daños la tarjeta 5 dice «Sin daños»; si la lectura falla queda «Sin capturar»', async () => {
+      const first = renderAt(`/operaciones/proyectos/${PID}/editar`);
+      await screen.findByLabelText('Servicio');
+      await waitFor(() => expect(cards()[4]).toHaveTextContent('Sin daños'));
+      first.unmount();
+      localStorage.clear();
+      mocks.damages.listDamages.mockRejectedValue(new Error('sin red'));
+      renderAt(`/operaciones/proyectos/${PID}/editar`);
+      await screen.findByLabelText('Servicio');
+      await waitFor(() => expect(mocks.damages.listDamages).toHaveBeenCalledTimes(2));
+      expect(cards()[4]).toHaveTextContent('Sin capturar');
+    });
+
     it('recargar con cambios sin guardar recuperados no abre el paso 5 con datos viejos (queda en el paso 4)', async () => {
       const { status: _s, code: _c, ...base } = SAVED;
       localStorage.setItem(
@@ -1220,7 +1281,7 @@ describe('ProjectWizardPage', () => {
       renderAt(`/operaciones/proyectos/${PID}/editar?paso=danos`);
       expect(await screen.findByLabelText('Supervisor')).toBeInTheDocument();
       expect(screen.getByText('Se recuperaron tus cambios sin guardar.')).toBeInTheDocument();
-      expect(mocks.damages.listDamages).not.toHaveBeenCalled();
+      expect(screen.queryByText('Sin daños en este proyecto')).toBeNull();
     });
   });
 

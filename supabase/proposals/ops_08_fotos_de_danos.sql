@@ -58,12 +58,16 @@ CREATE OR REPLACE FUNCTION public.remove_damage_photo(p_photo uuid)
 AS $$
 DECLARE
   v public.project_damage_photos;
+  v_archived boolean;
 BEGIN
   SELECT * INTO v FROM public.project_damage_photos ph WHERE ph.id = p_photo FOR UPDATE;
+  SELECT d.is_archived INTO v_archived FROM public.repair_damages d WHERE d.id = v.damage_id;
   -- el permiso va antes de decir nada: foto inexistente y foto ajena dan el mismo error
   IF NOT FOUND OR NOT private.can_manage_project_damages(v.project_id) THEN
     RAISE EXCEPTION 'Sin permiso para gestionar los daños de este proyecto' USING ERRCODE = '42501';
   END IF;
+  -- un daño ya quitado (archivado) no admite cambios en sus fotos
+  IF v_archived THEN RAISE EXCEPTION 'El daño ya se quitó' USING ERRCODE = 'P0001'; END IF;
   IF v.is_active THEN
     UPDATE public.project_damage_photos ph SET is_active = false WHERE ph.id = v.id;
   END IF;

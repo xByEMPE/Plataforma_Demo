@@ -14,6 +14,7 @@
 -- R3 supervisor, técnico, cliente → 42501; foto de un proyecto que no se ve y foto inexistente → 42501 (mismo mensaje); nada cambia.
 -- R4 tope: con 10 fotos activas la 11.ª → «Máximo 10 fotos por daño» (no deja fila); reintentar una ruta ya activa sigue
 --     siendo idempotente; reactivar una inactiva con 10 activas también se rechaza; tras quitar una entra la 11.ª.
+-- R5 daño quitado (archivado): quitar su foto → P0001 «El daño ya se quitó»; sin permiso sigue dando 42501 primero.
 
 BEGIN;
 
@@ -172,6 +173,15 @@ BEGIN
   ASSERT v_err = 'P0001 Máximo 10 fotos por daño', format('R4 reactivar la quitada con 10 activas: %s', coalesce(v_err, 'sin error'));
   ASSERT (SELECT NOT is_active FROM public.project_damage_photos WHERE id = v_id), 'R4 se reactivó una foto con 10 activas';
   RAISE NOTICE 'R4 ok: tope de 10 por daño, reintento idempotente, reactivar rechazado con 10, la 11.ª entra tras quitar una';
+
+  -- R5 daño quitado (archivado): quitar su foto → P0001; el 42501 sigue primero para quien no gestiona
+  UPDATE public.repair_damages SET is_archived = true WHERE id = d1;
+  v_err := pg_temp.error_de(u_plan, format('SELECT public.remove_damage_photo(%L)', ph[3]));
+  ASSERT v_err = 'P0001 El daño ya se quitó', format('R5 foto de un daño quitado: %s', coalesce(v_err, 'sin error'));
+  ASSERT (SELECT is_active FROM public.project_damage_photos WHERE id = ph[3]), 'R5 se desactivó la foto de un daño quitado';
+  v_err := pg_temp.error_de(u_sup, format('SELECT public.remove_damage_photo(%L)', ph[3]));
+  ASSERT v_err LIKE '42501 %', format('R5 sin permiso debe dar 42501 antes: %s', coalesce(v_err, 'sin error'));
+  RAISE NOTICE 'R5 ok: foto de un daño quitado → P0001';
 END $$;
 
 ROLLBACK;

@@ -138,7 +138,7 @@ const DamageFormDialog = ({ projectId, catalogs, damage = null, photos = [], onC
   );
   const errors = validate(form);
   const complete = Boolean(form.turbineId && form.bladePosition && locationId && form.damageTypeId && form.severity);
-  const canSave = complete && Object.keys(errors).length === 0 && !saving && failed === null;
+  const canSave = complete && Object.keys(errors).length === 0 && !saving && removingId === null && failed === null;
 
   const changeTurbine = (turbineId) => {
     const patch = { turbineId };
@@ -381,7 +381,7 @@ const DamageFormDialog = ({ projectId, catalogs, damage = null, photos = [], onC
                       type="button"
                       className={BTN_SECONDARY}
                       aria-label={tx('Quitar la foto {{n}} del daño', { n: i + 1 })}
-                      disabled={removingId !== null}
+                      disabled={removingId !== null || saving}
                       onClick={() => removeExisting(p)}
                     >
                       {tx('Quitar')}

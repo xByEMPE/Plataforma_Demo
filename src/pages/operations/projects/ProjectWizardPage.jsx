@@ -4,6 +4,8 @@ import { ArrowLeft, FolderKanban } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { tx } from '@/i18n/tx';
 import { getProjectsRepository } from '@/data/repositories/projectsRepository';
+import { getProjectDamagesRepository } from '@/data/repositories/projectDamagesRepository';
+import { useOptionalPermissions } from '@/contexts/PermissionsContext';
 import { isProjectLocked } from '@/data/repositories/projectLifecycle';
 import { nextProjectCode } from '@/data/repositories/projectCode';
 import { useAutosaveDraft } from '@/hooks/useAutosaveDraft';
@@ -23,6 +25,8 @@ import ProjectDamagesTab from './damages/ProjectDamagesTab';
 const STEP_LABELS = Object.freeze({ service: 'Servicio y línea', location: 'Ubicación', dates: 'Fechas y alcance', team: 'Equipo', damages: 'Daños' });
 // Valor de `?paso=` que abre el asistente de edición directo en el paso 5.
 const DAMAGES_PARAM = 'danos';
+// Roles que gestionan los daños del proyecto (el resto con projects:write no ve el paso 5).
+const DAMAGE_ROLES = Object.freeze(['planner_palas', 'coord_palas']);
 
 const WizardHeader = ({ title, subtitle, actions }) => (
   <div className="p-4 pb-0 sm:p-6 sm:pb-0 lg:p-8 lg:pb-0">
@@ -70,6 +74,8 @@ const WizardScreen = ({ storageKey, initialDraft, project, onSavedToDamages }) =
   // Daños del proyecto según la última carga del paso 5 (null = aún no se sabe) y el aviso de la tarjeta 5 bloqueada.
   const [damageCount, setDamageCount] = useState(null);
   const [damagesNotice, setDamagesNotice] = useState(false);
+  // false = la base dice que esta cuenta no gestiona los daños del proyecto (null = no se ha preguntado).
+  const [damagesAllowed, setDamagesAllowed] = useState(null);
   const year = new Date().getFullYear();
 
   const load = useCallback(() => {
@@ -107,8 +113,34 @@ const WizardScreen = ({ storageKey, initialDraft, project, onSavedToDamages }) =
   }, [draft.parkId]);
   const parkTurbines = turbines.parkId === draft.parkId ? turbines.list : [];
   const turbinesFailed = turbines.parkId === draft.parkId && Boolean(turbines.failed);
-  const steps = wizardSteps(service?.line);
+  // El paso 5 solo se ofrece a quien gestiona daños (planner y coordinador de palas); en edición la base lo confirma.
+  const roleKey = useOptionalPermissions()?.realRoleKey;
+  const mayCaptureDamages = DAMAGE_ROLES.includes(roleKey) && damagesAllowed !== false;
+  const steps = wizardSteps(service?.line, { damages: mayCaptureDamages });
   const offersDamages = steps.includes('damages');
+  const projectId = project?.id;
+  useEffect(() => {
+    if (!editing || !mayCaptureDamages || service?.line !== 'Palas') return undefined;
+    let cancelled = false;
+    const damagesRepo = getProjectDamagesRepository();
+    Promise.resolve(damagesRepo.getPermissions(projectId))
+      .then((p) => !cancelled && p?.canManage === false && setDamagesAllowed(false))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [editing, mayCaptureDamages, service?.line, projectId]);
+  // Antes de abrir el paso 5 la tarjeta ya dice cuántos daños hay (una lectura; si falla queda «Sin capturar»).
+  useEffect(() => {
+    if (!editing || !offersDamages) return undefined;
+    let cancelled = false;
+    Promise.resolve(getProjectDamagesRepository().listDamages(projectId))
+      .then((rows) => !cancelled && Array.isArray(rows) && setDamageCount((n) => n ?? rows.length))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [editing, offersDamages, projectId]);
   // El paso 5 trabaja sobre el proyecto guardado: solo en edición y si el borrador es igual al proyecto de la base.
   const baselineFingerprint = useMemo(() => draftFingerprint(initialDraft), [initialDraft]);
   const canOpenDamages = editing && offersDamages && draftFingerprint(draft) === baselineFingerprint;
