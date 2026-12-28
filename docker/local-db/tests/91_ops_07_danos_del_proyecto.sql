@@ -9,6 +9,7 @@
 -- Datos propios: un proyecto de palas en el parque SEDENA (cliente ACCIONA) con los equipos A y B; el reparador entra al
 -- equipo A. Como otro proyecto (otro parque, otro equipo) se usa PE-0001-26 (DOLORES).
 -- T1  my_damage_permissions: planner y coordinador de palas pueden; supervisor, Calidad, técnico y cliente no.
+--     can_read: planner, coordinador, Calidad y supervisor sí; comercial, dirección y cliente no; proyecto no visible no.
 -- T2  planner crea 2 daños (números 1 y 2, en el orden pedido, blade_id NULL, parque, lados, en_proceso); el coordinador crea el 3;
 --     la numeración toma el candado del proyecto (pg_advisory_xact_lock).
 -- T3  supervisor, Calidad, técnico y cliente no crean (42501); nadie inserta directo en project_damage_photos.
@@ -63,7 +64,7 @@ END $$;
 
 DO $$
 DECLARE
-  u_plan uuid; u_coord uuid; u_sup uuid; u_cal uuid; u_cli uuid; u_tec uuid; v_tec_colab uuid;
+  u_plan uuid; u_coord uuid; u_sup uuid; u_cal uuid; u_cli uuid; u_tec uuid; v_tec_colab uuid; u_com uuid; u_dir uuid;
   v_farm uuid := 'ff20c24a-ad3f-4ed1-ac3f-9cd804883df0';   -- SEDENA
   v_q uuid := 'f0f00000-0000-4000-8000-000000000001';      -- PE-0001-26 (DOLORES)
   v_acciona uuid; v_p uuid; v_ta uuid; v_tb uuid; v_tq uuid;
@@ -81,8 +82,10 @@ BEGIN
   SELECT id INTO u_cli FROM auth.users WHERE email = 'client@vindgroup.test';
   SELECT id INTO u_tec FROM auth.users WHERE email = 'repairer@vindgroup.test';
   SELECT c.id INTO v_tec_colab FROM public.collaborators c WHERE c.user_id = u_tec ORDER BY c.id LIMIT 1;
+  SELECT user_id INTO u_com FROM public.user_roles WHERE role_key = 'comercial' ORDER BY user_id LIMIT 1;
+  SELECT user_id INTO u_dir FROM public.user_roles WHERE role_key = 'direccion' ORDER BY user_id LIMIT 1;
   SELECT cc.company_id INTO v_acciona FROM public.company_contacts cc WHERE cc.user_id = u_cli AND cc.is_active LIMIT 1;
-  IF num_nulls(u_plan, u_coord, u_sup, u_cal, u_cli, u_tec, v_tec_colab, v_acciona) > 0 THEN
+  IF num_nulls(u_plan, u_coord, u_sup, u_cal, u_cli, u_tec, v_tec_colab, v_acciona, u_com, u_dir) > 0 THEN
     RAISE EXCEPTION 'prueba 91: faltan cuentas de prueba';
   END IF;
 
@@ -123,18 +126,27 @@ BEGIN
   INSERT INTO public.project_technicians (project_id, collaborator_id, team_id) VALUES (v_p, v_tec_colab, v_ta);
 
   -- T1
-  ASSERT pg_temp.como(u_plan, format('SELECT public.my_damage_permissions(%L)::text', v_p))::jsonb = '{"can_manage": true}',
+  ASSERT pg_temp.como(u_plan, format('SELECT public.my_damage_permissions(%L)::text', v_p))::jsonb->>'can_manage' = 'true',
          'T1 el planner de palas no puede gestionar';
-  ASSERT pg_temp.como(u_coord, format('SELECT public.my_damage_permissions(%L)::text', v_p))::jsonb = '{"can_manage": true}',
+  ASSERT pg_temp.como(u_coord, format('SELECT public.my_damage_permissions(%L)::text', v_p))::jsonb->>'can_manage' = 'true',
          'T1 el coordinador de palas no puede gestionar';
-  ASSERT pg_temp.como(u_sup, format('SELECT public.my_damage_permissions(%L)::text', v_p))::jsonb = '{"can_manage": false}',
+  ASSERT pg_temp.como(u_sup, format('SELECT public.my_damage_permissions(%L)::text', v_p))::jsonb->>'can_manage' = 'false',
          'T1 el supervisor puede gestionar';
-  ASSERT pg_temp.como(u_cal, format('SELECT public.my_damage_permissions(%L)::text', v_p))::jsonb = '{"can_manage": false}',
+  ASSERT pg_temp.como(u_cal, format('SELECT public.my_damage_permissions(%L)::text', v_p))::jsonb->>'can_manage' = 'false',
          'T1 Calidad puede gestionar';
-  ASSERT pg_temp.como(u_tec, format('SELECT public.my_damage_permissions(%L)::text', v_p))::jsonb = '{"can_manage": false}',
+  ASSERT pg_temp.como(u_tec, format('SELECT public.my_damage_permissions(%L)::text', v_p))::jsonb->>'can_manage' = 'false',
          'T1 el técnico puede gestionar';
-  ASSERT pg_temp.como(u_cli, format('SELECT public.my_damage_permissions(%L)::text', v_p))::jsonb = '{"can_manage": false}',
+  ASSERT pg_temp.como(u_cli, format('SELECT public.my_damage_permissions(%L)::text', v_p))::jsonb->>'can_manage' = 'false',
          'T1 el cliente puede gestionar';
+  -- can_read (ronda final): la oficina que revisa reparaciones y el supervisor leen; comercial, dirección y cliente no
+  FOR v_r IN SELECT * FROM (VALUES (u_plan, true, 'planner'), (u_coord, true, 'coordinador'), (u_cal, true, 'Calidad'),
+                                    (u_sup, true, 'supervisor'), (u_com, false, 'comercial'), (u_dir, false, 'dirección'),
+                                    (u_cli, false, 'cliente')) AS x(uid, esperado, quien) LOOP
+    ASSERT (pg_temp.como(v_r.uid, format('SELECT public.my_damage_permissions(%L)::text', v_p))::jsonb->>'can_read')::boolean
+           = v_r.esperado, format('T1 can_read de %s no es %s', v_r.quien, v_r.esperado);
+  END LOOP;
+  ASSERT (pg_temp.como(u_plan, format('SELECT public.my_damage_permissions(%L)::text', v_pr))::jsonb->>'can_read') = 'false',
+         'T1 el planner lee los daños de un proyecto que no ve';
   RAISE NOTICE 'T1 ok';
 
   -- T2
@@ -403,7 +415,7 @@ BEGIN
   RAISE NOTICE 'T14 ok: el supervisor lee daños nuevos y sus fotos; no legados, quitados ni de otra línea; no escribe';
 
   -- T15 huecos
-  ASSERT pg_temp.como(u_plan, format('SELECT public.my_damage_permissions(%L)::text', v_pr))::jsonb = '{"can_manage": false}',
+  ASSERT pg_temp.como(u_plan, format('SELECT public.my_damage_permissions(%L)::text', v_pr))::jsonb->>'can_manage' = 'false',
          'T15 el planner gestiona un proyecto que no ve';
   v_err := pg_temp.error_de(u_plan, format(sql_crear, v_pr, jsonb_build_array(jsonb_build_object('turbine_id', v_td,
              'blade_position', 'A', 'location_id', v_loc_lw, 'damage_type_id', v_tipo, 'severity', 3))));

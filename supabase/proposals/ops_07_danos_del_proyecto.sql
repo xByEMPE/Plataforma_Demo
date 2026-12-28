@@ -1,5 +1,5 @@
--- ops_07_danos_del_proyecto.sql  (APLICADA en avances-norm-db el 2026-12-28, reaplicada con la ronda de correcciones 1; pruebas
--- 91, 49, 50, 76, 78, 87 y 90 en verde. SOLO Docker; nunca la nube sin aprobación)
+-- ops_07_danos_del_proyecto.sql  (APLICADA en avances-norm-db el 2026-12-28, reaplicada con la ronda de correcciones 1 y la ronda
+-- final; pruebas 91, 49, 50, 76, 78, 87 y 90 en verde. SOLO Docker; nunca la nube sin aprobación)
 -- Daños del proyecto (parte B de «asignar daños a equipos»): spec docs/superpowers/specs/2026-12-28-danos-del-proyecto-design.md,
 -- plan docs/superpowers/plans/2026-12-28-danos-del-proyecto.md (tarea 1).
 --
@@ -18,18 +18,20 @@
 --    project_teams; guarda: equipo del proyecto, aerogenerador del parque del proyecto, mensaje claro si ya es de otro equipo.
 --    RLS como project_teams: lee quien ve el proyecto (no el cliente); escribe projects:write con el proyecto visible.
 -- 3) public.project_damage_photos (fotos de referencia del daño; no van a la app ni al PRO-002) y bucket privado damage-photos,
---    ruta <project_id>/<damage_id>/<archivo>. Escritura solo por register_damage_photo. Lectura (tabla y archivos): el técnico
+--    ruta <project_id>/<damage_id>/<archivo>, solo imágenes de hasta 15 MB (límites del bucket donde storage.buckets los
+--    tiene: Supabase nube). Escritura solo por register_damage_photo. Lectura (tabla y archivos): el técnico
 --    activo del equipo del daño (private.is_repair_team_member, cal_07) o la oficina que revisa reparaciones con el proyecto
 --    visible (repair_reviews:approve o repairs:configure: planner y coordinador de palas, Calidad, TI). Nunca el cliente.
 --    OJO: no se usa visible_damage_ids() para la oficina porque esa función da a cualquier técnico del proyecto todos los daños
 --    del proyecto, y el técnico solo debe ver las fotos de los daños de su equipo.
 -- 4) private.can_manage_project_damages(p_project): rol planner_palas o coord_palas y el proyecto visible (no cliente).
 -- 5) Funciones (SECURITY DEFINER, dueño postgres, search_path vacío, para authenticated):
---    my_damage_permissions, create_project_damages, update_project_damage, assign_damages_team, archive_project_damage,
---    register_damage_photo. Validan permiso, aerogenerador del parque, catálogos activos, categoría 1–5, medidas > 0, equipo
---    activo del proyecto y hallazgo de una inspección del mismo parque. Número de reparación: candado por proyecto
---    (pg_advisory_xact_lock) y siguiente = máximo repair_number numérico del proyecto (archivados y legados incluidos) + 1; los
---    números tipo 'E3-001' no cuentan; un daño quitado (archivado) no libera su número.
+--    my_damage_permissions (can_manage y can_read: quién lee los daños en el portal), create_project_damages,
+--    update_project_damage, assign_damages_team, archive_project_damage, register_damage_photo.
+--    Validan permiso, aerogenerador del parque, catálogos activos, categoría 1–5, medidas > 0, equipo activo del proyecto y
+--    hallazgo de una inspección del mismo parque. Número de reparación: candado por proyecto (pg_advisory_xact_lock)
+--    y siguiente = máximo repair_number numérico del proyecto (archivados y legados incluidos) + 1; los números tipo 'E3-001' no
+--    cuentan; un daño quitado (archivado) no libera su número.
 --    Corregir: solo sin process_runs. Quitar (archivar): sin process_runs, consumos (repair_material_consumptions), fotos de
 --    reparación (photos), avance diario (damage_day_progress) ni estado finalizado. Cambiar equipo: mientras no esté finalizado.
 --    Las funciones no tocan daños legados (legacy_source o legacy_id) ni archivados.
@@ -410,7 +412,15 @@ END $$;
 CREATE OR REPLACE FUNCTION public.my_damage_permissions(p_project uuid)
  RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO ''
 AS $$
-  SELECT jsonb_build_object('can_manage', coalesce(private.can_manage_project_damages(p_project), false));
+  SELECT jsonb_build_object(
+    'can_manage', coalesce(private.can_manage_project_damages(p_project), false),
+    -- can_read (ronda final): quién lee los daños del proyecto en el portal; misma oficina que lee las fotos (repair_reviews:approve
+    -- o repairs:configure) o el supervisor, con el proyecto visible y nunca el cliente. Sin él, el portal oculta la pestaña.
+    'can_read', coalesce(p_project IS NOT NULL
+      AND NOT (SELECT private.has_role('client'))
+      AND p_project IN (SELECT private.visible_project_ids())
+      AND ((SELECT private.has_permission('repair_reviews', 'approve')) OR (SELECT private.has_permission('repairs', 'configure'))
+           OR (SELECT private.has_role('supervisor'))), false));
 $$;
 
 CREATE OR REPLACE FUNCTION public.create_project_damages(p_project uuid, p_items jsonb)
@@ -685,6 +695,21 @@ GRANT EXECUTE ON FUNCTION public.my_damage_permissions(uuid), public.create_proj
 
 -- 8) Bucket damage-photos (privado) y sus políticas ----------------------------------------------------------------------------
 INSERT INTO storage.buckets (id, name, public) VALUES ('damage-photos', 'damage-photos', false) ON CONFLICT (id) DO NOTHING;
+-- Límites del bucket (ronda final): solo imágenes de hasta 15 MB. En Supabase nube storage.buckets tiene file_size_limit y
+-- allowed_mime_types; el storage local de Docker no (su pasarela no los aplica): ahí se omite con un aviso.
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'storage' AND table_name = 'buckets'
+                AND column_name = 'file_size_limit')
+     AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'storage' AND table_name = 'buckets'
+                    AND column_name = 'allowed_mime_types') THEN
+    EXECUTE $u$UPDATE storage.buckets
+                  SET file_size_limit = 15728640,
+                      allowed_mime_types = ARRAY['image/jpeg', 'image/png', 'image/webp', 'image/heic']
+                WHERE id = 'damage-photos'$u$;
+  ELSE
+    RAISE NOTICE 'storage.buckets sin file_size_limit/allowed_mime_types (Docker): límites del bucket damage-photos omitidos';
+  END IF;
+END $$;
 DROP POLICY IF EXISTS damage_photos_files_insert ON storage.objects;
 CREATE POLICY damage_photos_files_insert ON storage.objects FOR INSERT TO authenticated
   WITH CHECK (bucket_id = 'damage-photos' AND private.can_upload_damage_photo(name));
