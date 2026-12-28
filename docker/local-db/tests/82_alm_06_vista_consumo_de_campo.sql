@@ -52,7 +52,7 @@ DO $$ BEGIN
 END $$;
 
 -- Datos propios ---------------------------------------------------------------------------------------------------------------
--- ops_06: todo daño lleva equipo (el primero del proyecto)
+-- todo daño de la prueba lleva equipo (el primero del proyecto)
 INSERT INTO public.repair_damages (id, project_id, wind_farm_id, turbine_id, blade_id, blade_position, damage_type_id, status, repair_number,
                                    team_id)
 VALUES (current_setting('t.dano')::uuid, current_setting('t.p1')::uuid, nullif(current_setting('t.farm_dano'), '')::uuid,

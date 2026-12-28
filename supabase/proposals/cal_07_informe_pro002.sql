@@ -191,8 +191,8 @@
 -- vista previa del técnico), la política service_report_drafts_select, private.can_read_report_of (informes, versiones y
 -- observaciones de reparación; inspección y mantenimiento siguen con el equipo del proyecto) y los avisos al técnico
 -- (private.repair_report_technician_user solo da una cuenta que hoy sea del equipo del daño). Un daño sin equipo (team_id NULL)
--- no tiene técnico del informe: start responde P0001 «El daño no tiene equipo asignado» (red de seguridad: ops_06 pone team_id
--- NOT NULL). private.is_damage_member NO cambia: la app de campo (procesos, fotos, consumos) sigue con la regla del proyecto.
+-- no tiene técnico del informe: start responde P0001 «El daño no tiene equipo asignado» (los daños pueden existir sin equipo; se
+-- les asigna después).private.is_damage_member NO cambia: la app de campo (procesos, fotos, consumos) sigue con la regla del proyecto.
 --
 -- Pruebas: docker/local-db/tests/87_cal_07_informe_pro002.sql (parte 1: T1–T12; parte 2: T13–T24; equipo del daño: T25) y
 -- docker/local-db/tests/84_cal_05_revision_de_procesos.sql (liberar como postgres)

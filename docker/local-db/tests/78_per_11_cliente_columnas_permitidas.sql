@@ -59,7 +59,7 @@ VALUES (current_setting('t.otro')::uuid, 'PX-0078-26', 'Proyecto ajeno (prueba 7
         current_setting('t.farm_p1')::uuid, current_setting('t.svc_p1')::uuid, 'PALAS');
 INSERT INTO public.wind_turbine_blades (id, turbine_id, position)
 VALUES ('78780000-0000-4000-8000-0000000000b1', current_setting('t.turbina')::uuid, 'A');
--- ops_06: todo daño lleva equipo (el primero del proyecto; el proyecto ajeno estrena el suyo)
+-- todo daño de la prueba lleva equipo (el primero del proyecto; el proyecto ajeno estrena el suyo)
 INSERT INTO public.project_teams (id, project_id, name)
 VALUES (gen_random_uuid(), current_setting('t.otro')::uuid, 'Equipo ajeno (prueba 78)');
 INSERT INTO public.repair_damages (id, project_id, wind_farm_id, turbine_id, blade_id, blade_position, location_id, damage_type_id, status,

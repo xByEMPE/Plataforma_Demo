@@ -72,7 +72,7 @@ END $$;
 
 -- Datos propios ---------------------------------------------------------------------------------------------------------------
 INSERT INTO public.collaborators (id, first_name, last_name) VALUES (current_setting('t.tec_sin')::uuid, 'Técnico', 'Sin Cuenta (prueba 84)');
--- ops_06: todo daño lleva equipo (el primero del proyecto)
+-- todo daño de la prueba lleva equipo (el primero del proyecto)
 INSERT INTO public.repair_damages (id, project_id, turbine_id, blade_id, blade_position, status, repair_number, team_id)
 SELECT x.id, x.proyecto, current_setting('t.turbina')::uuid, current_setting('t.pala')::uuid, 'A', x.estado, x.informe,
        (SELECT t.id FROM public.project_teams t WHERE t.project_id = x.proyecto ORDER BY t.id LIMIT 1)

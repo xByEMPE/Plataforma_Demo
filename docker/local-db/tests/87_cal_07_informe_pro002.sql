@@ -1433,7 +1433,7 @@ END $$;
 
 -- T25 (28-dic) el lado del técnico es el equipo del daño, no todo el equipo del proyecto; un daño sin equipo no inicia -----------
 -- auxiliar@ vuelve a PE-0001-26 en OTRO equipo (Equipo 87 B). D7 (equipo de repairer@, lo finalizó auxiliar@) y D8 sin equipo.
--- D8 necesita team_id NULL: si ops_06 ya puso NOT NULL se quita aquí (todo se revierte).
+-- D8 necesita team_id NULL (los daños pueden existir sin equipo).
 SELECT set_config('t.equipo_b', '87870000-0000-4000-8000-0000000000e2', true),
        set_config('t.d7', '87870000-0000-4000-8000-0000000000d7', true),
        set_config('t.d8', '87870000-0000-4000-8000-0000000000d8', true);
