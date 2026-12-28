@@ -250,6 +250,21 @@ export const getProjectDamagesRepository = () => ({
     });
   },
 
+  // Miniaturas de las capturas (bucket `images`, nube). Mejor esfuerzo: nunca lanza; sin URL, la ruta no aparece en el resultado.
+  async signCapturePaths(paths) {
+    const out = {};
+    for (const part of chunks(uniq(paths ?? []))) {
+      try {
+        const { data, error } = await supabase.storage.from(IMAGES_BUCKET).createSignedUrls(part, SIGNED_URL_SECONDS);
+        if (error) continue;
+        (data ?? []).forEach((row) => { if (row?.signedUrl && row.path) out[row.path] = row.signedUrl; });
+      } catch {
+        // sin miniaturas para este lote
+      }
+    }
+    return out;
+  },
+
   // Copia la foto de la captura (nube) al bucket del daño. Nunca lanza: false si no se pudo (p. ej. Docker no tiene `images`).
   async copyInspectionPhoto(projectId, damageId, capturePath, captureId = null) {
     try {

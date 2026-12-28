@@ -24,7 +24,11 @@ const ImportFindingsDialog = ({ projectId, catalogs, onClose, onImported }) => {
   const [inspections, setInspections] = useState(null);
   const [inspectionId, setInspectionId] = useState('');
   const [findings, setFindings] = useState(null);
-  const [loadError, setLoadError] = useState('');
+  const [inspectionsError, setInspectionsError] = useState('');
+  const [findingsError, setFindingsError] = useState('');
+  const [reloadKey, setReloadKey] = useState(0);
+  const [thumbs, setThumbs] = useState({});
+  const [bladeChoice, setBladeChoice] = useState({});
   const [selected, setSelected] = useState(() => new Set());
   const [typeChoice, setTypeChoice] = useState({});
   const [turbineChoice, setTurbineChoice] = useState({});
@@ -41,7 +45,7 @@ const ImportFindingsDialog = ({ projectId, catalogs, onClose, onImported }) => {
         setInspections(list);
         setInspectionId(list[0]?.id ?? '');
       })
-      .catch((e) => !cancelled && setLoadError(e?.message || tx('No se pudieron cargar las inspecciones.')));
+      .catch((e) => !cancelled && setInspectionsError(e?.message || tx('No se pudieron cargar las inspecciones.')));
     return () => { cancelled = true; };
   }, [catalogs.parkId]);
 
@@ -49,16 +53,33 @@ const ImportFindingsDialog = ({ projectId, catalogs, onClose, onImported }) => {
     if (!inspectionId) return undefined;
     let cancelled = false;
     setFindings(null);
-    setLoadError('');
+    setFindingsError('');
+    setThumbs({});
+    getProjectDamagesRepository().listFindings(inspectionId, projectId)
+      .then((list) => {
+        if (cancelled) return;
+        setFindings(list);
+        const paths = list.filter((f) => !f.alreadyImported).map((f) => f.capturePath).filter(Boolean);
+        if (paths.length === 0) return;
+        // Miniaturas: mejor esfuerzo, sin URL no se muestra nada.
+        Promise.resolve(getProjectDamagesRepository().signCapturePaths(paths))
+          .then((urls) => !cancelled && setThumbs(urls ?? {}))
+          .catch(() => {});
+      })
+      .catch((e) => !cancelled && setFindingsError(e?.message || tx('No se pudieron cargar los hallazgos.')));
+    return () => { cancelled = true; };
+  }, [inspectionId, projectId, reloadKey]);
+
+  // Elecciones por inspección: al cambiar de inspección empiezan limpias.
+  const changeInspection = (id) => {
+    setInspectionId(id);
     setSelected(new Set());
     setTypeChoice({});
     setTurbineChoice({});
     setLocationChoice({});
-    getProjectDamagesRepository().listFindings(inspectionId, projectId)
-      .then((list) => !cancelled && setFindings(list))
-      .catch((e) => !cancelled && setLoadError(e?.message || tx('No se pudieron cargar los hallazgos.')));
-    return () => { cancelled = true; };
-  }, [inspectionId, projectId]);
+    setBladeChoice({});
+    setError('');
+  };
 
   const offered = useMemo(() => (findings ?? []).filter((f) => !f.alreadyImported), [findings]);
   const importedCount = (findings ?? []).length - offered.length;
@@ -87,6 +108,10 @@ const ImportFindingsDialog = ({ projectId, catalogs, onClose, onImported }) => {
       out.locationId = locationChoice[finding.id] || null;
       if (!out.locationId) stillMissing.push('zona');
     }
+    if (missing.includes('pala')) {
+      out.bladePosition = bladeChoice[finding.id] || null;
+      if (!out.bladePosition) stillMissing.push('pala');
+    }
     return { item: out, missing: stillMissing };
   };
 
@@ -106,7 +131,7 @@ const ImportFindingsDialog = ({ projectId, catalogs, onClose, onImported }) => {
       const key = f.inspectionTurbine?.id ?? f.inspectionTurbine?.name ?? '';
       if (!byTurbine.has(key)) byTurbine.set(key, { key, name: f.inspectionTurbine?.name ?? '—', blades: new Map() });
       const g = byTurbine.get(key);
-      const blade = f.bladePosition ?? '';
+      const blade = BLADES.includes(f.bladePosition) ? f.bladePosition : '';
       if (!g.blades.has(blade)) g.blades.set(blade, []);
       g.blades.get(blade).push(f);
     });
@@ -146,6 +171,15 @@ const ImportFindingsDialog = ({ projectId, catalogs, onClose, onImported }) => {
       ids = await repo.createDamages(projectId, selectedFindings.map((f) => resolved(f).item));
     } catch (e) {
       setError(e?.message || tx('No se pudo importar.'));
+      // Puede que otra persona ya los haya importado: se recarga y se quitan de la selección los que ya no se ofrecen.
+      try {
+        const fresh = await repo.listFindings(inspectionId, projectId);
+        setFindings(fresh);
+        const taken = new Set(fresh.filter((f) => f.alreadyImported).map((f) => f.id));
+        setSelected((prev) => new Set([...prev].filter((id) => !taken.has(id))));
+      } catch {
+        // se conserva la lista anterior
+      }
       setImporting(false);
       return;
     }
@@ -172,18 +206,27 @@ const ImportFindingsDialog = ({ projectId, catalogs, onClose, onImported }) => {
 
   const noInspections = inspections !== null && inspections.length === 0;
 
+  const rowLabel = (f) => tx('{{tipo}} · {{aerogenerador}} pala {{pala}} · {{seccion}} · Cat {{n}}', {
+    tipo: typeNameOf(f) || tx('Sin nombre'),
+    aerogenerador: f.inspectionTurbine?.name ?? '—',
+    pala: f.bladePosition || '—',
+    seccion: f.section ?? '—',
+    n: f.severity ?? '—',
+  });
+
   const renderRow = (f) => {
     const { item, missing } = drafts.get(f.id);
     const isSelected = selected.has(f.id);
     const location = catalogs.locations.find((l) => l.id === (locationChoice[f.id] || item.locationId));
     const typeName = typeNameOf(f);
+    const hallazgo = rowLabel(f);
     return (
       <li key={f.id} className="flex flex-col gap-2 py-2 sm:flex-row sm:flex-wrap sm:items-center">
         <label className="flex flex-wrap items-center gap-2 text-sm text-ink">
           <input
             type="checkbox"
             checked={isSelected}
-            aria-label={tx('Importar hallazgo {{tipo}}', { tipo: typeName || tx('Sin nombre') })}
+            aria-label={tx('Importar hallazgo {{hallazgo}}', { hallazgo })}
             onChange={() => toggle(f.id)}
           />
           <span className="font-medium">{typeName || tx('Sin nombre')}</span>
@@ -191,10 +234,24 @@ const ImportFindingsDialog = ({ projectId, catalogs, onClose, onImported }) => {
           <span className="text-ink-muted">{f.section ?? '—'}</span>
           {location ? <span className="text-ink-muted">{location.code}</span> : null}
         </label>
+        {thumbs[f.capturePath] ? (
+          <img src={thumbs[f.capturePath]} alt={tx('Captura del hallazgo')} loading="lazy" className="h-12 w-12 rounded-md border border-line-subtle object-cover" />
+        ) : null}
+        {isSelected && missing.includes('pala') ? (
+          <select
+            className={SELECT}
+            aria-label={tx('Pala del hallazgo {{hallazgo}}', { hallazgo })}
+            value={bladeChoice[f.id] ?? ''}
+            onChange={(e) => setBladeChoice((prev) => ({ ...prev, [f.id]: e.target.value }))}
+          >
+            <option value="">{tx('Pala…')}</option>
+            {BLADES.map((b) => <option key={b} value={b}>{b}</option>)}
+          </select>
+        ) : null}
         {isSelected && missing.includes('aerogenerador') ? (
           <select
             className={SELECT}
-            aria-label={tx('Aerogenerador del hallazgo {{tipo}}', { tipo: typeName || tx('Sin nombre') })}
+            aria-label={tx('Aerogenerador del hallazgo {{hallazgo}}', { hallazgo })}
             value={turbineChoice[f.id] ?? ''}
             onChange={(e) => setTurbineChoice((prev) => ({ ...prev, [f.id]: e.target.value }))}
           >
@@ -205,7 +262,7 @@ const ImportFindingsDialog = ({ projectId, catalogs, onClose, onImported }) => {
         {isSelected && missing.includes('zona') ? (
           <select
             className={SELECT}
-            aria-label={tx('Zona del hallazgo {{tipo}}', { tipo: typeName || tx('Sin nombre') })}
+            aria-label={tx('Zona del hallazgo {{hallazgo}}', { hallazgo })}
             value={locationChoice[f.id] ?? ''}
             onChange={(e) => setLocationChoice((prev) => ({ ...prev, [f.id]: e.target.value }))}
           >
@@ -218,19 +275,26 @@ const ImportFindingsDialog = ({ projectId, catalogs, onClose, onImported }) => {
   };
 
   const body = () => {
-    if (loadError) return <p role="alert" className="rounded-md border border-error-border bg-error-bg px-3 py-2 text-sm text-error-text">{loadError}</p>;
+    if (inspectionsError) return <p role="alert" className="rounded-md border border-error-border bg-error-bg px-3 py-2 text-sm text-error-text">{inspectionsError}</p>;
+    if (result) return null;
     if (inspections === null) return <p className="text-sm text-ink-muted">{tx('Cargando…')}</p>;
     if (noInspections) return <p className="text-sm text-ink">{tx('Este parque no tiene inspecciones con dron. Captura los daños a mano.')}</p>;
     return (
       <>
         <label className="flex flex-col gap-1 text-sm font-medium text-ink">
           {tx('Inspección')}
-          <select className={INPUT} value={inspectionId} disabled={importing || Boolean(result)} onChange={(e) => setInspectionId(e.target.value)}>
+          <select className={INPUT} value={inspectionId} disabled={importing || Boolean(result)} onChange={(e) => changeInspection(e.target.value)}>
             {inspections.map((i) => <option key={i.id} value={i.id}>{i.date ? `${i.name} · ${i.date}` : i.name}</option>)}
           </select>
         </label>
 
-        {findings === null ? <p className="text-sm text-ink-muted">{tx('Cargando…')}</p> : null}
+        {findingsError ? (
+          <div role="alert" className="flex flex-wrap items-center gap-2 rounded-md border border-error-border bg-error-bg px-3 py-2 text-sm text-error-text">
+            <span className="mr-auto">{findingsError}</span>
+            <button type="button" className={BTN_SECONDARY} onClick={() => setReloadKey((k) => k + 1)}>{tx('Reintentar')}</button>
+          </div>
+        ) : null}
+        {findings === null && !findingsError ? <p className="text-sm text-ink-muted">{tx('Cargando…')}</p> : null}
         {findings !== null && findings.length === 0 ? (
           <p className="text-sm text-ink">{tx('La inspección no tiene hallazgos de daño.')}</p>
         ) : null}

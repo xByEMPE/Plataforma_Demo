@@ -119,6 +119,11 @@ describe('findingToDraft', () => {
       expect(item).toMatchObject({ severity: 3, lengthMm: 120.5, widthMm: 30, radiusStartMm: 5000, radiusEndMm: 5120.5, locationId: 4 });
     });
   });
+  it.each([[null], [undefined], ['D'], ['']])('pala %s inválida: falta «pala» y no se manda', (blade) => {
+    const { item, missing } = findingToDraft({ ...base, bladePosition: blade }, catalogs, park, teams);
+    expect(missing).toEqual(['pala']);
+    expect(item.bladePosition).toBeNull();
+  });
   it('lista lo que falta elegir', () => {
     const { item, missing } = findingToDraft({
       ...base, attributes: { damage_type: 'Otro' }, inspectionTurbine: { id: 'i9', name: '09', windTurbineId: null, bladeLengthM: 45 },

@@ -5,7 +5,7 @@ import '@/i18n/i18n';
 import ImportFindingsDialog from './ImportFindingsDialog';
 
 const mocks = vi.hoisted(() => ({
-  repo: { listInspections: vi.fn(), listFindings: vi.fn(), createDamages: vi.fn(), copyInspectionPhoto: vi.fn() },
+  repo: { listInspections: vi.fn(), listFindings: vi.fn(), signCapturePaths: vi.fn(), createDamages: vi.fn(), copyInspectionPhoto: vi.fn() },
 }));
 vi.mock('@/data/repositories/projectDamagesRepository', () => ({ getProjectDamagesRepository: () => mocks.repo }));
 
@@ -49,6 +49,10 @@ const FINDINGS = [
 const onClose = vi.fn();
 const onImported = vi.fn();
 const renderDialog = () => render(<ImportFindingsDialog projectId="p1" catalogs={CATALOGS} onClose={onClose} onImported={onImported} />);
+const L1 = 'Erosión leve · 01 pala A · LE · Cat 2';
+const L2 = 'Cosa rara · 01 pala A · LE · Cat 2';
+const L3 = 'Cosa rara · 01 pala C · LE · Cat 2';
+const L4 = 'Erosión leve · 07 pala B · PS · Cat 2';
 const importBtn = () => screen.getByRole('button', { name: /^Importar \(/ });
 
 beforeEach(() => {
@@ -62,6 +66,7 @@ beforeEach(() => {
   mocks.repo.listFindings.mockResolvedValue(FINDINGS);
   mocks.repo.createDamages.mockResolvedValue(['d1', 'd2', 'd3', 'd4']);
   mocks.repo.copyInspectionPhoto.mockResolvedValue(true);
+  mocks.repo.signCapturePaths.mockResolvedValue({});
 });
 
 describe('lista', () => {
@@ -84,7 +89,8 @@ describe('lista', () => {
     expect(within(g1).getAllByText('Root-LE').length).toBeGreaterThan(0);
     expect(screen.getByText('Aerogenerador 07')).toBeInTheDocument();
     // f5 ya importado: solo f1 es «Erosión leve» con casilla en el aerogenerador 01
-    expect(within(g1).getAllByRole('checkbox', { name: 'Importar hallazgo Erosión leve' })).toHaveLength(1);
+    expect(within(g1).getByRole('checkbox', { name: `Importar hallazgo ${L1}` })).toBeInTheDocument();
+    expect(screen.queryAllByRole('checkbox', { name: /^Importar hallazgo Erosión leve · 01 pala A/ })).toHaveLength(1);
     expect(screen.getByText('1 hallazgos ya importados')).toBeInTheDocument();
   });
 
@@ -93,6 +99,32 @@ describe('lista', () => {
     await screen.findByText('Aerogenerador 01');
     fireEvent.change(screen.getByLabelText('Inspección'), { target: { value: 'in1' } });
     await waitFor(() => expect(mocks.repo.listFindings).toHaveBeenCalledWith('in1', 'p1'));
+  });
+
+  it('cambiar de inspección limpia la selección', async () => {
+    renderDialog();
+    const g1 = (await screen.findByText('Aerogenerador 01')).closest('section');
+    fireEvent.click(within(g1).getByRole('checkbox', { name: `Importar hallazgo ${L1}` }));
+    expect(importBtn()).toHaveTextContent('Importar (1)');
+    fireEvent.change(screen.getByLabelText('Inspección'), { target: { value: 'in1' } });
+    await waitFor(() => expect(importBtn()).toHaveTextContent('Importar (0)'));
+    expect(importBtn()).toBeDisabled();
+  });
+
+  it('muestra la miniatura solo cuando hay URL', async () => {
+    mocks.repo.signCapturePaths.mockResolvedValue({ 'path/f1.jpg': 'https://s/f1.jpg' });
+    renderDialog();
+    const img = await screen.findByAltText('Captura del hallazgo');
+    expect(img).toHaveAttribute('src', 'https://s/f1.jpg');
+    expect(screen.getAllByAltText('Captura del hallazgo')).toHaveLength(1);
+    expect(mocks.repo.signCapturePaths).toHaveBeenCalledTimes(1);
+    expect(mocks.repo.signCapturePaths.mock.calls[0][0]).toEqual(['path/f1.jpg', 'path/f2.jpg', 'path/f3.jpg', 'path/f4.jpg']);
+  });
+
+  it('sin URLs no hay imágenes ni errores', async () => {
+    renderDialog();
+    await screen.findByText('Aerogenerador 01');
+    expect(screen.queryByAltText('Captura del hallazgo')).toBeNull();
   });
 });
 
@@ -110,6 +142,16 @@ describe('vacíos y errores', () => {
     expect(await screen.findByText('La inspección no tiene hallazgos de daño.')).toBeInTheDocument();
   });
 
+  it('error al cargar hallazgos: alerta con Reintentar y la inspección sigue elegible', async () => {
+    mocks.repo.listFindings.mockRejectedValueOnce(new Error('fallo hallazgos'));
+    renderDialog();
+    expect(await screen.findByRole('alert')).toHaveTextContent('fallo hallazgos');
+    expect(screen.getByLabelText('Inspección')).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+    expect(await screen.findByText('Aerogenerador 01')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('error al cargar', async () => {
     mocks.repo.listInspections.mockRejectedValue(new Error('boom'));
     renderDialog();
@@ -122,7 +164,7 @@ describe('equivalencias faltantes', () => {
     renderDialog();
     const g1 = (await screen.findByText('Aerogenerador 01')).closest('section');
     expect(importBtn()).toBeDisabled();
-    fireEvent.click(within(g1).getByRole('checkbox', { name: 'Importar hallazgo Erosión leve' }));
+    fireEvent.click(within(g1).getByRole('checkbox', { name: `Importar hallazgo ${L1}` }));
     expect(importBtn()).toBeEnabled();
     expect(importBtn()).toHaveTextContent('Importar (1)');
   });
@@ -132,8 +174,8 @@ describe('equivalencias faltantes', () => {
     await screen.findByText('Aerogenerador 01');
     const section = screen.getByRole('region', { name: 'Tipos sin equivalencia' });
     expect(within(section).getAllByText('Cosa rara')).toHaveLength(1);
-    fireEvent.click(screen.getAllByRole('checkbox', { name: 'Importar hallazgo Cosa rara' })[0]);
-    fireEvent.click(screen.getAllByRole('checkbox', { name: 'Importar hallazgo Cosa rara' })[1]);
+    fireEvent.click(screen.getByRole('checkbox', { name: `Importar hallazgo ${L2}` }));
+    fireEvent.click(screen.getByRole('checkbox', { name: `Importar hallazgo ${L3}` }));
     expect(importBtn()).toBeDisabled();
     fireEvent.change(screen.getByLabelText('Familia para Cosa rara'), { target: { value: 'GR' } });
     fireEvent.change(screen.getByLabelText('Tipo para Cosa rara'), { target: { value: 'ty2' } });
@@ -141,16 +183,60 @@ describe('equivalencias faltantes', () => {
     expect(importBtn()).toHaveTextContent('Importar (2)');
   });
 
+  it('el tipo elegido llega a todos los hallazgos de ese nombre', async () => {
+    mocks.repo.createDamages.mockResolvedValue(['d2', 'd3']);
+    renderDialog();
+    await screen.findByText('Aerogenerador 01');
+    fireEvent.click(screen.getByRole('checkbox', { name: `Importar hallazgo ${L2}` }));
+    fireEvent.click(screen.getByRole('checkbox', { name: `Importar hallazgo ${L3}` }));
+    fireEvent.change(screen.getByLabelText('Familia para Cosa rara'), { target: { value: 'GR' } });
+    fireEvent.change(screen.getByLabelText('Tipo para Cosa rara'), { target: { value: 'ty2' } });
+    fireEvent.click(importBtn());
+    await waitFor(() => expect(mocks.repo.createDamages).toHaveBeenCalled());
+    const items = mocks.repo.createDamages.mock.calls[0][1];
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatchObject({ sourceFindingId: 'f2', damageTypeId: 'ty2' });
+    expect(items[1]).toMatchObject({ sourceFindingId: 'f3', damageTypeId: 'ty2' });
+  });
+
+  it('al elegir un aerogenerador con equipo se propone ese equipo', async () => {
+    mocks.repo.createDamages.mockResolvedValue(['d4']);
+    renderDialog();
+    await screen.findByText('Aerogenerador 07');
+    const g7 = screen.getByText('Aerogenerador 07').closest('section');
+    fireEvent.click(within(g7).getByRole('checkbox', { name: `Importar hallazgo ${L4}` }));
+    fireEvent.change(within(g7).getByLabelText(`Aerogenerador del hallazgo ${L4}`), { target: { value: 't1' } });
+    fireEvent.change(within(g7).getByLabelText(`Zona del hallazgo ${L4}`), { target: { value: 'l-root-ww' } });
+    fireEvent.click(importBtn());
+    await waitFor(() => expect(mocks.repo.createDamages).toHaveBeenCalled());
+    expect(mocks.repo.createDamages.mock.calls[0][1][0]).toMatchObject({ turbineId: 't1', teamId: 'tm1' });
+  });
+
+  it('una pala inválida se elige en el renglón y bloquea «Importar» hasta entonces', async () => {
+    mocks.repo.listFindings.mockResolvedValue([finding('f6', { bladePosition: null })]);
+    mocks.repo.createDamages.mockResolvedValue(['d6']);
+    renderDialog();
+    const label = 'Erosión leve · 01 pala — · LE · Cat 2';
+    await screen.findByText('Aerogenerador 01');
+    fireEvent.click(screen.getByRole('checkbox', { name: `Importar hallazgo ${label}` }));
+    expect(importBtn()).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(`Pala del hallazgo ${label}`), { target: { value: 'C' } });
+    expect(importBtn()).toBeEnabled();
+    fireEvent.click(importBtn());
+    await waitFor(() => expect(mocks.repo.createDamages).toHaveBeenCalled());
+    expect(mocks.repo.createDamages.mock.calls[0][1][0]).toMatchObject({ bladePosition: 'C' });
+  });
+
   it('aerogenerador y zona faltantes se eligen en el renglón', async () => {
     renderDialog();
     await screen.findByText('Aerogenerador 07');
     const g7 = screen.getByText('Aerogenerador 07').closest('section');
-    fireEvent.click(within(g7).getByRole('checkbox', { name: 'Importar hallazgo Erosión leve' }));
+    fireEvent.click(within(g7).getByRole('checkbox', { name: `Importar hallazgo ${L4}` }));
     expect(importBtn()).toBeDisabled();
-    fireEvent.change(within(g7).getByLabelText('Aerogenerador del hallazgo Erosión leve'), { target: { value: 't2' } });
+    fireEvent.change(within(g7).getByLabelText(`Aerogenerador del hallazgo ${L4}`), { target: { value: 't2' } });
     expect(importBtn()).toBeDisabled();
     // sección PS → solo ubicaciones del lado WW
-    const zone = within(g7).getByLabelText('Zona del hallazgo Erosión leve');
+    const zone = within(g7).getByLabelText(`Zona del hallazgo ${L4}`);
     expect(within(zone).queryByRole('option', { name: 'Root-LE' })).toBeNull();
     fireEvent.change(zone, { target: { value: 'l-root-ww' } });
     expect(importBtn()).toBeEnabled();
@@ -165,8 +251,8 @@ describe('importar', () => {
     fireEvent.change(screen.getByLabelText('Familia para Cosa rara'), { target: { value: 'GR' } });
     fireEvent.change(screen.getByLabelText('Tipo para Cosa rara'), { target: { value: 'ty2' } });
     const g7 = screen.getByText('Aerogenerador 07').closest('section');
-    fireEvent.change(within(g7).getByLabelText('Aerogenerador del hallazgo Erosión leve'), { target: { value: 't2' } });
-    fireEvent.change(within(g7).getByLabelText('Zona del hallazgo Erosión leve'), { target: { value: 'l-root-ww' } });
+    fireEvent.change(within(g7).getByLabelText(`Aerogenerador del hallazgo ${L4}`), { target: { value: 't2' } });
+    fireEvent.change(within(g7).getByLabelText(`Zona del hallazgo ${L4}`), { target: { value: 'l-root-ww' } });
   };
 
   it('llama createDamages una vez con source_finding_id y equipo propuesto, y copia las fotos en orden', async () => {
@@ -180,6 +266,7 @@ describe('importar', () => {
     expect(items.map((i) => i.sourceFindingId)).toEqual(['f1', 'f2', 'f3', 'f4']);
     expect(items[0]).toMatchObject({ turbineId: 't1', bladePosition: 'A', damageTypeId: 'ty1', locationId: 'l-root-le', teamId: 'tm1' });
     expect(items[1]).toMatchObject({ damageTypeId: 'ty2' });
+    expect(items[2]).toMatchObject({ sourceFindingId: 'f3', bladePosition: 'C', damageTypeId: 'ty2' });
     expect(items[3]).toMatchObject({ turbineId: 't2', locationId: 'l-root-ww', damageTypeId: 'ty1', teamId: null });
     expect(mocks.repo.copyInspectionPhoto.mock.calls.map((c) => c.slice(0, 2))).toEqual([['p1', 'd1'], ['p1', 'd2'], ['p1', 'd3'], ['p1', 'd4']]);
     expect(mocks.repo.copyInspectionPhoto).toHaveBeenCalledWith('p1', 'd1', 'path/f1.jpg', 'c-f1');
@@ -206,5 +293,25 @@ describe('importar', () => {
     expect(onClose).not.toHaveBeenCalled();
     expect(onImported).not.toHaveBeenCalled();
     expect(importBtn()).toBeEnabled();
+  });
+
+  it('tras «Ya importado» recarga los hallazgos y quita de la selección los ya importados', async () => {
+    mocks.repo.createDamages.mockRejectedValue(new Error('Ya importado'));
+    await selectAndResolve();
+    mocks.repo.listFindings.mockResolvedValue(FINDINGS.map((f) => (f.id === 'f1' ? { ...f, alreadyImported: true } : f)));
+    fireEvent.click(importBtn());
+    expect(await screen.findByRole('alert')).toHaveTextContent('Ya importado');
+    await waitFor(() => expect(screen.getByText('2 hallazgos ya importados')).toBeInTheDocument());
+    expect(importBtn()).toHaveTextContent('Importar (3)');
+  });
+
+  it('tras importar con fotos fallidas solo queda el resumen y «Cerrar»', async () => {
+    mocks.repo.copyInspectionPhoto.mockResolvedValue(false);
+    await selectAndResolve();
+    fireEvent.click(importBtn());
+    expect(await screen.findByText('4 daños importados sin foto de la inspección')).toBeInTheDocument();
+    expect(screen.queryByText('Aerogenerador 01')).toBeNull();
+    expect(screen.queryByLabelText('Inspección')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Importar \(/ })).toBeNull();
   });
 });

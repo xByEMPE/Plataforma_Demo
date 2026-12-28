@@ -1,5 +1,6 @@
 // Equivalencias para importar hallazgos de la inspección con dron como daños del proyecto. Módulo puro: sin red ni UI.
 
+const BLADES = ['A', 'B', 'C'];
 const SECTION_SIDE = { LE: 'LE', TE: 'TE', PS: 'WW', SS: 'LW' };
 
 export const normalizeName = (s) => String(s ?? '')
@@ -99,6 +100,8 @@ export function findingToDraft(finding, catalogs, parkTurbines, teams) {
   const side = sideFromSection(finding?.section);
   const location = zone && side ? (catalogs?.locations ?? []).find((l) => l.zone === zone && l.side === side) : null;
   if (!location) missing.push('zona');
+  const bladePosition = BLADES.includes(finding?.bladePosition) ? finding.bladePosition : null;
+  if (!bladePosition) missing.push('pala');
 
   const team = turbineId ? (teams ?? []).find((t) => (t.turbineIds ?? []).includes(turbineId)) : null;
   const severity = num(finding?.severity);
@@ -106,7 +109,7 @@ export function findingToDraft(finding, catalogs, parkTurbines, teams) {
   return {
     item: {
       turbineId,
-      bladePosition: finding?.bladePosition ?? null,
+      bladePosition,
       locationId: location?.id ?? null,
       damageTypeId,
       severity,

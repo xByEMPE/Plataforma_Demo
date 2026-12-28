@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { getProjectDamagesRepository } from './projectDamagesRepository';
 
-const state = vi.hoisted(() => ({ calls: [], responses: {}, rpc: vi.fn(), upload: vi.fn(), remove: vi.fn(), download: vi.fn() }));
+const state = vi.hoisted(() => ({ calls: [], responses: {}, rpc: vi.fn(), upload: vi.fn(), remove: vi.fn(), download: vi.fn(), signMany: vi.fn() }));
 vi.mock('@/lib/supabase', () => {
   const builder = (table) => {
     const call = { table, ops: [] };
@@ -32,6 +32,7 @@ vi.mock('@/lib/supabase', () => {
           upload: (...a) => state.upload(bucket, ...a),
           remove: (...a) => state.remove(bucket, ...a),
           download: (...a) => state.download(bucket, ...a),
+          createSignedUrls: (...a) => state.signMany(bucket, ...a),
           createSignedUrl: async (path) => ({ data: { signedUrl: `https://x/${path}` }, error: null }),
         }),
       },
@@ -139,6 +140,29 @@ describe('copyInspectionPhoto (éxito)', () => {
     expect(state.download).toHaveBeenCalledWith('images', 'a/b.jpg');
     expect(state.upload.mock.calls[0][0]).toBe('damage-photos');
     expect(state.rpc).toHaveBeenCalledWith('register_damage_photo', expect.objectContaining({ p_source: 'inspeccion', p_capture: 'c1' }));
+  });
+});
+
+describe('signCapturePaths', () => {
+  it('firma por lotes de 200 en el bucket images y devuelve {ruta: url}', async () => {
+    state.signMany.mockImplementation(async (_b, paths) => ({ data: paths.map((p) => ({ path: p, signedUrl: `https://s/${p}`, error: null })), error: null }));
+    const paths = Array.from({ length: 250 }, (_, i) => `p${i}.jpg`);
+    const out = await repo.signCapturePaths([...paths, 'p0.jpg', null]);
+    expect(state.signMany).toHaveBeenCalledTimes(2);
+    expect(state.signMany.mock.calls[0][0]).toBe('images');
+    expect(state.signMany.mock.calls[0][1]).toHaveLength(200);
+    expect(state.signMany.mock.calls[0][2]).toBe(3600);
+    expect(Object.keys(out)).toHaveLength(250);
+    expect(out['p3.jpg']).toBe('https://s/p3.jpg');
+  });
+
+  it('ignora las rutas sin URL y nunca lanza', async () => {
+    state.signMany.mockResolvedValueOnce({ data: [{ path: 'a', signedUrl: null, error: 'x' }, { path: 'b', signedUrl: 'u', error: null }], error: null });
+    await expect(repo.signCapturePaths(['a', 'b'])).resolves.toEqual({ b: 'u' });
+    state.signMany.mockRejectedValueOnce(new Error('boom'));
+    await expect(repo.signCapturePaths(['a'])).resolves.toEqual({});
+    state.signMany.mockResolvedValueOnce({ data: null, error: { message: 'no' } });
+    await expect(repo.signCapturePaths(['a'])).resolves.toEqual({});
   });
 });
 
