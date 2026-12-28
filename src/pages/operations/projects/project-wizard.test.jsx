@@ -100,8 +100,9 @@ describe('lógica del asistente', () => {
   });
 
   it('paso 4 exige supervisor y planner', () => {
-    expect(validateStep('team', draft(), ctx)).toHaveLength(2);
-    expect(validateStep('team', draft({ supervisorId: 'c1', plannerId: 'c2' }), ctx)).toEqual([]);
+    const withTeam = { teams: [{ key: 'new-1', name: 'Equipo 1' }] };
+    expect(validateStep('team', draft(withTeam), ctx)).toHaveLength(2);
+    expect(validateStep('team', draft({ ...withTeam, supervisorId: 'c1', plannerId: 'c2' }), ctx)).toEqual([]);
   });
 
   it('la huella del borrador de edición cambia si en la base cambian nombre, cliente o el texto de WTG', () => {
