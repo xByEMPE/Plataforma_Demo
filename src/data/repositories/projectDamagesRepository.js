@@ -80,6 +80,19 @@ const FINDING_SELECT = `id, severity, attributes, type,
     blade:blades!inner(position,
       turbine:turbines!inner(id, turbine_name, wind_turbine_id, blade_length, project_id)))`;
 
+async function uploadPhoto(projectId, damageId, file, { source = 'captura', captureId = null } = {}) {
+  const path = `${projectId}/${damageId}/${crypto.randomUUID()}.${extensionOf(file)}`;
+  const { error: upErr } = await supabase.storage.from(BUCKET).upload(path, file, { contentType: file?.type || undefined, upsert: false });
+  if (upErr) throw new Error(upErr.message || 'No se pudo subir la foto');
+  try {
+    const id = await rpc('register_damage_photo', { p_damage: damageId, p_path: path, p_source: source, p_capture: captureId });
+    return { id, path };
+  } catch (err) {
+    await supabase.storage.from(BUCKET).remove([path]).catch(() => {});
+    throw err;
+  }
+}
+
 export const getProjectDamagesRepository = () => ({
   async getPermissions(projectId) {
     const data = await rpc('my_damage_permissions', { p_project: projectId });
@@ -186,18 +199,7 @@ export const getProjectDamagesRepository = () => ({
     await rpc('archive_project_damage', { p_damage: id });
   },
 
-  async uploadPhoto(projectId, damageId, file, { source = 'captura', captureId = null } = {}) {
-    const path = `${projectId}/${damageId}/${crypto.randomUUID()}.${extensionOf(file)}`;
-    const { error: upErr } = await supabase.storage.from(BUCKET).upload(path, file, { contentType: file?.type || undefined, upsert: false });
-    if (upErr) throw new Error(upErr.message || 'No se pudo subir la foto');
-    try {
-      const id = await rpc('register_damage_photo', { p_damage: damageId, p_path: path, p_source: source, p_capture: captureId });
-      return { id, path };
-    } catch (err) {
-      await supabase.storage.from(BUCKET).remove([path]).catch(() => {});
-      throw err;
-    }
-  },
+  uploadPhoto,
 
   async listPhotos(damageIds) {
     const rows = await fetchIn('project_damage_photos', 'id, damage_id, storage_path, source, created_at', 'damage_id', damageIds,
@@ -248,14 +250,14 @@ export const getProjectDamagesRepository = () => ({
   },
 
   // Copia la foto de la captura (nube) al bucket del daño. Nunca lanza: false si no se pudo (p. ej. Docker no tiene `images`).
-  async copyInspectionPhoto(projectId, damageId, capturePath) {
+  async copyInspectionPhoto(projectId, damageId, capturePath, captureId = null) {
     try {
       if (!capturePath) return false;
       const { data: blob, error } = await supabase.storage.from(IMAGES_BUCKET).download(capturePath);
       if (error || !blob) return false;
       const name = capturePath.split('/').pop() || 'captura.jpg';
       const file = blob instanceof Blob && !blob.name ? new File([blob], name, { type: blob.type || undefined }) : blob;
-      await this.uploadPhoto(projectId, damageId, file, { source: 'inspeccion' });
+      await uploadPhoto(projectId, damageId, file, { source: 'inspeccion', captureId });
       return true;
     } catch {
       return false;

@@ -81,6 +81,44 @@ describe('findingToDraft', () => {
     const { item } = findingToDraft({ ...base, attributes: { ...base.attributes, length_mm: undefined, length: '50', width: 7, radius_mm: undefined, radio: 100 } }, catalogs, park, teams);
     expect(item).toMatchObject({ lengthMm: 50, widthMm: 7, radiusStartMm: 100, radiusEndMm: 150 });
   });
+  describe('unidades del radio', () => {
+    const tipCatalogs = { ...catalogs, locations: [...catalogs.locations, { id: 3, code: 'T-WW', zone: 'tip', side: 'WW' }, { id: 4, code: 'R-WW', zone: 'root', side: 'WW' }] };
+    const draft = (attributes, bladeLengthM = 44) => findingToDraft({
+      ...base, attributes: { damage_type: 'Ampollas en el coat', ...attributes },
+      inspectionTurbine: { ...base.inspectionTurbine, bladeLengthM },
+    }, tipCatalogs, park, teams);
+
+    it('radius en metros como texto', () => {
+      const { item, missing } = draft({ radius: '43.93', length_mm: '70' });
+      expect(item.radiusStartMm).toBe(43930);
+      expect(item.radiusEndMm).toBe(44000);
+      expect(item.locationId).toBe(3);
+      expect(missing).toEqual([]);
+    });
+    it('radius ya en mm', () => {
+      const { item } = draft({ radius: 38345.8 });
+      expect(item.radiusStartMm).toBe(38345.8);
+      expect(item.locationId).toBe(3);
+    });
+    it('radio negativo o mayor que la pala deja la zona por elegir', () => {
+      for (const attrs of [{ radio: '-0.72' }, { radius: '50.04' }]) {
+        const { item, missing } = draft(attrs);
+        expect(item.radiusStartMm).toBeNull();
+        expect(item.radiusEndMm).toBeNull();
+        expect(item.locationId).toBeNull();
+        expect(missing).toContain('zona');
+      }
+    });
+    it('sin largo de pala, hasta 200 se toma como metros', () => {
+      expect(draft({ radius: '12' }, null).item.radiusStartMm).toBe(12000);
+      expect(draft({ radius: '5000' }, null).item.radiusStartMm).toBe(5000);
+    });
+    it('hallazgo real con números como texto', () => {
+      const { item, missing } = draft({ radius_mm: '5000', length: '120.5', width: '30' });
+      expect(missing).toEqual([]);
+      expect(item).toMatchObject({ severity: 3, lengthMm: 120.5, widthMm: 30, radiusStartMm: 5000, radiusEndMm: 5120.5, locationId: 4 });
+    });
+  });
   it('lista lo que falta elegir', () => {
     const { item, missing } = findingToDraft({
       ...base, attributes: { damage_type: 'Otro' }, inspectionTurbine: { id: 'i9', name: '09', windTurbineId: null, bladeLengthM: 45 },

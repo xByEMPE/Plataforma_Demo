@@ -62,6 +62,22 @@ const num = (...values) => {
   return null;
 };
 
+// Radio en mm. `radius_mm` ya viene en mm; `radius`/`radio` pueden venir en metros (≤ 1.5 × largo de pala, o ≤ 200 sin largo) o en mm.
+// Radio ≤ 0 o mayor que la pala → null (la persona elige la zona).
+function radiusFromAttributes(attrs, bladeLengthM) {
+  const bladeM = num(bladeLengthM);
+  const bladeMm = bladeM != null ? bladeM * 1000 : null;
+  let mm = num(attrs.radius_mm);
+  if (mm == null) {
+    const raw = num(attrs.radius, attrs.radio);
+    if (raw == null) return null;
+    const limitM = bladeM != null ? bladeM * 1.5 : 200;
+    mm = raw <= limitM ? raw * 1000 : raw;
+  }
+  if (mm <= 0 || (bladeMm != null && mm > bladeMm)) return null;
+  return mm;
+}
+
 // Convierte un hallazgo en un borrador de daño. `item` queda en camelCase del front (el repositorio lo pasa a snake_case).
 // `missing` lista lo que la persona debe elegir: tipo, aerogenerador o zona.
 export function findingToDraft(finding, catalogs, parkTurbines, teams) {
@@ -76,7 +92,7 @@ export function findingToDraft(finding, catalogs, parkTurbines, teams) {
 
   const lengthMm = num(attrs.length_mm, attrs.length);
   const widthMm = num(attrs.width_mm, attrs.width);
-  const radiusStartMm = num(attrs.radius_mm, attrs.radius, attrs.radio);
+  const radiusStartMm = radiusFromAttributes(attrs, finding?.inspectionTurbine?.bladeLengthM);
   const radiusEndMm = radiusStartMm != null && lengthMm != null ? radiusStartMm + lengthMm : null;
 
   const zone = zoneFromRadius(radiusStartMm, finding?.inspectionTurbine?.bladeLengthM);

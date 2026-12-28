@@ -130,6 +130,34 @@ describe('copyInspectionPhoto', () => {
   });
 });
 
+describe('copyInspectionPhoto (éxito)', () => {
+  it('descarga de images y sube con source inspeccion y la captura', async () => {
+    state.download.mockResolvedValue({ data: new Blob(['x'], { type: 'image/jpeg' }), error: null });
+    state.rpc.mockResolvedValue({ data: 'ph1', error: null });
+    const { copyInspectionPhoto } = repo;
+    await expect(copyInspectionPhoto('p1', 'd1', 'a/b.jpg', 'c1')).resolves.toBe(true);
+    expect(state.download).toHaveBeenCalledWith('images', 'a/b.jpg');
+    expect(state.upload.mock.calls[0][0]).toBe('damage-photos');
+    expect(state.rpc).toHaveBeenCalledWith('register_damage_photo', expect.objectContaining({ p_source: 'inspeccion', p_capture: 'c1' }));
+  });
+});
+
+describe('getCatalogs', () => {
+  it('arma equipos con sus aerogeneradores y ordena natural', async () => {
+    state.responses.projects_backoffice = ok([{ wind_farm_id: 'farm' }]);
+    state.responses.wind_turbines = ok([{ id: 'w10', name: 'WTG 10' }, { id: 'w2', name: 'WTG 2' }]);
+    state.responses.project_teams = ok([{ id: 'e1', name: 'Equipo 1' }, { id: 'e2', name: 'Equipo 2' }]);
+    state.responses.project_team_turbines = ok([{ team_id: 'e1', turbine_id: 'w2' }, { team_id: 'e1', turbine_id: 'w10' }]);
+    state.responses.repair_damage_types = ok([{ id: 't', name: 'X', family_code: 'f' }]);
+    state.responses.repair_damage_type_aliases = ok([{ alias: 'a', damage_type_id: 't' }]);
+    const c = await repo.getCatalogs('p1');
+    expect(c.turbines.map((t) => t.name)).toEqual(['WTG 2', 'WTG 10']);
+    expect(c.teams).toEqual([{ id: 'e1', name: 'Equipo 1', turbineIds: ['w2', 'w10'] }, { id: 'e2', name: 'Equipo 2', turbineIds: [] }]);
+    expect(c.types).toEqual([{ id: 't', name: 'X', familyCode: 'f' }]);
+    expect(c.aliases).toEqual([{ alias: 'a', damageTypeId: 't' }]);
+  });
+});
+
 describe('listFindings', () => {
   it('marca los ya importados y arma la forma del hallazgo', async () => {
     state.responses.findings = ok([{
