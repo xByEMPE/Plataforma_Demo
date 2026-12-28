@@ -7,6 +7,9 @@
 // y la contraseña LOCAL_DEV_PASSWORD. Escucha únicamente en 127.0.0.1 (ver docker-compose.yml).
 import http from 'node:http';
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 
 const SECRET = process.env.JWT_SECRET;
 const POSTGREST = new URL(process.env.POSTGREST_URL || 'http://postgrest:3000');
@@ -140,10 +143,192 @@ const functions = async (req, res, path) => {
   return send(res, STATUS_BY_CODE[data?.code] ?? 400, { error: data?.message || fn.fail });
 };
 
+// /storage/v1/object/*: almacenamiento LOCAL mínimo (solo Docker) con la forma de Supabase Storage, para @supabase/storage-js.
+// Los archivos viven en STORAGE_DIR/<bucket>/<ruta> (+ metadatos en STORAGE_DIR/.meta). Los PERMISOS los decide la base:
+// RPC storage_local_put / storage_local_can_read / storage_local_delete (api/02_storage_local.sql) con el JWT de quien
+// llama, así aplica la RLS de storage.objects. El service role se salta la base (solo para sembrar archivos).
+//   POST|PUT /object/{bucket}/{ruta}            subir (FormData, Blob o binario crudo; x-upsert)
+//   POST     /object/sign/{bucket}/{ruta}       {expiresIn} -> {signedURL: "/object/sign/...?token="}
+//   POST     /object/sign/{bucket}              {expiresIn, paths} -> [{path, signedURL, error}]
+//   GET      /object/sign/{bucket}/{ruta}?token=  lectura firmada (sin JWT)
+//   GET      /object/{bucket}/{ruta} | /object/authenticated/{bucket}/{ruta}   descarga con JWT
+//   DELETE   /object/{bucket} {prefixes} | /object/{bucket}/{ruta}
+const STORAGE_DIR = process.env.STORAGE_DIR || '/data';
+const MAX_UPLOAD = 50 * 1024 * 1024;
+const BUCKET_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const sErr = (res, status, error, message) => send(res, status, { statusCode: String(status), error, message });
+const decodePath = (segs) => {
+  try { return segs.map(decodeURIComponent).join('/'); } catch { return null; }
+};
+// Rechaza rutas vacías, absolutas, con "..", ".", barras invertidas o caracteres de control.
+const safeName = (name) => {
+  if (!name || name.length > 1024 || name.startsWith('/') || /[\\\0-\x1f]/.test(name)) return false;
+  return name.split('/').every((p) => p && p !== '.' && p !== '..');
+};
+const filePath = (bucket, name) => join(STORAGE_DIR, bucket, name);
+const metaPath = (bucket, name) => join(STORAGE_DIR, '.meta', bucket, `${name}.json`);
+const readRaw = (req) => new Promise((resolve, reject) => {
+  const chunks = []; let size = 0;
+  req.on('data', (c) => {
+    size += c.length;
+    if (size > MAX_UPLOAD) { reject(Object.assign(new Error('too large'), { status: 413 })); req.destroy(); return; }
+    chunks.push(c);
+  });
+  req.on('end', () => resolve(Buffer.concat(chunks)));
+  req.on('error', reject);
+});
+const tokenOf = (req) => (req.headers.authorization || '').replace(/^Bearer /i, '');
+const callerOf = (req) => {
+  const claims = verify(tokenOf(req));
+  return claims && (claims.role === 'authenticated' || claims.role === 'service_role') ? claims : null;
+};
+const rpc = (req, name, args) => fetch(`${POSTGREST.origin}/rpc/${name}`, {
+  method: 'POST',
+  headers: { apikey: req.headers.apikey || '', authorization: `Bearer ${tokenOf(req)}`, 'content-type': 'application/json' },
+  body: JSON.stringify(args),
+});
+// ¿puede leer? true si service role o si la base lo permite
+const canRead = async (req, claims, bucket, name) => {
+  if (claims.role === 'service_role') return true;
+  const r = await rpc(req, 'storage_local_can_read', { p_bucket: bucket, p_name: name });
+  return r.ok && (await r.json()) === true;
+};
+// Token de lectura firmado (HMAC con el secreto local, con prefijo propio para no confundirse con un JWT).
+const mkToken = (bucket, name, ttl) => {
+  const body = Buffer.from(JSON.stringify({ b: bucket, n: name, e: Math.floor(Date.now() / 1000) + ttl })).toString('base64url');
+  return `${body}.${createHmac('sha256', SECRET).update(`storage:${body}`).digest('base64url')}`;
+};
+const checkToken = (token, bucket, name) => {
+  const [body, mac] = String(token || '').split('.');
+  if (!body || !mac) return false;
+  const good = createHmac('sha256', SECRET).update(`storage:${body}`).digest();
+  const given = Buffer.from(mac, 'base64url');
+  if (good.length !== given.length || !timingSafeEqual(good, given)) return false;
+  try {
+    const t = JSON.parse(Buffer.from(body, 'base64url').toString());
+    return t.b === bucket && t.n === name && t.e > Date.now() / 1000;
+  } catch { return false; }
+};
+const signedPath = (bucket, name, ttl) =>
+  `/object/sign/${bucket}/${name.split('/').map(encodeURIComponent).join('/')}?token=${mkToken(bucket, name, ttl)}`;
+const expiresOf = (b) => {
+  const n = Number(b?.expiresIn);
+  return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), 7 * 86400) : 3600;
+};
+const streamFile = async (res, bucket, name, head) => {
+  let st; let meta = {};
+  try { st = await stat(filePath(bucket, name)); } catch { return sErr(res, 404, 'not_found', 'Object not found'); }
+  try { meta = JSON.parse(await readFile(metaPath(bucket, name), 'utf8')); } catch { /* sin metadatos */ }
+  res.writeHead(200, {
+    'content-type': meta.mimetype || 'application/octet-stream', 'content-length': st.size,
+    'cache-control': 'max-age=3600', 'x-content-type-options': 'nosniff',
+  });
+  if (head) return res.end();
+  createReadStream(filePath(bucket, name)).pipe(res);
+};
+
+const upload = async (req, res, claims, bucket, name) => {
+  if (!safeName(name)) return sErr(res, 400, 'InvalidKey', 'Invalid key');
+  const raw = await readRaw(req);
+  const ctype = req.headers['content-type'] || '';
+  let data = raw; let mime = ctype.split(';')[0].trim() || 'application/octet-stream';
+  if (ctype.startsWith('multipart/form-data')) {
+    const form = await new Response(raw, { headers: { 'content-type': ctype } }).formData().catch(() => null);
+    const file = form && [...form.values()].find((v) => typeof v !== 'string');
+    if (!file) return sErr(res, 400, 'InvalidRequest', 'No file in multipart body');
+    data = Buffer.from(await file.arrayBuffer()); mime = file.type || 'application/octet-stream';
+  }
+  const upsert = String(req.headers['x-upsert']).toLowerCase() === 'true' || req.method === 'PUT';
+  // 1) archivo temporal  2) permisos en la base (fila en storage.objects)  3) mover a su sitio. Si falla, no queda nada.
+  const dest = filePath(bucket, name);
+  const tmp = join(STORAGE_DIR, '.tmp', `${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  await mkdir(dirname(tmp), { recursive: true });
+  await writeFile(tmp, data);
+  let id = null;
+  try {
+    if (claims.role !== 'service_role') {
+      const r = await rpc(req, 'storage_local_put', { p_bucket: bucket, p_name: name, p_mime: mime, p_size: data.length, p_upsert: upsert });
+      const out = await r.json().catch(() => null);
+      if (!r.ok) {
+        const status = out?.code === '23505' ? 409 : out?.code === '42501' ? 403 : out?.code === '23503' ? 404 : 400;
+        const label = { 409: 'Duplicate', 403: 'Unauthorized', 404: 'Bucket not found', 400: 'InvalidRequest' }[status];
+        return sErr(res, status, label, status === 404 ? 'Bucket not found' : out?.message || 'No se pudo subir');
+      }
+      id = out;
+    }
+    await mkdir(dirname(dest), { recursive: true });
+    await rename(tmp, dest);
+    await mkdir(dirname(metaPath(bucket, name)), { recursive: true });
+    await writeFile(metaPath(bucket, name), JSON.stringify({ mimetype: mime, size: data.length }));
+  } finally {
+    await rm(tmp, { force: true });
+  }
+  return send(res, 200, { Id: id, Key: `${bucket}/${name}` });
+};
+
+const storage = async (req, res, url) => {
+  const segs = url.pathname.replace(/^\/storage\/v1\/object\/?/, '').split('/').filter((s) => s !== '');
+  if (!url.pathname.startsWith('/storage/v1/object') || !segs.length) return sErr(res, 404, 'not_found', 'ruta no soportada por el gateway local');
+  const signed = segs[0] === 'sign';
+  // Lectura firmada: sin JWT, solo el token.
+  if (signed && req.method === 'GET') {
+    const bucket = segs[1]; const name = decodePath(segs.slice(2));
+    if (!BUCKET_RE.test(bucket || '') || !name || !safeName(name)) return sErr(res, 400, 'InvalidKey', 'Invalid key');
+    if (!checkToken(url.searchParams.get('token'), bucket, name)) return sErr(res, 400, 'InvalidJWT', 'Invalid or expired token');
+    return streamFile(res, bucket, name, false);
+  }
+  const claims = callerOf(req);
+  if (!claims) return sErr(res, 401, 'Unauthorized', 'Sesión no válida');
+  const parts = signed || segs[0] === 'authenticated' ? segs.slice(1) : segs;
+  const bucket = parts[0];
+  if (!BUCKET_RE.test(bucket || '')) return sErr(res, 400, 'InvalidBucket', 'Invalid bucket');
+  const name = parts.length > 1 ? decodePath(parts.slice(1)) : null;
+  if (parts.length > 1 && (name === null || !safeName(name))) return sErr(res, 400, 'InvalidKey', 'Invalid key');
+
+  if (signed && req.method === 'POST') {
+    const body = await readBody(req);
+    if (name) {
+      if (!(await canRead(req, claims, bucket, name))) return sErr(res, 400, 'not_found', 'Object not found');
+      return send(res, 200, { signedURL: signedPath(bucket, name, expiresOf(body)) });
+    }
+    const paths = Array.isArray(body.paths) ? body.paths.map(String) : [];
+    const out = [];
+    for (const p of paths) {
+      const ok = safeName(p) && (await canRead(req, claims, bucket, p));
+      out.push(ok
+        ? { path: p, signedURL: signedPath(bucket, p, expiresOf(body)), error: null }
+        : { path: p, signedURL: null, error: 'Either the object does not exist or you do not have access to this object' });
+    }
+    return send(res, 200, out);
+  }
+  if (!signed && name && (req.method === 'POST' || req.method === 'PUT')) return upload(req, res, claims, bucket, name);
+  if (!signed && name && (req.method === 'GET' || req.method === 'HEAD')) {
+    if (!(await canRead(req, claims, bucket, name))) return sErr(res, 404, 'not_found', 'Object not found');
+    return streamFile(res, bucket, name, req.method === 'HEAD');
+  }
+  if (!signed && req.method === 'DELETE') {
+    let names;
+    if (name) names = [name];
+    else { const b = await readBody(req); names = Array.isArray(b.prefixes) ? b.prefixes.map(String).filter(safeName) : []; }
+    let deleted = names;
+    if (claims.role !== 'service_role') {
+      const r = await rpc(req, 'storage_local_delete', { p_bucket: bucket, p_names: names });
+      if (!r.ok) return sErr(res, 400, 'InvalidRequest', 'No se pudo borrar');
+      deleted = await r.json();
+    }
+    for (const n of deleted) {
+      await rm(filePath(bucket, n), { force: true });
+      await rm(metaPath(bucket, n), { force: true });
+    }
+    return send(res, 200, deleted.map((n) => ({ name: n, bucket_id: bucket })));
+  }
+  return sErr(res, 404, 'not_found', 'ruta no soportada por el gateway local');
+};
+
 const CORS = {
   'access-control-allow-origin': '*',
-  'access-control-allow-methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
-  'access-control-allow-headers': 'apikey,authorization,content-type,x-client-info,prefer,range,accept-profile,content-profile,x-supabase-api-version',
+  'access-control-allow-methods': 'GET,POST,PUT,PATCH,DELETE,HEAD,OPTIONS',
+  'access-control-allow-headers': 'apikey,authorization,content-type,x-client-info,prefer,range,accept-profile,content-profile,x-supabase-api-version,x-upsert,cache-control,x-metadata',
   'access-control-expose-headers': 'content-range,content-type',
 };
 
@@ -154,6 +339,7 @@ http.createServer(async (req, res) => {
   try {
     if (url.pathname.startsWith('/auth/v1/')) return await auth(req, res, url.pathname, url);
     if (url.pathname.startsWith('/functions/v1/')) return await functions(req, res, url.pathname);
+    if (url.pathname.startsWith('/storage/v1/')) return await storage(req, res, url);
     if (url.pathname.startsWith('/rest/v1/')) {
       const upstream = http.request({
         host: POSTGREST.hostname, port: POSTGREST.port, method: req.method,

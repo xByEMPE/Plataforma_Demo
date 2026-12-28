@@ -49,5 +49,7 @@ services:
       - "127.0.0.1:54351:54341"
     volumes:
       - ./api:/app:ro
+      - storage_norm:/data   # archivos del almacenamiento local (/storage/v1), solo Docker
 volumes:
   pgdata_norm:
+  storage_norm:
