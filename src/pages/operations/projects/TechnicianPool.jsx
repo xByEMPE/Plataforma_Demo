@@ -20,7 +20,7 @@ const MoveSelect = ({ person, teams, current, inProject, onMove }) => {
       value=""
       onChange={(e) => onMove(person.id, e.target.value === REMOVE ? null : e.target.value)}
       aria-label={tx('Mover a {{nombre}}', { nombre: person.name })}
-      className={cn(INPUT, 'w-auto shrink-0 px-2 py-1 text-xs')}
+      className={cn(INPUT, 'w-40 max-w-[11rem] shrink-0 px-2 py-1 text-xs')}
     >
       <option value="">{tx('Mover a')}</option>
       {teams.map((t) => (
@@ -89,14 +89,18 @@ const TechnicianPool = ({ roster, teams, assignedIds, teamOf, onMove }) => {
               key={p.id}
               draggable
               onDragStart={(e) => startDrag(e, p.id)}
-              className="flex cursor-grab items-center gap-2 rounded-md border border-line-subtle bg-surface-card px-2 py-1.5"
+              className="flex cursor-grab flex-col gap-1.5 rounded-md border border-line-subtle bg-surface-card px-2 py-1.5"
             >
-              <GripVertical size={14} aria-hidden="true" className="shrink-0 text-ink-muted" />
-              <span title={p.label} className="line-clamp-2 min-w-0 flex-1 break-words text-sm text-ink">{p.label}</span>
-              <span className={cn('shrink-0 rounded-full border px-2 py-0.5 text-xs', team ? team.color : mine ? NO_TEAM_BADGE : FREE_BADGE)}>
-                {team ? team.label : mine ? tx('Sin equipo') : tx('Disponible')}
-              </span>
-              <MoveSelect person={p} teams={teams} current={team?.key} inProject={mine} onMove={onMove} />
+              <div className="flex items-start gap-2">
+                <GripVertical size={14} aria-hidden="true" className="mt-0.5 shrink-0 text-ink-muted" />
+                <span title={p.label} className="min-w-0 flex-1 break-words text-sm text-ink">{p.label}</span>
+              </div>
+              <div className="flex items-center justify-between gap-2 pl-6">
+                <span className={cn('shrink-0 rounded-full border px-2 py-0.5 text-xs', team ? team.color : mine ? NO_TEAM_BADGE : FREE_BADGE)}>
+                  {team ? team.label : mine ? tx('Sin equipo') : tx('Disponible')}
+                </span>
+                <MoveSelect person={p} teams={teams} current={team?.key} inProject={mine} onMove={onMove} />
+              </div>
             </li>
           );
         })}
