@@ -32,9 +32,16 @@ reparación no puede generar informe. Hoy el portal no crea ni asigna daños. El
    ese registro; hay que decidir cómo guardar la pala de un daño nuevo (ver «Preguntas abiertas»).
 
 ## Preguntas abiertas (en pausa)
-- Pala del daño sin tocar el registro: propuesta del controlador — `blade_id` deja de ser obligatorio para los daños nuevos
-  y la pala se guarda solo como `blade_position` (A/B/C) del aerogenerador; falta confirmar con Enrique que la app tolera un
-  daño sin `blade_id`.
+- ~~Pala del daño sin tocar el registro~~ **Resuelta (usuario, 28-dic):** «no contamos con información más a detalle de una
+  pala; el técnico en sitio captura qué pala trabajará para corroborar si coincide con el daño ligado, y captura número de
+  serie. Cuando se cree el proyecto, se selecciona la turbina que se asignará a cada equipo (si aplica) y la pala A, B o C, y
+  ahí es donde se ligará el daño, en base al proyecto, número de máquina, pala y equipo.» → el daño nuevo se identifica por
+  proyecto + aerogenerador del parque (`turbine_id` → `wind_turbines`) + `blade_position` A/B/C + equipo; `blade_id` queda
+  vacío (deja de ser obligatorio) y el número de serie lo captura la app en sitio.
+- ~~Dónde se asignan aerogenerador y pala a cada equipo~~ **Resuelta (usuario, 28-dic: «en el equipo y el daño»):** en el
+  paso 4 del asistente cada equipo puede elegir sus aerogeneradores del parque (opcional, «si aplica»); al crear o importar
+  un daño, su equipo se propone solo con el equipo que tiene ese aerogenerador y se puede cambiar. La pala A/B/C va en cada
+  daño. Hace falta guardar los aerogeneradores de cada equipo del proyecto (tabla nueva o columna; lo decide el plan).
 - ~~Fotos de referencia para técnicos~~ **Resuelta (usuario, 28-dic: «si»):** el técnico también ve las fotos del daño en el
   portal, en «Mis informes de reparación», solo lectura (además de planner/coordinador en la pestaña «Daños»). No van en la
   app ni en el informe PRO-002.
