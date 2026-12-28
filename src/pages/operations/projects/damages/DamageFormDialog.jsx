@@ -21,6 +21,15 @@ const SIDES = [
   { value: 'WW', label: () => tx('Concha WW (presión)') },
 ];
 const MEASURES = ['lengthMm', 'widthMm', 'radiusStartMm', 'radiusEndMm'];
+// Mismos límites que el bucket damage-photos (ops_07): JPEG, PNG, WebP o HEIC de hasta 15 MB.
+const PHOTO_MAX_BYTES = 15 * 1024 * 1024;
+const PHOTO_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/heic']);
+const PHOTO_EXT = /\.(jpe?g|png|webp|heic)$/i;
+const acceptablePhoto = (file) => {
+  const type = String(file?.type ?? '').toLowerCase();
+  const isImage = type ? PHOTO_TYPES.has(type) : PHOTO_EXT.test(file?.name ?? '');
+  return isImage && Number(file?.size ?? 0) <= PHOTO_MAX_BYTES;
+};
 
 const EMPTY = {
   turbineId: '', bladePosition: '', zone: '', side: '', familyCode: '', damageTypeId: '', severity: '',
@@ -96,6 +105,7 @@ const DamageFormDialog = ({ projectId, catalogs, damage = null, onClose, onSaved
   const isEdit = Boolean(damage);
   const [form, setForm] = useState(() => initialForm(damage, catalogs));
   const [files, setFiles] = useState([]);
+  const [rejected, setRejected] = useState([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [failed, setFailed] = useState(null);
@@ -123,7 +133,9 @@ const DamageFormDialog = ({ projectId, catalogs, damage = null, onClose, onSaved
 
   const addFiles = (e) => {
     const picked = Array.from(e.target.files ?? []);
-    setFiles((prev) => [...prev, ...picked]);
+    // Se rechazan antes de guardar: el bucket no los aceptaría.
+    setRejected(picked.filter((f) => !acceptablePhoto(f)).map((f) => f.name));
+    setFiles((prev) => [...prev, ...picked.filter(acceptablePhoto)]);
     if (fileInput.current) fileInput.current.value = '';
   };
 
@@ -183,6 +195,7 @@ const DamageFormDialog = ({ projectId, catalogs, damage = null, onClose, onSaved
         teamId: teamFor(catalogs.teams, prev.turbineId),
       }));
       setFiles([]);
+      setRejected([]);
       setSavedNotice(true);
       return;
     }
@@ -307,6 +320,11 @@ const DamageFormDialog = ({ projectId, catalogs, damage = null, onClose, onSaved
               className="text-sm text-ink"
               onChange={addFiles}
             />
+            {rejected.length > 0 ? (
+              <div role="alert" className="flex flex-col gap-1 rounded-md border border-error-border bg-error-bg px-3 py-2 text-sm text-error-text">
+                {rejected.map((name) => <p key={name}>{tx('{{archivo}}: solo imágenes de hasta 15 MB', { archivo: name })}</p>)}
+              </div>
+            ) : null}
             {files.length > 0 ? (
               <ul className="flex flex-col gap-1">
                 {files.map((f, i) => (

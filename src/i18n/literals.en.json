@@ -1872,5 +1872,9 @@
   "Pala {{pala}}": "Blade {{pala}}",
   "{{n}} daños importados sin foto de la inspección": "{{n}} damages imported without the inspection photo",
   "Importando…": "Importing…",
-  "Importar ({{n}})": "Import ({{n}})"
+  "Importar ({{n}})": "Import ({{n}})",
+  "No tienes acceso a los daños de este proyecto.": "You do not have access to this project's damages.",
+  "{{archivo}}: solo imágenes de hasta 15 MB": "{{archivo}}: images up to 15 MB only",
+  "Categoría del hallazgo {{hallazgo}}": "Category of finding {{hallazgo}}",
+  "Categoría…": "Category…"
 }

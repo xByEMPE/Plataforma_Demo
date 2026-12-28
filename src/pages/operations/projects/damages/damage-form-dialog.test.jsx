@@ -140,6 +140,28 @@ describe('captura', () => {
     expect(onSaved).toHaveBeenCalled();
   });
 
+  it('rechaza antes de guardar lo que no es imagen y las fotos de más de 15 MB', async () => {
+    renderDialog();
+    fillRequired();
+    const ok = new File(['a'], 'ok.jpg', { type: 'image/jpeg' });
+    const heic = new File(['h'], 'sin-tipo.HEIC', { type: '' });
+    const pdf = new File(['p'], 'plano.pdf', { type: 'application/pdf' });
+    const big = new File(['b'], 'enorme.png', { type: 'image/png' });
+    Object.defineProperty(big, 'size', { value: 15 * 1024 * 1024 + 1 });
+    fireEvent.change(screen.getByLabelText('Fotos'), { target: { files: [ok, heic, pdf, big] } });
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent('plano.pdf: solo imágenes de hasta 15 MB');
+    expect(alert).toHaveTextContent('enorme.png: solo imágenes de hasta 15 MB');
+    expect(alert).not.toHaveTextContent('ok.jpg');
+    expect(screen.getByText('ok.jpg')).toBeInTheDocument();
+    expect(screen.getByText('sin-tipo.HEIC')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Quitar foto plano.pdf' })).toBeNull();
+    fireEvent.click(save());
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(mocks.repo.uploadPhoto).toHaveBeenCalledTimes(2);
+    expect(mocks.repo.uploadPhoto.mock.calls.map((c) => c[2].name)).toEqual(['ok.jpg', 'sin-tipo.HEIC']);
+  });
+
   it('«Guardar y capturar otro» conserva aerogenerador y pala y limpia lo demás', async () => {
     renderDialog();
     fillRequired();

@@ -124,6 +124,16 @@ describe('findingToDraft', () => {
     expect(missing).toEqual(['pala']);
     expect(item.bladePosition).toBeNull();
   });
+  it.each([[null], [''], ['0'], ['6'], ['2.5'], ['abc']])('categoría %s fuera de 1–5: falta «categoria» y no se manda', (severity) => {
+    const { item, missing } = findingToDraft({ ...base, severity }, catalogs, park, teams);
+    expect(missing).toEqual(['categoria']);
+    expect(item.severity).toBeNull();
+  });
+  it.each([['1', 1], [5, 5]])('categoría %s válida', (severity, expected) => {
+    const { item, missing } = findingToDraft({ ...base, severity }, catalogs, park, teams);
+    expect(missing).toEqual([]);
+    expect(item.severity).toBe(expected);
+  });
   it('lista lo que falta elegir', () => {
     const { item, missing } = findingToDraft({
       ...base, attributes: { damage_type: 'Otro' }, inspectionTurbine: { id: 'i9', name: '09', windTurbineId: null, bladeLengthM: 45 },

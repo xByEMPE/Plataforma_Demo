@@ -5,8 +5,13 @@ import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom';
 import '@/i18n/i18n';
 import ProjectDetailPage from './ProjectDetailPage';
 
-const mocks = vi.hoisted(() => ({ repo: { getProject: vi.fn(), getProjectProgress: vi.fn() }, ctx: {} }));
+const mocks = vi.hoisted(() => ({
+  repo: { getProject: vi.fn(), getProjectProgress: vi.fn() },
+  damages: { getPermissions: vi.fn(), listDamages: vi.fn(), getCatalogs: vi.fn(), listPhotos: vi.fn() },
+  ctx: {},
+}));
 vi.mock('@/data/repositories/projectsRepository', () => ({ getProjectsRepository: () => mocks.repo }));
+vi.mock('@/data/repositories/projectDamagesRepository', () => ({ getProjectDamagesRepository: () => mocks.damages }));
 vi.mock('@/contexts/PermissionsContext', () => ({ usePermissions: () => mocks.ctx }));
 // El detalle del cliente tiene su propia prueba (client-projects.test.jsx).
 vi.mock('./ClientProjectDetail', () => ({ default: ({ id }) => <p data-testid="client-project-detail">{id}</p> }));
@@ -38,6 +43,10 @@ const renderAt = (path) =>
 beforeEach(() => {
   mocks.repo.getProject.mockReset().mockResolvedValue(project());
   mocks.repo.getProjectProgress.mockReset().mockResolvedValue({});
+  mocks.damages.getPermissions.mockReset().mockResolvedValue({ canManage: false, canRead: true });
+  mocks.damages.listDamages.mockReset().mockResolvedValue([]);
+  mocks.damages.getCatalogs.mockReset().mockResolvedValue({ teams: [], turbines: [], locations: [], families: [], types: [], aliases: [] });
+  mocks.damages.listPhotos.mockReset().mockResolvedValue({});
   mocks.ctx = { loading: false, can: (p) => p === 'projects:write' };
 });
 
@@ -158,6 +167,38 @@ describe('ProjectDetailPage', () => {
     renderAt(`/operaciones/proyectos/${ID}`);
     await screen.findByRole('heading', { level: 1 });
     expect(screen.queryByRole('tab', { name: /Daños/ })).toBeNull();
+  });
+
+  it('Daños: oculta para quien la base no deja leer daños (dirección, comercial: canRead false)', async () => {
+    mocks.ctx = { loading: false, realRoleKey: 'direccion', can: () => false };
+    mocks.damages.getPermissions.mockResolvedValue({ canManage: false, canRead: false });
+    renderAt(`/operaciones/proyectos/${ID}/danos`);
+    await waitFor(() => expect(mocks.damages.getPermissions).toHaveBeenCalledWith(ID));
+    expect(await screen.findByRole('tab', { name: /Información/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByRole('tab', { name: /Daños/ })).toBeNull();
+    expect(screen.queryByText('Sin daños en este proyecto')).toBeNull();
+  });
+
+  it('Daños: si el permiso no se pudo leer, la pestaña se muestra con su error (no una lista vacía)', async () => {
+    mocks.ctx = { loading: false, realRoleKey: 'planner_palas', can: () => false };
+    mocks.damages.getPermissions.mockRejectedValue(new Error('sin conexión'));
+    renderAt(`/operaciones/proyectos/${ID}/danos`);
+    expect(await screen.findByRole('tab', { name: /Daños/ })).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByRole('alert')).toHaveTextContent('sin conexión');
+    expect(screen.queryByText('Sin daños en este proyecto')).toBeNull();
+  });
+
+  it('Daños: con canRead la pestaña abre la lista', async () => {
+    mocks.ctx = { loading: false, realRoleKey: 'supervisor', can: () => false };
+    renderAt(`/operaciones/proyectos/${ID}/danos`);
+    expect(await screen.findByText('Sin daños en este proyecto')).toBeInTheDocument();
+  });
+
+  it('Daños: técnicos y cliente no consultan el permiso', async () => {
+    mocks.ctx = { loading: false, realRoleKey: 'repairer', can: () => false };
+    renderAt(`/operaciones/proyectos/${ID}`);
+    await screen.findByRole('heading', { level: 1 });
+    expect(mocks.damages.getPermissions).not.toHaveBeenCalled();
   });
 
   it.each(['diarios', 'semanal', 'docs', 'plan'])('la pestaña %s muestra En desarrollo', async (tab) => {

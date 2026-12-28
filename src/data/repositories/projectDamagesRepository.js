@@ -96,14 +96,14 @@ async function uploadPhoto(projectId, damageId, file, { source = 'captura', capt
 export const getProjectDamagesRepository = () => ({
   async getPermissions(projectId) {
     const data = await rpc('my_damage_permissions', { p_project: projectId });
-    return { canManage: Boolean(data?.can_manage) };
+    return { canManage: Boolean(data?.can_manage), canRead: Boolean(data?.can_read) };
   },
 
   async listDamages(projectId) {
     const rows = await fetchAll((from, to) => supabase
       .from('repair_damages')
       .select(`id, repair_number, turbine_id, blade_position, location_id, damage_type_id, severity, length_mm, width_mm,
-        radius_start_mm, radius_end_mm, team_id, status, source_finding_id, created_at,
+        radius_start_mm, radius_end_mm, team_id, status, source_finding_id, created_at, is_archived, legacy_source, legacy_id,
         turbine:wind_turbines(name),
         location:repair_locations(code),
         damage_type:repair_damage_types(name, family_code),
@@ -217,6 +217,7 @@ export const getProjectDamagesRepository = () => ({
   },
 
   async listInspections(parkId) {
+    if (parkId == null || parkId === '') return []; // proyecto sin parque: no hay inspecciones que ofrecer
     const rows = unwrap(await supabase.from('projects').select('id, name, start_date, created_at')
       .eq('wind_farm_id', parkId).eq('project_type', 'DRONE')
       .order('start_date', { ascending: false, nullsFirst: false })) ?? [];
@@ -226,8 +227,8 @@ export const getProjectDamagesRepository = () => ({
   async listFindings(inspectionId, projectId) {
     const rows = await fetchAll((from, to) => supabase.from('findings').select(FINDING_SELECT)
       .eq('type', 'damage').eq('capture.blade.turbine.project_id', inspectionId).order('id').range(from, to));
-    const taken = unwrap(await supabase.from('repair_damages').select('source_finding_id')
-      .eq('project_id', projectId).not('source_finding_id', 'is', null)) ?? [];
+    const taken = await fetchAll((from, to) => supabase.from('repair_damages').select('source_finding_id')
+      .eq('project_id', projectId).not('source_finding_id', 'is', null).order('id').range(from, to));
     const imported = new Set(taken.map((d) => d.source_finding_id));
     return rows.map((f) => {
       const t = f.capture?.blade?.turbine;

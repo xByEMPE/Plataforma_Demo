@@ -80,7 +80,7 @@ function radiusFromAttributes(attrs, bladeLengthM) {
 }
 
 // Convierte un hallazgo en un borrador de daño. `item` queda en camelCase del front (el repositorio lo pasa a snake_case).
-// `missing` lista lo que la persona debe elegir: tipo, aerogenerador o zona.
+// `missing` lista lo que la persona debe elegir: tipo, aerogenerador, zona, pala o categoría.
 export function findingToDraft(finding, catalogs, parkTurbines, teams) {
   const attrs = finding?.attributes ?? {};
   const missing = [];
@@ -104,7 +104,10 @@ export function findingToDraft(finding, catalogs, parkTurbines, teams) {
   if (!bladePosition) missing.push('pala');
 
   const team = turbineId ? (teams ?? []).find((t) => (t.turbineIds ?? []).includes(turbineId)) : null;
-  const severity = num(finding?.severity);
+  // Categoría 1–5 (la base no acepta otra); si no, la persona la elige.
+  const rawSeverity = num(finding?.severity);
+  const severity = Number.isInteger(rawSeverity) && rawSeverity >= 1 && rawSeverity <= 5 ? rawSeverity : null;
+  if (severity == null) missing.push('categoria');
 
   return {
     item: {

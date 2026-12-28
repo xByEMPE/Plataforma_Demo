@@ -60,8 +60,8 @@ beforeEach(() => {
   onClose.mockReset();
   onImported.mockReset();
   mocks.repo.listInspections.mockResolvedValue([
-    { id: 'in2', name: 'Inspección nueva', date: '2026-12-01' },
-    { id: 'in1', name: 'Inspección vieja', date: '2026-06-01' },
+    { id: 'in2', name: 'Inspección nueva', date: '2026-12-01T00:00:00+00:00' },
+    { id: 'in1', name: 'Inspección vieja', date: '2026-04-13T00:00:00+00:00' },
   ]);
   mocks.repo.listFindings.mockResolvedValue(FINDINGS);
   mocks.repo.createDamages.mockResolvedValue(['d1', 'd2', 'd3', 'd4']);
@@ -76,7 +76,9 @@ describe('lista', () => {
     expect(mocks.repo.listInspections).toHaveBeenCalledWith('park1');
     expect(mocks.repo.listFindings).toHaveBeenCalledWith('in2', 'p1');
     expect(screen.getByLabelText('Inspección')).toHaveValue('in2');
-    expect(screen.getByRole('option', { name: 'Inspección vieja · 2026-06-01' })).toBeInTheDocument();
+    // start_date es timestamptz: se muestra el día con año («13 abr 2026»), sin la hora
+    expect(screen.getByRole('option', { name: 'Inspección vieja · 13 abr 2026' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Inspección nueva · 1 dic 2026' })).toBeInTheDocument();
   });
 
   it('agrupa por aerogenerador y pala, con tipo, Cat y sección; oculta los ya importados', async () => {
@@ -172,10 +174,12 @@ describe('equivalencias faltantes', () => {
   it('el tipo sin equivalencia se elige una vez por nombre y vale para todos sus hallazgos', async () => {
     renderDialog();
     await screen.findByText('Aerogenerador 01');
-    const section = screen.getByRole('region', { name: 'Tipos sin equivalencia' });
-    expect(within(section).getAllByText('Cosa rara')).toHaveLength(1);
+    // sin selección no hay tipos que elegir
+    expect(screen.queryByRole('region', { name: 'Tipos sin equivalencia' })).toBeNull();
     fireEvent.click(screen.getByRole('checkbox', { name: `Importar hallazgo ${L2}` }));
     fireEvent.click(screen.getByRole('checkbox', { name: `Importar hallazgo ${L3}` }));
+    const section = screen.getByRole('region', { name: 'Tipos sin equivalencia' });
+    expect(within(section).getAllByText('Cosa rara')).toHaveLength(1);
     expect(importBtn()).toBeDisabled();
     fireEvent.change(screen.getByLabelText('Familia para Cosa rara'), { target: { value: 'GR' } });
     fireEvent.change(screen.getByLabelText('Tipo para Cosa rara'), { target: { value: 'ty2' } });
@@ -225,6 +229,54 @@ describe('equivalencias faltantes', () => {
     fireEvent.click(importBtn());
     await waitFor(() => expect(mocks.repo.createDamages).toHaveBeenCalled());
     expect(mocks.repo.createDamages.mock.calls[0][1][0]).toMatchObject({ bladePosition: 'C' });
+  });
+
+  it('«Tipos sin equivalencia» lista solo los de la selección y conserva lo elegido al volver a marcar', async () => {
+    renderDialog();
+    await screen.findByText('Aerogenerador 01');
+    fireEvent.click(screen.getByRole('checkbox', { name: `Importar hallazgo ${L1}` }));
+    expect(screen.queryByRole('region', { name: 'Tipos sin equivalencia' })).toBeNull();
+    fireEvent.click(screen.getByRole('checkbox', { name: `Importar hallazgo ${L2}` }));
+    fireEvent.change(screen.getByLabelText('Familia para Cosa rara'), { target: { value: 'GR' } });
+    fireEvent.change(screen.getByLabelText('Tipo para Cosa rara'), { target: { value: 'ty2' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: `Importar hallazgo ${L2}` }));
+    expect(screen.queryByRole('region', { name: 'Tipos sin equivalencia' })).toBeNull();
+    fireEvent.click(screen.getByRole('checkbox', { name: `Importar hallazgo ${L3}` }));
+    expect(screen.getByLabelText('Tipo para Cosa rara')).toHaveValue('ty2');
+    expect(importBtn()).toBeEnabled();
+  });
+
+  it('la zona elegida aparece en el renglón (ids numéricos del catálogo)', async () => {
+    const catalogs = { ...CATALOGS, locations: [{ id: 7, code: 'Root-WW', zone: 'root', side: 'WW' }, { id: 8, code: 'Tip-WW', zone: 'tip', side: 'WW' }] };
+    mocks.repo.createDamages.mockResolvedValue(['d4']);
+    mocks.repo.listFindings.mockResolvedValue([FINDINGS[3]]);
+    render(<ImportFindingsDialog projectId="p1" catalogs={catalogs} onClose={onClose} onImported={onImported} />);
+    const g7 = (await screen.findByText('Aerogenerador 07')).closest('section');
+    fireEvent.click(within(g7).getByRole('checkbox', { name: `Importar hallazgo ${L4}` }));
+    expect(within(g7).queryByText('Tip-WW', { selector: 'span' })).toBeNull();
+    fireEvent.change(within(g7).getByLabelText(`Zona del hallazgo ${L4}`), { target: { value: '8' } });
+    expect(within(g7).getByText('Tip-WW', { selector: 'span' })).toBeInTheDocument();
+    fireEvent.change(within(g7).getByLabelText(`Aerogenerador del hallazgo ${L4}`), { target: { value: 't1' } });
+    fireEvent.click(importBtn());
+    await waitFor(() => expect(mocks.repo.createDamages).toHaveBeenCalled());
+    expect(mocks.repo.createDamages.mock.calls[0][1][0]).toMatchObject({ locationId: 8 });
+  });
+
+  it('una categoría fuera de 1–5 se elige en el renglón y bloquea «Importar» hasta entonces', async () => {
+    mocks.repo.listFindings.mockResolvedValue([finding('f7', { severity: 7 })]);
+    mocks.repo.createDamages.mockResolvedValue(['d7']);
+    renderDialog();
+    const label = 'Erosión leve · 01 pala A · LE · Cat 7';
+    await screen.findByText('Aerogenerador 01');
+    fireEvent.click(screen.getByRole('checkbox', { name: `Importar hallazgo ${label}` }));
+    expect(importBtn()).toBeDisabled();
+    const select = screen.getByLabelText(`Categoría del hallazgo ${label}`);
+    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['Categoría…', 'Cat 1', 'Cat 2', 'Cat 3', 'Cat 4', 'Cat 5']);
+    fireEvent.change(select, { target: { value: '4' } });
+    expect(importBtn()).toBeEnabled();
+    fireEvent.click(importBtn());
+    await waitFor(() => expect(mocks.repo.createDamages).toHaveBeenCalled());
+    expect(mocks.repo.createDamages.mock.calls[0][1][0]).toMatchObject({ severity: 4 });
   });
 
   it('aerogenerador y zona faltantes se eligen en el renglón', async () => {

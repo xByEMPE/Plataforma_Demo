@@ -247,7 +247,8 @@ const syncTeams = async (projectId, teams) => applyTeams(await planTeams(project
 /**
  * Deja `project_team_turbines` como piden los equipos (`turbineIds` de cada uno, ya con id real en `ids`): borra lo que
  * sobra y después inserta lo que falta, así un aerogenerador que cambia de equipo no choca con el índice único. Las filas
- * de un equipo desactivado se borran aquí (la cascada solo actúa al borrar el equipo). Un equipo sin `turbineIds` no se toca.
+ * de un equipo que ya no está activo (desactivado en este guardado o antes) se borran aquí (la cascada solo actúa al borrar
+ * el equipo). Un equipo activo sin `turbineIds` no se toca.
  * Sin diferencias no escribe nada.
  */
 const assertTurbinesNotShared = (teams) => {
@@ -277,9 +278,12 @@ const syncTeamTurbines = async (projectId, teams, ids, dropped = new Set(), curr
   // Un equipo recién creado no tiene filas: en el alta no hace falta leer.
   const rows = current ?? unwrap(await supabase.from('project_team_turbines').select('team_id, turbine_id').eq('project_id', projectId)).data ?? [];
   const have = new Set(rows.map((r) => keyOf(r.team_id, r.turbine_id)));
+  // Equipos activos tras guardar = los de `ids`. Una fila de cualquier otro equipo (desactivado ahora o antes) sobra.
+  const activeIds = new Set(ids.values());
   const removeByTeam = new Map();
   for (const r of rows) {
-    const gone = dropped.has(r.team_id) || (managed.has(r.team_id) && !wanted.has(keyOf(r.team_id, r.turbine_id)));
+    const gone = dropped.has(r.team_id) || !activeIds.has(r.team_id)
+      || (managed.has(r.team_id) && !wanted.has(keyOf(r.team_id, r.turbine_id)));
     if (gone) removeByTeam.set(r.team_id, [...(removeByTeam.get(r.team_id) ?? []), r.turbine_id]);
   }
   const msg = 'No se pudo guardar los aerogeneradores de los equipos';

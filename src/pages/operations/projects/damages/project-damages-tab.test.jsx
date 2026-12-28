@@ -107,6 +107,25 @@ describe('equipo y quitar (canManage)', () => {
     await waitFor(() => expect(mocks.repo.listDamages).toHaveBeenCalledTimes(2));
   });
 
+  it('un equipo ya inactivo sale como opción deshabilitada elegida, igual que la etiqueta', async () => {
+    mocks.repo.listDamages.mockResolvedValue([damage({ teamId: 'tm9', teamName: 'Equipo viejo' })]);
+    renderTab();
+    await screen.findByText('1 daños');
+    const select = screen.getByLabelText('Asignar equipo a A-1');
+    expect(select).toHaveValue('tm9');
+    const option = within(select).getByRole('option', { name: 'Equipo viejo' });
+    expect(option).toBeDisabled();
+    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['Sin equipo', 'Equipo viejo', 'Equipo 1', 'Equipo 2']);
+  });
+
+  it('sin canRead la pestaña muestra un error, no «Sin daños en este proyecto»', async () => {
+    mocks.repo.getPermissions.mockResolvedValue({ canManage: false, canRead: false });
+    mocks.repo.listDamages.mockResolvedValue([]);
+    renderTab();
+    expect(await screen.findByRole('alert')).toHaveTextContent('No tienes acceso a los daños de este proyecto.');
+    expect(screen.queryByText('Sin daños en este proyecto')).toBeNull();
+  });
+
   it('«Sin equipo» en el menú desasigna (null)', async () => {
     renderTab();
     await screen.findByText('3 daños');

@@ -114,6 +114,10 @@ const DamagesTable = ({ damages, photos, teams, canManage, selected, onToggle, o
                         onChange={(e) => onAssign([d.id], e.target.value || null)}
                       >
                         <option value="">{tx('Sin equipo')}</option>
+                        {/* Equipo ya inactivo: opción deshabilitada para que el selector coincida con la etiqueta. */}
+                        {d.teamId && !teams.some((t) => t.id === d.teamId) ? (
+                          <option value={d.teamId} disabled>{d.teamName ?? '—'}</option>
+                        ) : null}
                         {teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
                       </select>
                       {!d.hasFieldWork && !finalized ? (

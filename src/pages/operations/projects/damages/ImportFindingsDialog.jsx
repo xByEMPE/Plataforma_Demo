@@ -9,18 +9,28 @@ import { BTN_PRIMARY, BTN_SECONDARY, INPUT } from '@/lib/classes';
 import { findingToDraft, normalizeName, sideFromSection } from './damageImport';
 
 const BLADES = ['A', 'B', 'C'];
+const CATEGORIES = [1, 2, 3, 4, 5];
 const SELECT = `${INPUT} min-w-[9rem]`;
 const natural = (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
 
 const typeNameOf = (finding) => String(finding.attributes?.damage_type ?? '').trim();
 
+// Fecha de la inspección (start_date es timestamptz): «13 abr 2026». Se toma el día y se fija a mediodía para no cambiar de día
+// por la zona horaria.
+const inspectionDate = (date, locale) => {
+  const day = String(date ?? '').slice(0, 10);
+  const d = new Date(`${day}T12:00:00`);
+  return Number.isNaN(d.getTime()) ? String(date) : d.toLocaleDateString(locale, { day: 'numeric', month: 'short', year: 'numeric' });
+};
+
 /**
  * Diálogo para importar hallazgos de daño de una inspección con dron del parque del proyecto.
- * Solo se monta abierto. Lo que no se pudo equiparar (tipo, aerogenerador, zona) se elige aquí antes de importar.
+ * Solo se monta abierto. Lo que no se pudo equiparar (tipo, aerogenerador, zona, pala, categoría) se elige aquí antes de importar.
  * La importación es todo o nada (una sola llamada); después se copian las fotos una por una y, si alguna falla, se avisa.
  */
 const ImportFindingsDialog = ({ projectId, catalogs, onClose, onImported }) => {
-  useTranslation();
+  const { i18n } = useTranslation();
+  const locale = i18n?.language?.startsWith('en') ? 'en-US' : 'es-MX';
   const [inspections, setInspections] = useState(null);
   const [inspectionId, setInspectionId] = useState('');
   const [findings, setFindings] = useState(null);
@@ -33,6 +43,7 @@ const ImportFindingsDialog = ({ projectId, catalogs, onClose, onImported }) => {
   const [typeChoice, setTypeChoice] = useState({});
   const [turbineChoice, setTurbineChoice] = useState({});
   const [locationChoice, setLocationChoice] = useState({});
+  const [categoryChoice, setCategoryChoice] = useState({});
   const [importing, setImporting] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState(null);
@@ -78,6 +89,7 @@ const ImportFindingsDialog = ({ projectId, catalogs, onClose, onImported }) => {
     setTurbineChoice({});
     setLocationChoice({});
     setBladeChoice({});
+    setCategoryChoice({});
     setError('');
   };
 
@@ -105,25 +117,31 @@ const ImportFindingsDialog = ({ projectId, catalogs, onClose, onImported }) => {
       if (!out.turbineId) stillMissing.push('aerogenerador');
     }
     if (missing.includes('zona')) {
-      out.locationId = locationChoice[finding.id] || null;
+      const choice = locationChoice[finding.id];
+      out.locationId = choice ? (catalogs.locations.find((l) => String(l.id) === String(choice))?.id ?? null) : null;
       if (!out.locationId) stillMissing.push('zona');
     }
     if (missing.includes('pala')) {
       out.bladePosition = bladeChoice[finding.id] || null;
       if (!out.bladePosition) stillMissing.push('pala');
     }
+    if (missing.includes('categoria')) {
+      out.severity = Number(categoryChoice[finding.id]) || null;
+      if (!out.severity) stillMissing.push('categoria');
+    }
     return { item: out, missing: stillMissing };
   };
 
+  // Solo los nombres de los hallazgos elegidos; lo ya elegido (por nombre) se conserva si se vuelven a marcar.
   const unmatchedTypes = useMemo(() => {
     const names = new Map();
     offered.forEach((f) => {
-      if (!drafts.get(f.id).missing.includes('tipo')) return;
+      if (!selected.has(f.id) || !drafts.get(f.id).missing.includes('tipo')) return;
       const key = normalizeName(typeNameOf(f));
       if (!names.has(key)) names.set(key, typeNameOf(f));
     });
     return [...names].map(([key, name]) => ({ key, name }));
-  }, [offered, drafts]);
+  }, [offered, drafts, selected]);
 
   const groups = useMemo(() => {
     const byTurbine = new Map();
@@ -217,7 +235,7 @@ const ImportFindingsDialog = ({ projectId, catalogs, onClose, onImported }) => {
   const renderRow = (f) => {
     const { item, missing } = drafts.get(f.id);
     const isSelected = selected.has(f.id);
-    const location = catalogs.locations.find((l) => l.id === (locationChoice[f.id] || item.locationId));
+    const location = catalogs.locations.find((l) => String(l.id) === String(locationChoice[f.id] || item.locationId));
     const typeName = typeNameOf(f);
     const hallazgo = rowLabel(f);
     return (
@@ -270,6 +288,17 @@ const ImportFindingsDialog = ({ projectId, catalogs, onClose, onImported }) => {
             {locationsFor(f).map((l) => <option key={l.id} value={l.id}>{l.code}</option>)}
           </select>
         ) : null}
+        {isSelected && missing.includes('categoria') ? (
+          <select
+            className={SELECT}
+            aria-label={tx('Categoría del hallazgo {{hallazgo}}', { hallazgo })}
+            value={categoryChoice[f.id] ?? ''}
+            onChange={(e) => setCategoryChoice((prev) => ({ ...prev, [f.id]: e.target.value }))}
+          >
+            <option value="">{tx('Categoría…')}</option>
+            {CATEGORIES.map((c) => <option key={c} value={c}>{tx('Cat {{n}}', { n: c })}</option>)}
+          </select>
+        ) : null}
       </li>
     );
   };
@@ -284,7 +313,7 @@ const ImportFindingsDialog = ({ projectId, catalogs, onClose, onImported }) => {
         <label className="flex flex-col gap-1 text-sm font-medium text-ink">
           {tx('Inspección')}
           <select className={INPUT} value={inspectionId} disabled={importing || Boolean(result)} onChange={(e) => changeInspection(e.target.value)}>
-            {inspections.map((i) => <option key={i.id} value={i.id}>{i.date ? `${i.name} · ${i.date}` : i.name}</option>)}
+            {inspections.map((i) => <option key={i.id} value={i.id}>{i.date ? `${i.name} · ${inspectionDate(i.date, locale)}` : i.name}</option>)}
           </select>
         </label>
 

@@ -4,6 +4,7 @@ import { FolderKanban, Pencil } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { tx } from '@/i18n/tx';
 import { getProjectsRepository } from '@/data/repositories/projectsRepository';
+import { getProjectDamagesRepository } from '@/data/repositories/projectDamagesRepository';
 import { isProjectLocked } from '@/data/repositories/projectLifecycle';
 import { usePermissions } from '@/contexts/PermissionsContext';
 import DetailTemplate from '@/components/templates/DetailTemplate';
@@ -32,7 +33,8 @@ const TABS = Object.freeze([
   { id: 'danos', label: 'Daños', onlyPalas: true, hideForFieldRoles: true },
 ]);
 
-// Cuentas que no ven la pestaña «Daños»: técnicos (repairer, auxiliar) y cliente.
+// Cuentas que no ven la pestaña «Daños»: técnicos (repairer, auxiliar) y cliente. Del resto, solo quien la base marca con
+// `canRead` (my_damage_permissions); si el permiso no se pudo leer, la pestaña se muestra y da su estado de error.
 const FIELD_ROLES = new Set(['repairer', 'auxiliar']);
 
 /**
@@ -46,6 +48,7 @@ const StaffProjectDetail = ({ id, tab }) => {
   const { can, realRoleKey, isClient } = usePermissions();
   const [state, setState] = useState({ status: 'loading', project: null, error: '' });
   const [progress, setProgress] = useState(null);
+  const [damageAccess, setDamageAccess] = useState('loading'); // 'loading' | 'read' | 'none' | 'error'
 
   const load = useCallback(() => {
     let cancelled = false;
@@ -66,6 +69,21 @@ const StaffProjectDetail = ({ id, tab }) => {
   useEffect(() => load(), [load]);
 
   const { status, project, error } = state;
+  const hideField = Boolean(isClient) || FIELD_ROLES.has(realRoleKey);
+  const damagesProjectId = project && project.line === 'Palas' && !hideField ? project.id : null;
+
+  useEffect(() => {
+    if (!damagesProjectId) return undefined;
+    let cancelled = false;
+    setDamageAccess('loading');
+    getProjectDamagesRepository()
+      .getPermissions(damagesProjectId)
+      .then((perm) => !cancelled && setDamageAccess(perm?.canRead ? 'read' : 'none'))
+      .catch(() => !cancelled && setDamageAccess('error'));
+    return () => {
+      cancelled = true;
+    };
+  }, [damagesProjectId]);
 
   if (status === 'missing') {
     return (
@@ -76,8 +94,9 @@ const StaffProjectDetail = ({ id, tab }) => {
     );
   }
 
-  const hideField = Boolean(isClient) || FIELD_ROLES.has(realRoleKey);
-  const tabs = !project ? [] : TABS.filter((t) => (!t.onlyPalas || project.line === 'Palas') && !(t.hideForFieldRoles && hideField));
+  const showDamages = damageAccess === 'read' || damageAccess === 'error';
+  const tabs = !project ? [] : TABS.filter((t) => (!t.onlyPalas || project.line === 'Palas')
+    && !(t.hideForFieldRoles && (hideField || !showDamages)));
   const active = tabs.some((t) => t.id === tab) ? tab : 'info';
   const life = project?.lifecycle;
 

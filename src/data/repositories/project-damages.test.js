@@ -73,6 +73,9 @@ describe('listDamages', () => {
     const q = state.calls.find((c) => c.table === 'repair_damages');
     expect(q.ops).toContainEqual(['eq', 'is_archived', false]);
     expect(q.ops).toContainEqual(['is', 'legacy_source', null]);
+    // el filtro defensivo solo sirve si las columnas se piden
+    const select = q.ops.find(([op]) => op === 'select')[1];
+    ['is_archived', 'legacy_source', 'legacy_id'].forEach((col) => expect(select).toContain(col));
   });
 });
 
@@ -94,8 +97,12 @@ describe('createDamages', () => {
 
 describe('acciones', () => {
   it('permisos, assignTeam y archive', async () => {
-    state.rpc.mockResolvedValueOnce({ data: { can_manage: true }, error: null });
-    await expect(repo.getPermissions('p1')).resolves.toEqual({ canManage: true });
+    state.rpc.mockResolvedValueOnce({ data: { can_manage: true, can_read: true }, error: null });
+    await expect(repo.getPermissions('p1')).resolves.toEqual({ canManage: true, canRead: true });
+    state.rpc.mockResolvedValueOnce({ data: { can_manage: false, can_read: false }, error: null });
+    await expect(repo.getPermissions('p1')).resolves.toEqual({ canManage: false, canRead: false });
+    state.rpc.mockResolvedValueOnce({ data: null, error: null });
+    await expect(repo.getPermissions('p1')).resolves.toEqual({ canManage: false, canRead: false });
     state.rpc.mockResolvedValueOnce({ data: 2, error: null });
     await expect(repo.assignTeam(['a', 'b'], null)).resolves.toBe(2);
     expect(state.rpc).toHaveBeenLastCalledWith('assign_damages_team', { p_damages: ['a', 'b'], p_team: null });
@@ -197,5 +204,33 @@ describe('listFindings', () => {
     expect(list.map((f) => f.alreadyImported)).toEqual([false, true]);
     expect(list[0]).toMatchObject({ captureId: 'c1', bladePosition: 'A', inspectionTurbine: { name: '01', bladeLengthM: 45 } });
     expect(state.calls.find((c) => c.table === 'findings').ops).toContainEqual(['eq', 'type', 'damage']);
+  });
+
+  it('los ya importados se leen por páginas (más de 1000)', async () => {
+    state.responses.findings = ok([{ id: 'f1500', severity: '2', attributes: {}, capture: null }]);
+    let page = 0;
+    state.responses.repair_damages = () => {
+      page += 1;
+      if (page === 1) return ok(Array.from({ length: 1000 }, (_, i) => ({ source_finding_id: `f${i}` })));
+      return ok([{ source_finding_id: 'f1500' }]);
+    };
+    const list = await repo.listFindings('insp', 'p1');
+    expect(list[0].alreadyImported).toBe(true);
+    const ranges = state.calls.filter((c) => c.table === 'repair_damages').map((c) => c.ops.find(([op]) => op === 'range').slice(1));
+    expect(ranges).toEqual([[0, 999], [1000, 1999]]);
+  });
+});
+
+describe('listInspections', () => {
+  it('sin parque devuelve [] sin consultar', async () => {
+    await expect(repo.listInspections(null)).resolves.toEqual([]);
+    await expect(repo.listInspections(undefined)).resolves.toEqual([]);
+    expect(state.calls).toHaveLength(0);
+  });
+
+  it('con parque lista las inspecciones con dron del parque', async () => {
+    state.responses.projects = ok([{ id: 'i1', name: 'Inspección 2026', start_date: '2026-04-13T00:00:00+00:00' }]);
+    await expect(repo.listInspections('farm')).resolves.toEqual([{ id: 'i1', name: 'Inspección 2026', date: '2026-04-13T00:00:00+00:00' }]);
+    expect(state.calls[0].ops).toContainEqual(['eq', 'wind_farm_id', 'farm']);
   });
 });

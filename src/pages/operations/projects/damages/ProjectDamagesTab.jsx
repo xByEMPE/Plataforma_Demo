@@ -17,7 +17,8 @@ const SELECT = `${INPUT} min-w-[10rem]`;
 
 /**
  * Pestaña «Daños» del proyecto: lista, filtros (equipo, aerogenerador, «Sin equipo»), asignación de equipo (por renglón y
- * en lote) y «Quitar». Escribe solo quien `getPermissions` marca con `canManage`; el resto la ve en solo lectura.
+ * en lote) y «Quitar». Escribe solo quien `getPermissions` marca con `canManage`; el resto la ve en solo lectura
+ * (`canRead`; la página oculta la pestaña sin él y, si aun así se monta, muestra un error en vez de la lista vacía).
  * `toolbar` es el área donde las tareas de captura e importación añaden sus botones (solo con `canManage`).
  */
 const ProjectDamagesTab = ({ project, toolbar = null }) => {
@@ -41,6 +42,8 @@ const ProjectDamagesTab = ({ project, toolbar = null }) => {
       repo.listDamages(projectId),
       repo.getCatalogs(projectId),
     ]);
+    // Sin lectura la base devuelve una lista vacía: se muestra un error, nunca «Sin daños en este proyecto».
+    if (perm.canRead === false) throw new Error(tx('No tienes acceso a los daños de este proyecto.'));
     const photos = damages.some((d) => d.photoCount > 0)
       ? await repo.listPhotos(damages.filter((d) => d.photoCount > 0).map((d) => d.id)).catch(() => ({}))
       : {};

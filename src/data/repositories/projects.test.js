@@ -1092,6 +1092,16 @@ describe('updateProject', () => {
         expect(opsOf(writes[0], 'in')).toContainEqual(['in', 'turbine_id', ['w2']]);
       });
 
+      it('las filas de un equipo que ya estaba inactivo (de un guardado anterior) también se borran', async () => {
+        withTurbines([...rows, { team_id: 'team-viejo', turbine_id: 'w9' }]);
+        await repo.updateProject(ID, { ...draft, teams: teamsWith(['w1'], ['w2']), technicianTeams: {} });
+        const writes = turbineWrites();
+        expect(writes).toHaveLength(1);
+        expect(opsOf(writes[0], 'delete')).toHaveLength(1);
+        expect(opsOf(writes[0], 'eq')).toContainEqual(['eq', 'team_id', 'team-viejo']);
+        expect(opsOf(writes[0], 'in')).toContainEqual(['in', 'turbine_id', ['w9']]);
+      });
+
       it('un equipo nuevo recibe los suyos con el id recién creado', async () => {
         withTurbines([]);
         await repo.updateProject(ID, { ...draft, teams: [...sameTeams, { key: 'new-1', name: 'Equipo 3', turbineIds: ['w5'] }], technicianTeams: {} });
