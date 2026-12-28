@@ -375,7 +375,7 @@ describe('ProjectWizardPage', () => {
       next();
       choose('Parque', 'f2');
       await act(async () => { await vi.advanceTimersByTimeAsync(600); });
-      expect(screen.getByText(/Guardado en este equipo/)).toBeInTheDocument();
+      expect(screen.getByText(/Guardado en este navegador/)).toBeInTheDocument();
       first.unmount();
 
       renderWizard();

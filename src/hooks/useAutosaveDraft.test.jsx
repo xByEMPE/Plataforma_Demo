@@ -122,18 +122,18 @@ describe('AutosaveIndicator', () => {
 
   it('formatea hace N s y hace N min', () => {
     const { rerender } = render(<AutosaveIndicator savedAt={new Date('2026-12-10T12:00:07Z')} status="saved" now={now} />);
-    expect(screen.getByText('Guardado en este equipo · hace 3 s')).toBeInTheDocument();
+    expect(screen.getByText('Guardado en este navegador · hace 3 s')).toBeInTheDocument();
     rerender(<AutosaveIndicator savedAt={new Date('2026-12-10T11:56:10Z')} status="saved" now={now} />);
-    expect(screen.getByText('Guardado en este equipo · hace 4 min')).toBeInTheDocument();
+    expect(screen.getByText('Guardado en este navegador · hace 4 min')).toBeInTheDocument();
   });
 
   it('unavailable avisa que no se guarda', () => {
     render(<AutosaveIndicator savedAt={null} status="unavailable" now={now} />);
-    expect(screen.getByText('Sin guardar en este equipo')).toBeInTheDocument();
+    expect(screen.getByText('Sin guardar en este navegador')).toBeInTheDocument();
   });
 
   it('sin guardado todavía explica que se guardará al escribir', () => {
     render(<AutosaveIndicator savedAt={null} status="idle" now={now} />);
-    expect(screen.getByText(/se guarda en este equipo/i)).toBeInTheDocument();
+    expect(screen.getByText(/se guarda en este navegador/i)).toBeInTheDocument();
   });
 });
