@@ -4,7 +4,8 @@ import { useTranslation } from 'react-i18next';
 import { tx } from '@/i18n/tx';
 import { BTN_SECONDARY, INPUT } from '@/lib/classes';
 import { cn } from '@/lib/utils';
-import { droppedId, isTechnicianDrag, startDrag, teamColor } from './teamColors';
+import { droppedId, isTechnicianDrag, startDrag } from './teamDrag';
+import { teamColor } from './teamColors';
 
 const damagesNote = (n) =>
   n === 1 ? tx('Tiene 1 daño asignado; no se puede quitar todavía.') : tx('Tiene {{n}} daños asignados; no se puede quitar todavía.', { n });
@@ -19,12 +20,39 @@ const TeamCard = ({ team, index, label, members, damages, onAssign, onUnassign, 
   const [over, setOver] = useState(false);
   const [editing, setEditing] = useState(false);
   const inputRef = useRef(null);
+  const rootRef = useRef(null);
+  const editRef = useRef(null);
+  const startName = useRef('');
+  const pendingFocus = useRef(null);
   const noteId = `wz-team-damages-${index + 1}`;
 
   useEffect(() => {
     if (editing) inputRef.current?.focus();
   }, [editing]);
 
+  // Un elemento enfocado que desaparece deja el foco en el cuerpo: tras quitar una ficha pasa a la siguiente (o a «Editar»).
+  useEffect(() => {
+    const target = pendingFocus.current;
+    if (!target) return;
+    pendingFocus.current = null;
+    const chip = [...(rootRef.current?.querySelectorAll('[data-chip]') ?? [])].find((el) => el.dataset.chip === target);
+    (chip?.querySelector('button') ?? editRef.current)?.focus();
+  }, [members]);
+
+  const unassign = (id) => {
+    const at = members.findIndex((m) => m.id === id);
+    pendingFocus.current = members[at + 1]?.id ?? 'edit';
+    onUnassign(id);
+  };
+  const toggleEditing = () => {
+    if (!editing) startName.current = team.name;
+    setEditing((on) => !on);
+  };
+  const leaveEditing = (discard) => {
+    if (discard) onRename(team.key, startName.current);
+    setEditing(false);
+    editRef.current?.focus();
+  };
   const onDrop = (e) => {
     e.preventDefault();
     setOver(false);
@@ -35,6 +63,7 @@ const TeamCard = ({ team, index, label, members, damages, onAssign, onUnassign, 
   return (
     // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- zona para soltar; la alternativa con teclado es «Mover a»
     <div
+      ref={rootRef}
       role="group"
       aria-label={label}
       data-over={over ? 'true' : undefined}
@@ -56,7 +85,11 @@ const TeamCard = ({ team, index, label, members, damages, onAssign, onUnassign, 
             type="text"
             value={team.name}
             onChange={(e) => onRename(team.key, e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && setEditing(false)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') leaveEditing(false);
+              if (e.key === 'Escape') leaveEditing(true);
+            }}
+            onBlur={() => setEditing(false)}
             aria-label={tx('Nombre del equipo {{n}}', { n: index + 1 })}
             className={cn(INPUT, 'min-w-0 flex-1')}
           />
@@ -71,6 +104,7 @@ const TeamCard = ({ team, index, label, members, damages, onAssign, onUnassign, 
           {members.map((m) => (
             <li
               key={m.id}
+              data-chip={m.id}
               draggable
               onDragStart={(e) => startDrag(e, m.id)}
               className="flex cursor-grab items-center gap-1 rounded-md border border-line-subtle bg-surface-panel py-1 pl-1 pr-1.5 text-sm text-ink"
@@ -79,7 +113,7 @@ const TeamCard = ({ team, index, label, members, damages, onAssign, onUnassign, 
               {m.label}
               <button
                 type="button"
-                onClick={() => onUnassign(m.id)}
+                onClick={() => unassign(m.id)}
                 aria-label={tx('Quitar a {{nombre}} del proyecto', { nombre: m.name })}
                 className="rounded p-0.5 text-ink-muted hover:text-ink"
               >
@@ -92,7 +126,9 @@ const TeamCard = ({ team, index, label, members, damages, onAssign, onUnassign, 
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
-          onClick={() => setEditing((on) => !on)}
+          ref={editRef}
+          onMouseDown={(e) => editing && e.preventDefault()} // no le quita el foco al campo antes de «Listo»
+          onClick={toggleEditing}
           aria-label={editing ? undefined : tx('Editar {{nombre}}', { nombre: label })}
           className={BTN_SECONDARY}
         >

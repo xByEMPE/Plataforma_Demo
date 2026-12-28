@@ -1,35 +1,55 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { GripVertical } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { tx } from '@/i18n/tx';
-import { INPUT } from '@/lib/classes';
+import { BTN_SECONDARY, INPUT } from '@/lib/classes';
 import { cn } from '@/lib/utils';
-import { startDrag } from './teamColors';
+import { startDrag } from './teamDrag';
 
 const PILL = 'rounded-full border px-3 py-1 text-xs font-medium';
-const FREE_BADGE = 'border-status-done/40 bg-status-done/15 text-status-done';
+const FREE_BADGE = 'border-line-subtle text-ink-muted';
 const NO_TEAM_BADGE = 'border-status-alert/40 bg-status-alert/15 text-status-alert';
 
 const REMOVE = '__quitar';
 
-/** «Mover a»: alternativa al arrastre (tableta o teclado). Asigna, cambia de equipo o quita del proyecto y vuelve a «Mover a». */
-const MoveSelect = ({ person, teams, current, inProject, onMove }) => {
+/**
+ * «Mover a» + «Mover»: alternativa al arrastre (tableta o teclado) en dos pasos, porque en Windows la lista cerrada
+ * cambia de opción con cada flecha. Elegir no mueve a nadie; «Mover» asigna, cambia de equipo o quita del proyecto.
+ */
+const MoveControl = ({ person, teams, current, inProject, onMove }) => {
   useTranslation();
+  const [choice, setChoice] = useState('');
+  const go = () => {
+    const value = choice;
+    setChoice('');
+    onMove(person.id, value === REMOVE ? null : value);
+  };
   return (
-    <select
-      value=""
-      onChange={(e) => onMove(person.id, e.target.value === REMOVE ? null : e.target.value)}
-      aria-label={tx('Mover a {{nombre}}', { nombre: person.name })}
-      className={cn(INPUT, 'w-40 max-w-[11rem] shrink-0 px-2 py-1 text-xs')}
-    >
-      <option value="">{tx('Mover a')}</option>
-      {teams.map((t) => (
-        <option key={t.key} value={t.key} disabled={current === t.key}>
-          {t.label}
-        </option>
-      ))}
-      {inProject ? <option value={REMOVE}>{tx('Quitar del proyecto')}</option> : null}
-    </select>
+    <div className="ml-auto flex shrink-0 items-center gap-1">
+      <select
+        value={choice}
+        onChange={(e) => setChoice(e.target.value)}
+        aria-label={tx('Mover a {{nombre}}', { nombre: person.name })}
+        className={cn(INPUT, 'w-36 px-2 py-1 text-xs')}
+      >
+        <option value="">{tx('Mover a')}</option>
+        {teams.map((t) => (
+          <option key={t.key} value={t.key} disabled={current === t.key}>
+            {t.label}
+          </option>
+        ))}
+        {inProject ? <option value={REMOVE}>{tx('Quitar del proyecto')}</option> : null}
+      </select>
+      <button
+        type="button"
+        onClick={go}
+        disabled={!choice}
+        aria-label={tx('Mover {{nombre}}', { nombre: person.name })}
+        className={cn(BTN_SECONDARY, 'px-2 py-1 text-xs')}
+      >
+        {tx('Mover')}
+      </button>
+    </div>
   );
 };
 
@@ -41,12 +61,19 @@ const TechnicianPool = ({ roster, teams, assignedIds, teamOf, onMove }) => {
   useTranslation();
   const [term, setTerm] = useState('');
   const [filter, setFilter] = useState('all');
+  const searchRef = useRef(null);
   const inProject = new Set(assignedIds);
   const free = roster.filter((p) => !inProject.has(p.id)).length;
   const q = term.trim().toLowerCase();
   const rows = roster.filter(
     (p) => (filter === 'all' || (filter === 'in') === inProject.has(p.id)) && (!q || p.name.toLowerCase().includes(q)),
   );
+  // Si el movimiento saca a la persona de la lista filtrada, su fila se desmonta: el foco pasa al buscador.
+  const move = (id, teamKey) => {
+    const leaves = (filter === 'free' && teamKey) || (filter === 'in' && !teamKey);
+    onMove(id, teamKey);
+    if (leaves) searchRef.current?.focus();
+  };
   const pills = [
     ['all', tx('Todos')],
     ['free', tx('Disponibles ({{n}})', { n: free })],
@@ -59,6 +86,7 @@ const TechnicianPool = ({ roster, teams, assignedIds, teamOf, onMove }) => {
         {tx('Técnicos ({{n}})', { n: roster.length })}
       </h3>
       <input
+        ref={searchRef}
         type="search"
         value={term}
         onChange={(e) => setTerm(e.target.value)}
@@ -95,11 +123,14 @@ const TechnicianPool = ({ roster, teams, assignedIds, teamOf, onMove }) => {
                 <GripVertical size={14} aria-hidden="true" className="mt-0.5 shrink-0 text-ink-muted" />
                 <span title={p.label} className="min-w-0 flex-1 break-words text-sm text-ink">{p.label}</span>
               </div>
-              <div className="flex items-center justify-between gap-2 pl-6">
-                <span className={cn('shrink-0 rounded-full border px-2 py-0.5 text-xs', team ? team.color : mine ? NO_TEAM_BADGE : FREE_BADGE)}>
+              <div className="flex items-center gap-2 pl-6">
+                <span
+                  title={team ? team.label : undefined}
+                  className={cn('min-w-0 max-w-[10rem] truncate rounded-full border px-2 py-0.5 text-xs', team ? team.color : mine ? NO_TEAM_BADGE : FREE_BADGE)}
+                >
                   {team ? team.label : mine ? tx('Sin equipo') : tx('Disponible')}
                 </span>
-                <MoveSelect person={p} teams={teams} current={team?.key} inProject={mine} onMove={onMove} />
+                <MoveControl person={p} teams={teams} current={team?.key} inProject={mine} onMove={move} />
               </div>
             </li>
           );

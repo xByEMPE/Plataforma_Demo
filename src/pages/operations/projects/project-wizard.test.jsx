@@ -60,6 +60,7 @@ const pool = () => screen.getByRole('region', { name: /^Técnicos \(/ });
 const assignTo = (person, option) => {
   const select = screen.getByRole('combobox', { name: `Mover a ${person}` });
   fireEvent.change(select, { target: { value: within(select).getByRole('option', { name: option }).value } });
+  fireEvent.click(screen.getByRole('button', { name: `Mover ${person}` }));
 };
 const rename = (label, n, value) => {
   fireEvent.click(screen.getByRole('button', { name: `Editar ${label}` }));

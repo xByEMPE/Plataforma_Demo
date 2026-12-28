@@ -50,6 +50,11 @@ const dropOn = (source, target) => {
 const moveTo = (name, option) => {
   const select = screen.getByRole('combobox', { name: `Mover a ${name}` });
   fireEvent.change(select, { target: { value: within(select).getByRole('option', { name: option }).value } });
+  fireEvent.click(screen.getByRole('button', { name: `Mover ${name}` }));
+};
+const choose = (name, option) => {
+  const select = screen.getByRole('combobox', { name: `Mover a ${name}` });
+  fireEvent.change(select, { target: { value: within(select).getByRole('option', { name: option }).value } });
 };
 
 describe('TeamBoard', () => {
@@ -60,7 +65,7 @@ describe('TeamBoard', () => {
     expect(latest.draft.technicianTeams).toEqual({ p1: 't-2' });
     expect(within(card('Equipo 2')).getByText('Arath Soto')).toBeInTheDocument();
     expect(within(card('Equipo 2')).getByText('1 técnico')).toBeInTheDocument();
-    expect(screen.getByText('Arath Soto agregado a Equipo 2', { selector: '[aria-live]' })).toBeInTheDocument();
+    expect(within(screen.getByRole('status')).getByText('Arath Soto agregado a Equipo 2')).toBeInTheDocument();
   });
 
   it('soltarlo en otro equipo lo mueve: una sola ficha y sin duplicar', () => {
@@ -126,6 +131,69 @@ describe('TeamBoard', () => {
     moveTo('Beto Luna', 'Quitar del proyecto');
     expect(latest.draft.technicianIds).toEqual([]);
     expect(latest.draft.technicianTeams).toEqual({});
+  });
+
+  it('elegir en «Mover a» no mueve a nadie hasta pulsar «Mover», que luego vuelve a «Mover a»', () => {
+    setup({ ...BASE, technicianIds: ['p1'], technicianTeams: { p1: 't-1' } });
+    expect(screen.getByRole('button', { name: 'Mover Beto Luna' })).toBeDisabled();
+    choose('Beto Luna', 'Equipo 2');
+    expect(latest.draft.technicianIds).toEqual(['p1']);
+    expect(screen.getByRole('button', { name: 'Mover Beto Luna' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Mover Beto Luna' }));
+    expect(latest.draft.technicianTeams).toEqual({ p1: 't-1', p2: 't-2' });
+    expect(screen.getByRole('combobox', { name: 'Mover a Beto Luna' })).toHaveValue('');
+    choose('Beto Luna', 'Quitar del proyecto');
+    expect(latest.draft.technicianIds).toEqual(['p1', 'p2']);
+    fireEvent.click(screen.getByRole('button', { name: 'Mover Beto Luna' }));
+    expect(latest.draft.technicianIds).toEqual(['p1']);
+    expect(within(screen.getByRole('status')).getByText('Beto Luna quitado del proyecto')).toBeInTheDocument();
+  });
+
+  it('al quitar una ficha el foco pasa a la siguiente ficha o, si era la última, a «Editar»', () => {
+    setup({ ...BASE, technicianIds: ['p1', 'p2'], technicianTeams: { p1: 't-1', p2: 't-1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Quitar a Arath Soto del proyecto' }));
+    expect(screen.getByRole('button', { name: 'Quitar a Beto Luna del proyecto' })).toHaveFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'Quitar a Beto Luna del proyecto' }));
+    expect(screen.getByRole('button', { name: 'Editar Equipo 1' })).toHaveFocus();
+  });
+
+  it('si el movimiento saca la fila del filtro activo, el foco pasa al buscador', () => {
+    setup({ ...BASE, technicianIds: ['p1'], technicianTeams: { p1: 't-1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Disponibles (2)' }));
+    moveTo('Beto Luna', 'Equipo 2');
+    expect(screen.getByPlaceholderText('Buscar técnico por nombre…')).toHaveFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'En el proyecto (2)' }));
+    moveTo('Beto Luna', 'Quitar del proyecto');
+    expect(screen.getByPlaceholderText('Buscar técnico por nombre…')).toHaveFocus();
+  });
+
+  it('Enter confirma el nombre, Escape lo descarta y ambos devuelven el foco a «Editar»; el aviso se repite', () => {
+    setup();
+    fireEvent.click(screen.getByRole('button', { name: 'Editar Equipo 2' }));
+    const input = screen.getByRole('textbox', { name: 'Nombre del equipo 2' });
+    fireEvent.change(input, { target: { value: 'Norte' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(card('Norte')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Editar Norte' })).toHaveFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'Editar Norte' }));
+    const again = screen.getByRole('textbox', { name: 'Nombre del equipo 2' });
+    fireEvent.change(again, { target: { value: 'Otro' } });
+    fireEvent.keyDown(again, { key: 'Escape' });
+    expect(card('Norte')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Editar Norte' })).toHaveFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'Editar Norte' }));
+    fireEvent.blur(screen.getByRole('textbox', { name: 'Nombre del equipo 2' }));
+    expect(screen.queryByRole('textbox', { name: 'Nombre del equipo 2' })).toBeNull();
+  });
+
+  it('un aviso idéntico seguido se vuelve a anunciar (el contenido cambia de nodo)', () => {
+    setup();
+    dropOn(row('Arath Soto'), card('Equipo 2'));
+    const first = within(screen.getByRole('status')).getByText('Arath Soto agregado a Equipo 2');
+    fireEvent.click(screen.getByRole('button', { name: 'Quitar a Arath Soto del proyecto' }));
+    dropOn(row('Arath Soto'), card('Equipo 2'));
+    const second = within(screen.getByRole('status')).getByText('Arath Soto agregado a Equipo 2');
+    expect(second).not.toBe(first);
   });
 
   it('«Quitar del proyecto» solo se ofrece a quien ya está en el proyecto y el equipo actual no se repite', () => {

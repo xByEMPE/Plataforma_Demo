@@ -36,12 +36,14 @@ const unassignedNote = (n) =>
  */
 const TeamBoard = ({ draft, set, people, damageCounts = {} }) => {
   useTranslation();
-  const [announcement, setAnnouncement] = useState('');
+  const [announcement, setAnnouncement] = useState({ text: '', n: 0 });
   const addRef = useRef(null);
   const teams = draft.teams ?? [];
   const assigned = draft.technicianTeams ?? {};
   const roster = useMemo(() => buildRoster(people, draft.technicianIds), [people, draft.technicianIds]);
   const labeled = teams.map((t, i) => ({ key: t.key, label: (t.name ?? '').trim() ? t.name : tx('Nombre del equipo {{n}}', { n: i + 1 }), color: teamColor(i) }));
+  // El contenido cambia de nodo en cada aviso: un texto idéntico seguido se vuelve a leer.
+  const say = (text) => setAnnouncement((a) => ({ text, n: a.n + 1 }));
   const teamOf = (id) => (teams.some((t) => t.key === assigned[id]) ? assigned[id] : null);
   const unassigned = draft.technicianIds.filter((id) => !teamOf(id)).length;
 
@@ -54,13 +56,16 @@ const TeamBoard = ({ draft, set, people, damageCounts = {} }) => {
       technicianIds: prev.technicianIds.includes(id) ? prev.technicianIds : [...prev.technicianIds, id],
       technicianTeams: { ...(prev.technicianTeams ?? {}), [id]: teamKey },
     }));
-    setAnnouncement(tx('{{nombre}} agregado a {{equipo}}', { nombre: person.name, equipo: team.label }));
+    say(tx('{{nombre}} agregado a {{equipo}}', { nombre: person.name, equipo: team.label }));
   };
-  const unassign = (id) =>
+  const unassign = (id) => {
     set((prev) => {
       const { [id]: _released, ...rest } = prev.technicianTeams ?? {};
       return { technicianIds: prev.technicianIds.filter((t) => t !== id), technicianTeams: rest };
     });
+    const person = roster.find((p) => p.id === id);
+    if (person) say(tx('{{nombre}} quitado del proyecto', { nombre: person.name }));
+  };
   const move = (id, teamKey) => (teamKey ? assign(id, teamKey) : unassign(id));
 
   const add = () =>
@@ -88,7 +93,7 @@ const TeamBoard = ({ draft, set, people, damageCounts = {} }) => {
   return (
     <div className="flex flex-col gap-3">
       <p role="status" aria-live="polite" className="sr-only">
-        {announcement}
+        <span key={announcement.n}>{announcement.text}</span>
       </p>
       {unassigned > 0 ? (
         <p className="rounded-lg border border-status-alert/40 bg-status-alert/10 px-3 py-2 text-sm text-status-alert">{unassignedNote(unassigned)}</p>
