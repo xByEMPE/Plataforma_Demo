@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, within } from '@testing-library/react';
 import '@/i18n/i18n';
 import ListTemplate from './ListTemplate';
 import DetailTemplate from './DetailTemplate';
@@ -64,34 +64,105 @@ describe('DetailTemplate', () => {
 });
 
 describe('WizardTemplate', () => {
-  const steps = [{ id: 's1', label: 'Servicio y línea' }, { id: 's2', label: 'Ubicación' }, { id: 's3', label: 'Fechas' }];
+  const steps = [
+    { id: 's1', label: 'Servicio y línea', detail: 'PE-0163-26 • Reparación de palas' },
+    { id: 's2', label: 'Ubicación', detail: 'Parque ARRIAGA • Cliente: —' },
+    { id: 's3', label: 'Fechas', detail: '' },
+    { id: 's4', label: 'Equipo', detail: '2 equipos • 3 técnicos', activeDetail: 'Asignando personal y equipos' },
+  ];
   const setup = (over = {}) =>
     render(
       <WizardTemplate
-        steps={steps} current="s1" onStep={() => {}} onBack={() => {}} onNext={() => {}}
-        summary={<p>resumen</p>} autosave={<p>guardado</p>} {...over}
+        steps={steps} current="s2" onStep={() => {}} onBack={() => {}} onNext={() => {}}
+        autosave={<span>guardado</span>} {...over}
       >
-        <p>paso uno</p>
+        <p>paso dos</p>
       </WizardTemplate>,
     );
+  const items = () => within(screen.getByRole('list', { name: 'Pasos' })).getAllByRole('listitem');
 
-  it('marca el paso actual con aria-current y muestra resumen y autoguardado', () => {
+  it('marca el paso actual con aria-current y muestra el contenido; sin panel «Resumen»', () => {
     setup();
-    expect(screen.getByRole('button', { name: /Servicio y línea/ })).toHaveAttribute('aria-current', 'step');
-    expect(screen.getByRole('button', { name: /Ubicación/ })).not.toHaveAttribute('aria-current');
-    ['paso uno', 'resumen', 'guardado'].forEach((t) => expect(screen.getByText(t)).toBeInTheDocument());
+    const list = screen.getByRole('list', { name: 'Pasos' });
+    expect(within(list).getByRole('button', { name: /2\. Ubicación/ })).toHaveAttribute('aria-current', 'step');
+    expect(within(list).getByRole('button', { name: /3\. Fechas/ })).not.toHaveAttribute('aria-current');
+    expect(screen.getByText('paso dos')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Resumen' })).toBeNull();
+    expect(screen.queryByRole('complementary')).toBeNull();
+  });
+
+  it('cada tarjeta lleva su etiqueta de estado: Completado, Paso activo o Pendiente', () => {
+    setup();
+    const [one, two, three, four] = items();
+    expect(within(one).getByText('Completado')).toBeInTheDocument();
+    expect(within(two).getByText('Paso activo')).toBeInTheDocument();
+    expect(within(three).getByText('Pendiente')).toBeInTheDocument();
+    expect(within(four).getByText('Pendiente')).toBeInTheDocument();
+    expect(within(two).queryByText('Completado')).toBeNull();
+  });
+
+  it('los títulos van numerados y la línea de datos es la del paso (o «Sin capturar»)', () => {
+    setup();
+    const [one, two, three, four] = items();
+    expect(within(one).getByText('1. Servicio y línea')).toBeInTheDocument();
+    expect(within(one).getByText('PE-0163-26 • Reparación de palas')).toBeInTheDocument();
+    expect(within(two).getByText(/Parque ARRIAGA • Cliente: —/)).toBeInTheDocument();
+    expect(within(three).getByText('3. Fechas')).toBeInTheDocument();
+    expect(within(three).getByText('Sin capturar')).toBeInTheDocument();
+    expect(within(four).getByText('2 equipos • 3 técnicos')).toBeInTheDocument();
+  });
+
+  it('el paso activo usa activeDetail y agrega « • » y el autoguardado en una región aria-live', () => {
+    setup({ current: 's4' });
+    const four = items()[3];
+    expect(four).toHaveTextContent('Asignando personal y equipos • guardado');
+    expect(within(four).queryByText('2 equipos • 3 técnicos')).toBeNull();
+    const live = within(four).getByText('guardado').closest('[aria-live]');
+    expect(live).toHaveAttribute('aria-live', 'polite');
+    expect(items()[0]).not.toHaveTextContent('guardado');
+  });
+
+  it('el lápiz solo está en las completadas y lleva a ese paso', () => {
+    const onStep = vi.fn();
+    setup({ current: 's3', onStep });
+    expect(screen.getAllByRole('button', { name: /^Editar / })).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: 'Editar Fechas' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Editar Equipo' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Editar Servicio y línea' }));
+    expect(onStep).toHaveBeenLastCalledWith('s1');
+  });
+
+  it('toda la tarjeta lleva al paso y ningún botón queda dentro de otro', () => {
+    const onStep = vi.fn();
+    const { container } = setup({ onStep });
+    fireEvent.click(screen.getByRole('button', { name: /4\. Equipo/ }));
+    expect(onStep).toHaveBeenLastCalledWith('s4');
+    expect(container.querySelectorAll('button button')).toHaveLength(0);
+  });
+
+  it('muestra «Sin capturar» también en el paso activo sin datos', () => {
+    setup({ current: 's3' });
+    expect(items()[2]).toHaveTextContent('Sin capturar • guardado');
+  });
+
+  it('el texto bajo las tarjetas (stepsNote) aparece solo si se pasa', () => {
+    const { unmount } = setup({ stepsNote: 'El código definitivo se asigna al enviar.' });
+    expect(screen.getByText('El código definitivo se asigna al enviar.')).toBeInTheDocument();
+    unmount();
+    setup();
+    expect(screen.queryByText('El código definitivo se asigna al enviar.')).toBeNull();
   });
 
   it('Atrás está deshabilitado en el primer paso y Siguiente llama onNext', () => {
     const onNext = vi.fn();
-    setup({ onNext });
+    setup({ current: 's1', onNext });
     expect(screen.getByRole('button', { name: 'Atrás' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Siguiente' }));
     expect(onNext).toHaveBeenCalledTimes(1);
   });
 
   it('en el último paso el botón usa nextLabel y Atrás se habilita', () => {
-    setup({ current: 's3', nextLabel: 'Enviar' });
+    setup({ current: 's4', nextLabel: 'Enviar' });
     expect(screen.getByRole('button', { name: 'Atrás' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Enviar' })).toBeInTheDocument();
   });

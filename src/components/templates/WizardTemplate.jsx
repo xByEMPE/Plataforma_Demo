@@ -1,68 +1,91 @@
 import React from 'react';
-import { Check } from 'lucide-react';
+import { Check, Pencil } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { tx } from '@/i18n/tx';
 import { BTN_PRIMARY, BTN_SECONDARY, FOCUS_RING } from '@/lib/classes';
 import { cn } from '@/lib/utils';
 
+const PILL = 'inline-flex w-fit items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide';
+
 /**
- * Plantilla de asistente: pasos numerados · contenido · resumen lateral · autoguardado · Atrás/Siguiente.
+ * Plantilla de asistente: pasos como tarjetas (estado · título numerado · lo capturado) · contenido · Atrás/Siguiente.
+ * La tarjeta es un botón y el lápiz de las completadas es otro botón hermano (nunca un botón dentro de otro).
  * @param {{
- *   steps: {id:string,label:string}[], current: string, onStep?: (id:string)=>void,
+ *   steps: {id:string,label:string,detail?:string,activeDetail?:string}[], current: string, onStep?: (id:string)=>void,
  *   onBack: () => void, onNext: () => void, nextLabel?: string, nextDisabled?: boolean,
- *   summary?: React.ReactNode, autosave?: React.ReactNode, className?: string, children?: React.ReactNode
+ *   stepsNote?: React.ReactNode, autosave?: React.ReactNode, className?: string, children?: React.ReactNode
  * }} props
  */
-const WizardTemplate = ({ steps, current, onStep, onBack, onNext, nextLabel, nextDisabled = false, summary, autosave, className, children }) => {
+const WizardTemplate = ({ steps, current, onStep, onBack, onNext, nextLabel, nextDisabled = false, stepsNote, autosave, className, children }) => {
   useTranslation();
   const index = Math.max(0, steps.findIndex((s) => s.id === current));
   return (
     <div className={cn('flex flex-col gap-6 p-4 sm:p-6 lg:p-8', className)}>
-      <ol className="flex flex-wrap gap-2" aria-label={tx('Pasos')}>
-        {steps.map((step, i) => {
-          const done = i < index;
-          const isCurrent = i === index;
-          return (
-            <li key={step.id}>
-              <button
-                type="button"
-                onClick={() => onStep?.(step.id)}
-                aria-current={isCurrent ? 'step' : undefined}
-                className={cn(
-                  'flex items-center gap-2 rounded-lg border px-3 py-2 text-sm',
-                  isCurrent ? 'border-brand/50 text-ink' : 'border-line-subtle text-ink-muted hover:text-ink',
-                  FOCUS_RING,
-                )}
-              >
-                <span
-                  aria-hidden="true"
+      <div className="flex flex-col gap-2">
+        <ol className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4" aria-label={tx('Pasos')}>
+          {steps.map((step, i) => {
+            const done = i < index;
+            const isCurrent = i === index;
+            const text = (isCurrent ? step.activeDetail ?? step.detail : step.detail) || tx('Sin capturar');
+            return (
+              <li key={step.id} className="relative">
+                <button
+                  type="button"
+                  onClick={() => onStep?.(step.id)}
+                  aria-current={isCurrent ? 'step' : undefined}
                   className={cn(
-                    'inline-flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold',
-                    done ? 'bg-status-done/15 text-status-done' : isCurrent ? 'bg-brand text-surface-base' : 'bg-surface-card text-ink-muted',
+                    'flex h-full w-full flex-col items-start gap-1.5 rounded-lg border bg-surface-card p-4 text-left',
+                    done && 'pr-11',
+                    isCurrent ? 'border-brand/50' : 'border-line-subtle hover:border-line-medium',
+                    FOCUS_RING,
                   )}
                 >
-                  {done ? <Check size={12} /> : i + 1}
-                </span>
-                {step.label}
-              </button>
-            </li>
-          );
-        })}
-      </ol>
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
-        <div className="flex min-w-0 flex-col gap-5">
-          {autosave ? <div aria-live="polite" className="text-xs text-ink-muted">{autosave}</div> : null}
-          {children}
-          <div className="flex items-center justify-between gap-3 border-t border-line-subtle pt-4">
-            <button type="button" onClick={onBack} disabled={index === 0} className={BTN_SECONDARY}>
-              {tx('Atrás')}
-            </button>
-            <button type="button" onClick={onNext} disabled={nextDisabled} className={BTN_PRIMARY}>
-              {nextLabel ?? tx('Siguiente')}
-            </button>
-          </div>
+                  <span
+                    className={cn(
+                      PILL,
+                      done ? 'bg-status-done/15 text-status-done' : isCurrent ? 'bg-brand/15 text-brand' : 'bg-line-subtle text-ink-muted',
+                    )}
+                  >
+                    {done ? <Check size={12} aria-hidden="true" /> : null}
+                    {done ? tx('Completado') : isCurrent ? tx('Paso activo') : tx('Pendiente')}
+                  </span>
+                  <span className="text-sm font-semibold text-ink">{tx('{{n}}. {{paso}}', { n: i + 1, paso: step.label })}</span>
+                  <span className="text-xs text-ink-muted">
+                    {text}
+                    {isCurrent && autosave ? (
+                      <span aria-live="polite">
+                        {' • '}
+                        {autosave}
+                      </span>
+                    ) : null}
+                  </span>
+                </button>
+                {done ? (
+                  <button
+                    type="button"
+                    onClick={() => onStep?.(step.id)}
+                    aria-label={tx('Editar {{paso}}', { paso: step.label })}
+                    className={cn('absolute right-2 top-2 inline-flex h-8 w-8 items-center justify-center rounded-md text-ink-muted hover:text-ink', FOCUS_RING)}
+                  >
+                    <Pencil size={14} aria-hidden="true" />
+                  </button>
+                ) : null}
+              </li>
+            );
+          })}
+        </ol>
+        {stepsNote ? <p className="text-xs text-ink-muted">{stepsNote}</p> : null}
+      </div>
+      <div className="flex min-w-0 flex-col gap-5">
+        {children}
+        <div className="flex items-center justify-between gap-3 border-t border-line-subtle pt-4">
+          <button type="button" onClick={onBack} disabled={index === 0} className={BTN_SECONDARY}>
+            {tx('Atrás')}
+          </button>
+          <button type="button" onClick={onNext} disabled={nextDisabled} className={BTN_PRIMARY}>
+            {nextLabel ?? tx('Siguiente')}
+          </button>
         </div>
-        {summary ? <aside className="min-w-0">{summary}</aside> : null}
       </div>
     </div>
   );

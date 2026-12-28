@@ -10,7 +10,6 @@ import { useAutosaveDraft } from '@/hooks/useAutosaveDraft';
 import PageHeader from '@/components/layout/PageHeader';
 import WizardTemplate from '@/components/templates/WizardTemplate';
 import AutosaveIndicator from '@/components/ui/AutosaveIndicator';
-import BentoCard from '@/components/ui/BentoCard';
 import PageState from '@/components/feedback/PageState';
 import Skeleton from '@/components/feedback/Skeleton';
 import OfflineBanner from '@/components/feedback/OfflineBanner';
@@ -21,13 +20,6 @@ import { INITIAL_DRAFT, WIZARD_STEPS, WIZARD_VERSION, avanceUnit, draftFingerpri
 import { DatesStep, LocationStep, ServiceStep, TeamStep } from './ProjectWizardSteps';
 
 const STEP_LABELS = Object.freeze({ service: 'Servicio y línea', location: 'Ubicación', dates: 'Fechas y alcance', team: 'Equipo' });
-
-const SummaryRow = ({ k, v }) => (
-  <div className="flex justify-between gap-3 border-b border-line-subtle py-2 text-sm last:border-0">
-    <dt className="text-ink-muted">{tx(k)}</dt>
-    <dd className="text-right font-medium text-ink">{v || '—'}</dd>
-  </div>
-);
 
 const WizardHeader = ({ title, subtitle, actions }) => (
   <div className="p-4 pb-0 sm:p-6 sm:pb-0 lg:p-8 lg:pb-0">
@@ -134,24 +126,32 @@ const WizardScreen = ({ storageKey, initialDraft, project }) => {
   const onNext = () => (stepIndex === WIZARD_STEPS.length - 1 ? submit() : set({ step: WIZARD_STEPS[stepIndex + 1] }));
   const onBack = () => set({ step: WIZARD_STEPS[Math.max(0, stepIndex - 1)] });
 
-  const summary = (
-    <BentoCard flat className="p-4">
-      <h2 className="mb-2 text-xs font-bold uppercase tracking-wider text-ink-muted">{tx('Resumen')}</h2>
-      <dl>
-        <SummaryRow k="Código" v={code} />
-        <SummaryRow k="Servicio" v={service?.name} />
-        <SummaryRow k="Línea" v={service ? tx(service.line) : ''} />
-        <SummaryRow k="Parque" v={park?.name} />
-        <SummaryRow k="Cliente" v={park?.clientName} />
-        <SummaryRow k="Modelo" v={park?.model} />
-        <SummaryRow k="Fechas" v={draft.startDate && draft.endDate ? `${draft.startDate} → ${draft.endDate}` : ''} />
-        <SummaryRow k="Aerogeneradores" v={draft.turbines ? `${draft.turbines}${park?.turbineCount ? ` / ${park.turbineCount}` : ''}` : ''} />
-        <SummaryRow k="Avance por" v={tx(avanceUnit(service))} />
-        {editing ? null : <SummaryRow k="Estado al enviar" v={tx('Planeación')} />}
-      </dl>
-      {editing ? null : <p className="mt-2 text-xs text-ink-muted">{tx('El código definitivo se asigna al enviar.')}</p>}
-    </BentoCard>
-  );
+  // Lo capturado en cada paso, solo con las partes que tienen dato.
+  const joinParts = (parts) => parts.filter(Boolean).join(' • ');
+  const teamKeys = new Set((draft.teams ?? []).map((t) => t.key));
+  const teamCount = teamKeys.size;
+  const techCount = (draft.technicianIds ?? []).filter((id) => teamKeys.has((draft.technicianTeams ?? {})[id])).length;
+  const stepDetails = {
+    service: joinParts([
+      code,
+      service?.name,
+      service ? tx(service.line) : '',
+      service ? tx('por {{unidad}}', { unidad: tx(avanceUnit(service)) }) : '',
+    ]),
+    location: park ? joinParts([tx('Parque {{parque}}', { parque: park.name }), tx('Cliente: {{cliente}}', { cliente: park.clientName || '—' })]) : '',
+    dates: joinParts([
+      draft.startDate && draft.endDate ? `${draft.startDate} → ${draft.endDate}` : '',
+      draft.turbines ? tx('{{n}} WTG', { n: `${draft.turbines}${park?.turbineCount ? ` / ${park.turbineCount}` : ''}` }) : '',
+      park?.model,
+    ]),
+    team:
+      teamCount || techCount
+        ? joinParts([
+            teamCount === 1 ? tx('1 equipo') : tx('{{n}} equipos', { n: teamCount }),
+            techCount === 1 ? tx('1 técnico') : tx('{{n}} técnicos', { n: techCount }),
+          ])
+        : '',
+  };
 
   const body = {
     service: <ServiceStep draft={draft} set={set} services={catalog.services} service={service} />,
@@ -181,14 +181,19 @@ const WizardScreen = ({ storageKey, initialDraft, project }) => {
         skeleton={<Skeleton lines={8} className="p-8" />}
       >
         <WizardTemplate
-          steps={WIZARD_STEPS.map((id) => ({ id, label: tx(STEP_LABELS[id]) }))}
+          steps={WIZARD_STEPS.map((id) => ({
+            id,
+            label: tx(STEP_LABELS[id]),
+            detail: stepDetails[id],
+            activeDetail: id === 'team' ? tx('Asignando personal y equipos') : undefined,
+          }))}
           current={step}
           onStep={(id) => canGoTo(id) && set({ step: id })}
           onBack={onBack}
           onNext={onNext}
           nextLabel={stepIndex === WIZARD_STEPS.length - 1 ? (editing ? tx('Guardar cambios') : tx('Enviar a planeación')) : undefined}
           nextDisabled={blocked || submitting}
-          summary={summary}
+          stepsNote={editing ? null : tx('El código definitivo se asigna al enviar.')}
           autosave={<AutosaveIndicator savedAt={savedAt} status={saveStatus} />}
         >
           {editing && project.commercialReturn ? (

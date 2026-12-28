@@ -262,12 +262,68 @@ describe('ProjectWizardPage', () => {
     expect(screen.getByText(/El avance se mide por reparación/)).toBeInTheDocument();
   });
 
-  it('el resumen lateral muestra el código sugerido (siguiente al máximo del año) y el estado al enviar', async () => {
-    renderWizard();
-    await waitReady();
-    const summary = await screen.findByRole('complementary');
-    await waitFor(() => expect(within(summary).getByText(`PE-0163-${YY}`)).toBeInTheDocument());
-    expect(within(summary).getByText('Planeación')).toBeInTheDocument();
+  describe('tarjetas de pasos', () => {
+    const cards = () => within(screen.getByRole('list', { name: 'Pasos' })).getAllByRole('listitem');
+
+    it('no hay panel «Resumen»; el alta muestra la nota del código bajo las tarjetas', async () => {
+      renderWizard();
+      await waitReady();
+      expect(screen.queryByRole('heading', { name: 'Resumen' })).toBeNull();
+      expect(screen.queryByRole('complementary')).toBeNull();
+      expect(screen.queryByText('Estado al enviar')).toBeNull();
+      expect(screen.getByText('El código definitivo se asigna al enviar.')).toBeInTheDocument();
+    });
+
+    it('sin nada capturado: el código sugerido (siguiente al máximo del año) y «Sin capturar»', async () => {
+      renderWizard();
+      await waitReady();
+      await waitFor(() => expect(cards()[0]).toHaveTextContent(`PE-0163-${YY}`));
+      expect(within(cards()[0]).getByText('Paso activo')).toBeInTheDocument();
+      [1, 2, 3].forEach((i) => {
+        expect(within(cards()[i]).getByText('Pendiente')).toBeInTheDocument();
+        expect(within(cards()[i]).getByText('Sin capturar')).toBeInTheDocument();
+      });
+      expect(cards()[3]).toHaveTextContent('4. Equipo');
+    });
+
+    it('con el borrador lleno cada tarjeta muestra lo capturado, con su estado y lápiz', async () => {
+      mocks.repo.listParks.mockResolvedValue([{ ...PARKS[0], name: 'ARRIAGA', clientName: '' }, PARKS[1]]);
+      renderWizard();
+      await fillToTeam();
+      const [one, two, three, four] = cards();
+      expect(one).toHaveTextContent(`PE-0163-${YY} • Reparación de palas • Palas • por reparación`);
+      expect(within(one).getByText('Completado')).toBeInTheDocument();
+      expect(two).toHaveTextContent('Parque ARRIAGA • Cliente: —');
+      expect(three).toHaveTextContent('2026-12-01 → 2027-01-15 • 12 / 32 WTG • Vestas V136');
+      expect(four).toHaveTextContent('4. Equipo');
+      expect(four).toHaveTextContent('Paso activo');
+      expect(four).toHaveTextContent('Asignando personal y equipos • ');
+      expect(screen.getAllByRole('button', { name: /^Editar (Servicio y línea|Ubicación|Fechas y alcance)$/ })).toHaveLength(3);
+      expect(screen.queryByRole('button', { name: 'Editar Equipo' })).toBeNull();
+    });
+
+    it('el cliente del parque aparece cuando existe y el lápiz regresa a ese paso', async () => {
+      renderWizard();
+      await fillToTeam();
+      expect(cards()[1]).toHaveTextContent('Parque P.E. Sierra Norte • Cliente: Eólica del Golfo');
+      fireEvent.click(screen.getByRole('button', { name: 'Editar Ubicación' }));
+      expect(screen.getByLabelText('Parque')).toHaveValue('f1');
+      expect(within(cards()[1]).getByText('Paso activo')).toBeInTheDocument();
+    });
+
+    it('paso 4 inactivo: «{n} equipos • {n} técnicos» con técnicos que tienen equipo (y singulares)', async () => {
+      renderWizard();
+      await fillToTeam();
+      addTeam();
+      assignTo('Daniel Cruz', 'Equipo 1');
+      fireEvent.click(screen.getByRole('button', { name: 'Editar Fechas y alcance' }));
+      expect(cards()[3]).toHaveTextContent('1 equipo • 1 técnico');
+      next();
+      addTeam();
+      assignTo('Sofía Ramos', 'Equipo 2');
+      fireEvent.click(screen.getByRole('button', { name: 'Editar Fechas y alcance' }));
+      expect(cards()[3]).toHaveTextContent('2 equipos • 2 técnicos');
+    });
   });
 
   describe('autoguardado', () => {
@@ -516,7 +572,8 @@ describe('ProjectWizardPage', () => {
       renderEdit();
       expect(await screen.findByLabelText('Servicio')).toHaveValue('s-rep');
       expect(screen.getByRole('heading', { level: 1, name: 'Editar proyecto' })).toBeInTheDocument();
-      expect(within(screen.getByRole('complementary')).getByText('PE-0150-26')).toBeInTheDocument();
+      expect(within(screen.getByRole('list', { name: 'Pasos' })).getAllByRole('listitem')[0]).toHaveTextContent('PE-0150-26');
+      expect(screen.queryByText('El código definitivo se asigna al enviar.')).toBeNull();
       expect(mocks.repo.getProjectDraft).toHaveBeenCalledWith(PID);
       next();
       expect(screen.getByLabelText('Parque')).toHaveValue('f1');

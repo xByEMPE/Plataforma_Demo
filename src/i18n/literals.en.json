@@ -1126,7 +1126,6 @@
   "Aprobado comercial": "Commercially approved",
   "Aprobar": "Approve",
   "Avance": "Progress",
-  "Avance por": "Progress measured by",
   "Sin avance registrado": "No progress recorded",
   "Cargando avance": "Loading progress",
   "Inspección · Dron": "Inspection · Drone",
@@ -1200,7 +1199,6 @@
   "Nadie tiene el puesto de planner de mantenimiento. Asígnalo en Colaboradores.": "Nobody holds the maintenance planner position. Assign it in Collaborators.",
   "Nadie tiene el puesto de coordinador. Asígnalo en Colaboradores.": "Nobody holds the coordinator position. Assign it in Collaborators.",
   "Espera aprobación": "Awaiting approval",
-  "Estado al enviar": "Status when submitted",
   "Estado original de Salvacon": "Original Salvacon status",
   "Este servicio solo existe en la línea {{linea}}.": "This service only exists in the {{linea}} line.",
   "Fecha de fin": "End date",
@@ -1771,5 +1769,16 @@
   "Informe firmado": "Report signed",
   "No se encontró la versión del informe.": "The report version was not found.",
   "Esperando informe del técnico": "Waiting for the technician's report",
-  "Guarda el borrador antes de devolverlo al técnico.": "Save the draft before returning it to the technician."
+  "Guarda el borrador antes de devolverlo al técnico.": "Save the draft before returning it to the technician.",
+  "Paso activo": "Active step",
+  "Sin capturar": "Not captured",
+  "{{n}}. {{paso}}": "{{n}}. {{paso}}",
+  "Editar {{paso}}": "Edit {{paso}}",
+  "por {{unidad}}": "by {{unidad}}",
+  "Parque {{parque}}": "Wind farm {{parque}}",
+  "Cliente: {{cliente}}": "Client: {{cliente}}",
+  "{{n}} WTG": "{{n}} WTG",
+  "1 equipo": "1 team",
+  "{{n}} equipos": "{{n}} teams",
+  "Asignando personal y equipos": "Assigning staff and teams"
 }

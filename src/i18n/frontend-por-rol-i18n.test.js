@@ -108,7 +108,7 @@ const FROM_CONSTANTS = [
   'Pausado', 'Rechazado', 'Cancelado', 'Programado', 'Cerrado',
   'Servicio y línea', 'Ubicación', 'Fechas y alcance', 'Equipo',
   'Modelo de máquina', 'Encargado del parque', 'reparación', 'máquina (WTG)',
-  'Resumen', 'Servicio', 'Parque', 'Modelo', 'Fechas', 'Aerogeneradores', 'Avance por', 'Estado al enviar',
+  'Resumen', 'Servicio', 'Parque', 'Modelo', 'Fechas', 'Aerogeneradores',
   'Información', 'Reportes diarios', 'Reporte semanal', 'Documentación', 'Inspecciones',
   'Encargado', 'WTG asignados', 'Avance', 'Supervisor', 'Planner', 'Coordinador',
   'Lista por fecha y el reporte con horas por concepto y técnico, fotos y comentarios para el PDF.',
