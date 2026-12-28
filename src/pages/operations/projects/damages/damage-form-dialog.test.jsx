@@ -1,0 +1,196 @@
+import React from 'react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import '@/i18n/i18n';
+import DamageFormDialog from './DamageFormDialog';
+
+const mocks = vi.hoisted(() => ({ repo: { createDamages: vi.fn(), updateDamage: vi.fn(), uploadPhoto: vi.fn() } }));
+vi.mock('@/data/repositories/projectDamagesRepository', () => ({ getProjectDamagesRepository: () => mocks.repo }));
+
+const CATALOGS = {
+  turbines: [{ id: 't1', name: 'WTG 01' }, { id: 't2', name: 'WTG 02' }],
+  teams: [{ id: 'tm1', name: 'Equipo 1', turbineIds: ['t1'] }, { id: 'tm2', name: 'Equipo 2', turbineIds: ['t2'] }],
+  locations: [
+    { id: 'l-root-le', code: 'Root-LE', zone: 'root', side: 'LE' },
+    { id: 'l-tip-ww', code: 'Tip-WW', zone: 'tip', side: 'WW' },
+  ],
+  families: [{ code: 'ER', name: 'Erosión' }, { code: 'GR', name: 'Grietas' }],
+  types: [{ id: 'ty1', name: 'Erosión leve', familyCode: 'ER' }, { id: 'ty2', name: 'Grieta longitudinal', familyCode: 'GR' }],
+  aliases: [],
+};
+
+const onClose = vi.fn();
+const onSaved = vi.fn();
+const renderDialog = (props = {}) => render(
+  <DamageFormDialog projectId="p1" catalogs={CATALOGS} onClose={onClose} onSaved={onSaved} {...props} />,
+);
+const pick = (label, value) => fireEvent.change(screen.getByLabelText(new RegExp(`^${label}`)), { target: { value } });
+const fillRequired = () => {
+  pick('Aerogenerador', 't1');
+  pick('Pala', 'B');
+  pick('Zona', 'root');
+  pick('Lado', 'LE');
+  pick('Familia', 'ER');
+  pick('Tipo', 'ty1');
+  pick('Categoría', '3');
+};
+const save = () => screen.getByRole('button', { name: 'Guardar' });
+
+beforeEach(() => {
+  Object.values(mocks.repo).forEach((f) => f.mockReset());
+  onClose.mockReset();
+  onSaved.mockReset();
+  mocks.repo.createDamages.mockResolvedValue(['new1']);
+  mocks.repo.updateDamage.mockResolvedValue();
+  mocks.repo.uploadPhoto.mockResolvedValue({ id: 'f', path: 'x' });
+});
+
+describe('captura', () => {
+  it('muestra los campos y el input de fotos acepta imágenes múltiples', () => {
+    renderDialog();
+    ['Aerogenerador', 'Pala', 'Zona', 'Lado', 'Familia', 'Tipo', 'Categoría', 'Equipo', 'Longitudinal \\(mm\\)', 'Transversal \\(mm\\)',
+      'Radio inicial \\(mm\\)', 'Radio final \\(mm\\)', 'Fotos'].forEach((l) => expect(screen.getByLabelText(new RegExp(`^${l}`))).toBeInTheDocument());
+    const photos = screen.getByLabelText('Fotos');
+    expect(photos).toHaveAttribute('accept', 'image/*');
+    expect(photos).toHaveAttribute('multiple');
+    expect(screen.getByRole('option', { name: 'Borde de ataque (LE)' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Concha WW (presión)' })).toBeInTheDocument();
+  });
+
+  it('«Guardar» está deshabilitado hasta completar los obligatorios', () => {
+    renderDialog();
+    expect(save()).toBeDisabled();
+    fillRequired();
+    expect(save()).toBeEnabled();
+  });
+
+  it('el tipo depende de la familia', () => {
+    renderDialog();
+    pick('Familia', 'GR');
+    expect(screen.getByRole('option', { name: 'Grieta longitudinal' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Erosión leve' })).toBeNull();
+  });
+
+  it('la zona y el lado dan la ubicación; sin ubicación en catálogo no se guarda', () => {
+    renderDialog();
+    fillRequired();
+    pick('Lado', 'TE');
+    expect(save()).toBeDisabled();
+  });
+
+  it('el equipo se propone por el aerogenerador y es editable', () => {
+    renderDialog();
+    pick('Aerogenerador', 't2');
+    expect(screen.getByLabelText('Equipo')).toHaveValue('tm2');
+    pick('Equipo', '');
+    pick('Aerogenerador', 't1');
+    expect(screen.getByLabelText('Equipo')).toHaveValue('');
+  });
+
+  it('medidas > 0 y radio final ≥ inicial', () => {
+    renderDialog();
+    fillRequired();
+    pick('Longitudinal \\(mm\\)', '0');
+    expect(screen.getByText('Debe ser mayor que 0')).toBeInTheDocument();
+    expect(save()).toBeDisabled();
+    pick('Longitudinal \\(mm\\)', '120');
+    pick('Radio inicial \\(mm\\)', '500');
+    pick('Radio final \\(mm\\)', '400');
+    expect(screen.getByText('El radio final debe ser mayor o igual al inicial')).toBeInTheDocument();
+    expect(save()).toBeDisabled();
+    pick('Radio final \\(mm\\)', '500');
+    expect(save()).toBeEnabled();
+  });
+
+  it('guarda con el payload en camelCase, sube las fotos y cierra', async () => {
+    renderDialog();
+    fillRequired();
+    pick('Longitudinal \\(mm\\)', '120');
+    const a = new File(['a'], 'a.jpg', { type: 'image/jpeg' });
+    const b = new File(['b'], 'b.jpg', { type: 'image/jpeg' });
+    fireEvent.change(screen.getByLabelText('Fotos'), { target: { files: [a, b] } });
+    expect(screen.getByText('a.jpg')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Quitar foto b.jpg' }));
+    expect(screen.queryByText('b.jpg')).toBeNull();
+    fireEvent.click(save());
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(mocks.repo.createDamages).toHaveBeenCalledWith('p1', [{
+      turbineId: 't1', bladePosition: 'B', locationId: 'l-root-le', damageTypeId: 'ty1', severity: 3,
+      lengthMm: 120, widthMm: null, radiusStartMm: null, radiusEndMm: null, teamId: 'tm1',
+    }]);
+    expect(mocks.repo.uploadPhoto).toHaveBeenCalledTimes(1);
+    expect(mocks.repo.uploadPhoto).toHaveBeenCalledWith('p1', 'new1', a, { source: 'captura' });
+    expect(onSaved).toHaveBeenCalled();
+  });
+
+  it('«Guardar y capturar otro» conserva aerogenerador y pala y limpia lo demás', async () => {
+    renderDialog();
+    fillRequired();
+    pick('Longitudinal \\(mm\\)', '120');
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar y capturar otro' }));
+    await waitFor(() => expect(mocks.repo.createDamages).toHaveBeenCalled());
+    await screen.findByRole('status');
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByLabelText(/^Aerogenerador/)).toHaveValue('t1');
+    expect(screen.getByLabelText(/^Pala/)).toHaveValue('B');
+    expect(screen.getByLabelText(/^Zona/)).toHaveValue('');
+    expect(screen.getByLabelText(/^Familia/)).toHaveValue('');
+    expect(screen.getByLabelText(/^Categoría/)).toHaveValue('');
+    expect(screen.getByLabelText(/^Longitudinal/)).toHaveValue(null);
+  });
+
+  it('una foto que falla deja el daño guardado y avisa cuál', async () => {
+    mocks.repo.uploadPhoto.mockRejectedValueOnce(new Error('boom')).mockResolvedValueOnce({ id: 'f2', path: 'y' });
+    renderDialog();
+    fillRequired();
+    const a = new File(['a'], 'a.jpg', { type: 'image/jpeg' });
+    const b = new File(['b'], 'b.jpg', { type: 'image/jpeg' });
+    fireEvent.change(screen.getByLabelText('Fotos'), { target: { files: [a, b] } });
+    fireEvent.click(save());
+    expect(await screen.findByText('No se pudo subir a.jpg')).toBeInTheDocument();
+    expect(screen.queryByText('No se pudo subir b.jpg')).toBeNull();
+    expect(mocks.repo.createDamages).toHaveBeenCalledTimes(1);
+    expect(mocks.repo.uploadPhoto).toHaveBeenCalledTimes(2);
+    expect(onSaved).toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar' }));
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it('el error de la base sale en una alerta y el diálogo sigue abierto', async () => {
+    mocks.repo.createDamages.mockRejectedValue(new Error('Ya importado'));
+    renderDialog();
+    fillRequired();
+    fireEvent.click(save());
+    expect(await screen.findByRole('alert')).toHaveTextContent('Ya importado');
+    expect(onClose).not.toHaveBeenCalled();
+    expect(save()).toBeEnabled();
+  });
+});
+
+describe('corrección', () => {
+  const DAMAGE = {
+    id: 'd1', turbineId: 't2', bladePosition: 'C', locationId: 'l-tip-ww', damageTypeId: 'ty2', familyCode: 'GR', severity: 4,
+    lengthMm: 200, widthMm: null, radiusStartMm: 100, radiusEndMm: 300, teamId: 'tm1',
+  };
+
+  it('abre lleno y guarda con updateDamage', async () => {
+    renderDialog({ damage: DAMAGE });
+    expect(screen.getByRole('heading', { name: 'Corregir daño' })).toBeInTheDocument();
+    expect(screen.getByLabelText(/^Aerogenerador/)).toHaveValue('t2');
+    expect(screen.getByLabelText(/^Pala/)).toHaveValue('C');
+    expect(screen.getByLabelText(/^Zona/)).toHaveValue('tip');
+    expect(screen.getByLabelText(/^Lado/)).toHaveValue('WW');
+    expect(screen.getByLabelText(/^Familia/)).toHaveValue('GR');
+    expect(screen.getByLabelText(/^Tipo/)).toHaveValue('ty2');
+    expect(screen.getByLabelText(/^Categoría/)).toHaveValue('4');
+    expect(screen.getByLabelText(/^Longitudinal/)).toHaveValue(200);
+    expect(screen.getByLabelText('Equipo')).toHaveValue('tm1');
+    expect(screen.queryByRole('button', { name: 'Guardar y capturar otro' })).toBeNull();
+    pick('Categoría', '5');
+    fireEvent.click(save());
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(mocks.repo.updateDamage).toHaveBeenCalledWith('d1', expect.objectContaining({ severity: 5, turbineId: 't2', locationId: 'l-tip-ww', teamId: 'tm1' }));
+    expect(mocks.repo.createDamages).not.toHaveBeenCalled();
+  });
+});

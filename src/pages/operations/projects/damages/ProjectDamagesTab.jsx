@@ -5,8 +5,9 @@ import { getProjectDamagesRepository } from '@/data/repositories/projectDamagesR
 import EmptyState from '@/components/ui/EmptyState';
 import PageState from '@/components/feedback/PageState';
 import Skeleton from '@/components/feedback/Skeleton';
-import { BTN_SECONDARY, INPUT } from '@/lib/classes';
+import { BTN_PRIMARY, BTN_SECONDARY, INPUT } from '@/lib/classes';
 import DamagesTable, { repairLabel } from './DamagesTable';
+import DamageFormDialog from './DamageFormDialog';
 
 const NO_TEAM = '__none__';
 const PICK = '__pick__';
@@ -22,7 +23,8 @@ const ProjectDamagesTab = ({ project, toolbar = null }) => {
   useTranslation();
   const projectId = project.id;
   const [state, setState] = useState({ status: 'loading', error: '' });
-  const [data, setData] = useState({ canManage: false, damages: [], teams: [], photos: {} });
+  const [data, setData] = useState({ canManage: false, damages: [], teams: [], photos: {}, catalogs: null });
+  const [dialog, setDialog] = useState(null);
   const [teamFilter, setTeamFilter] = useState('');
   const [turbineFilter, setTurbineFilter] = useState('');
   const [selected, setSelected] = useState(() => new Set());
@@ -40,7 +42,7 @@ const ProjectDamagesTab = ({ project, toolbar = null }) => {
     const photos = damages.some((d) => d.photoCount > 0)
       ? await repo.listPhotos(damages.filter((d) => d.photoCount > 0).map((d) => d.id)).catch(() => ({}))
       : {};
-    setData({ canManage: perm.canManage, damages, teams: catalogs.teams, photos });
+    setData({ canManage: perm.canManage, damages, teams: catalogs.teams, photos, catalogs });
     setSelected(new Set());
   }, [projectId]);
 
@@ -60,7 +62,17 @@ const ProjectDamagesTab = ({ project, toolbar = null }) => {
     load().then(() => setState({ status: 'ready', error: '' })).catch((e) => setState({ status: 'error', error: e?.message || '' }));
   };
 
-  const { canManage, damages, teams, photos } = data;
+  const { canManage, damages, teams, photos, catalogs } = data;
+
+  const changeTeamFilter = (value) => {
+    setTeamFilter(value);
+    setSelected(new Set());
+  };
+  const changeTurbineFilter = (value) => {
+    setTurbineFilter(value);
+    setSelected(new Set());
+  };
+  const refresh = () => load().catch((e) => setActionError(e?.message || tx('No se pudo completar la acción.')));
 
   const turbines = useMemo(() => {
     const seen = new Map();
@@ -113,15 +125,18 @@ const ProjectDamagesTab = ({ project, toolbar = null }) => {
       <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center gap-3" data-testid="damages-toolbar">
           <p className="mr-auto text-sm font-semibold text-ink" aria-live="polite">{tx('{{n}} daños', { n: visible.length })}</p>
-          <select className={SELECT} aria-label={tx('Filtrar por equipo')} value={teamFilter} onChange={(e) => setTeamFilter(e.target.value)}>
+          <select className={SELECT} aria-label={tx('Filtrar por equipo')} value={teamFilter} onChange={(e) => changeTeamFilter(e.target.value)}>
             <option value="">{tx('Todos los equipos')}</option>
             <option value={NO_TEAM}>{tx('Sin equipo')}</option>
             {teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
           </select>
-          <select className={SELECT} aria-label={tx('Filtrar por aerogenerador')} value={turbineFilter} onChange={(e) => setTurbineFilter(e.target.value)}>
+          <select className={SELECT} aria-label={tx('Filtrar por aerogenerador')} value={turbineFilter} onChange={(e) => changeTurbineFilter(e.target.value)}>
             <option value="">{tx('Todos los aerogeneradores')}</option>
             {turbines.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
           </select>
+          {canManage ? (
+            <button type="button" className={BTN_PRIMARY} onClick={() => setDialog({ damage: null })}>{tx('Capturar daño')}</button>
+          ) : null}
           {canManage ? toolbar : null}
         </div>
 
@@ -145,6 +160,8 @@ const ProjectDamagesTab = ({ project, toolbar = null }) => {
 
         {damages.length === 0 ? (
           <EmptyState>{tx('Sin daños en este proyecto')}</EmptyState>
+        ) : visible.length === 0 ? (
+          <EmptyState>{tx('Ningún daño coincide con los filtros')}</EmptyState>
         ) : (
           <DamagesTable
             damages={visible}
@@ -156,9 +173,20 @@ const ProjectDamagesTab = ({ project, toolbar = null }) => {
             onToggleAll={toggleAll}
             onAssign={assign}
             onRemove={remove}
+            onEdit={(damage) => setDialog({ damage })}
             busy={busy}
           />
         )}
+
+        {canManage && dialog && catalogs ? (
+          <DamageFormDialog
+            projectId={projectId}
+            catalogs={catalogs}
+            damage={dialog.damage}
+            onClose={() => setDialog(null)}
+            onSaved={refresh}
+          />
+        ) : null}
       </div>
     </PageState>
   );

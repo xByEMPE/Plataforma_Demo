@@ -144,13 +144,52 @@ describe('equipo y quitar (canManage)', () => {
   });
 
   it('muestra el área toolbar solo con canManage', async () => {
-    const { unmount } = renderTab({ toolbar: <button type="button">Capturar daño</button> });
-    expect(await screen.findByRole('button', { name: 'Capturar daño' })).toBeInTheDocument();
+    const { unmount } = renderTab({ toolbar: <button type="button">Importar de la inspección</button> });
+    expect(await screen.findByRole('button', { name: 'Importar de la inspección' })).toBeInTheDocument();
     unmount();
     mocks.repo.getPermissions.mockResolvedValue({ canManage: false });
-    renderTab({ toolbar: <button type="button">Capturar daño</button> });
+    renderTab({ toolbar: <button type="button">Importar de la inspección</button> });
+    await screen.findByText('3 daños');
+    expect(screen.queryByRole('button', { name: 'Importar de la inspección' })).toBeNull();
+  });
+});
+
+describe('minors de la revisión', () => {
+  it('al cambiar un filtro se limpia la selección', async () => {
+    renderTab();
+    await screen.findByText('3 daños');
+    fireEvent.click(screen.getByLabelText('Seleccionar A-1'));
+    expect(screen.getByText('1 seleccionados')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Filtrar por equipo'), { target: { value: 'tm1' } });
+    expect(screen.queryByText('1 seleccionados')).toBeNull();
+  });
+
+  it('sin renglones por los filtros: «Ningún daño coincide con los filtros»', async () => {
+    renderTab();
+    await screen.findByText('3 daños');
+    fireEvent.change(screen.getByLabelText('Filtrar por equipo'), { target: { value: 'tm2' } });
+    fireEvent.change(screen.getByLabelText('Filtrar por aerogenerador'), { target: { value: 't2' } });
+    expect(screen.getByText('Ningún daño coincide con los filtros')).toBeInTheDocument();
+    expect(screen.queryByText('Sin daños en este proyecto')).toBeNull();
+  });
+});
+
+describe('capturar y corregir', () => {
+  it('«Capturar daño» abre el diálogo; «Corregir» no se ofrece con trabajo de campo ni finalizado', async () => {
+    renderTab();
+    await screen.findByText('3 daños');
+    expect(screen.getByRole('button', { name: 'Corregir A-1' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Corregir A-3' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Capturar daño' }));
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+  });
+
+  it('sin canManage no hay «Capturar daño» ni «Corregir»', async () => {
+    mocks.repo.getPermissions.mockResolvedValue({ canManage: false });
+    renderTab();
     await screen.findByText('3 daños');
     expect(screen.queryByRole('button', { name: 'Capturar daño' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Corregir/ })).toBeNull();
   });
 });
 

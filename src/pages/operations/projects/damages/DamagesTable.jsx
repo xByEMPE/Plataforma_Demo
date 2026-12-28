@@ -2,7 +2,7 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { tx } from '@/i18n/tx';
 import Pill from '@/components/ui/Pill';
-import { BTN_DANGER, INPUT } from '@/lib/classes';
+import { BTN_DANGER, BTN_SECONDARY, INPUT } from '@/lib/classes';
 
 const SELECT = `${INPUT} min-w-[9rem]`;
 const FINALIZED = 'finalizado';
@@ -37,7 +37,7 @@ const Thumb = ({ damage, photos }) => {
  * Tabla de daños del proyecto. Solo presenta: la selección, la asignación y el borrado los decide la pestaña.
  * Sin `canManage` no hay casillas, menús ni «Quitar» (solo lectura).
  */
-const DamagesTable = ({ damages, photos, teams, canManage, selected, onToggle, onToggleAll, onAssign, onRemove, busy }) => {
+const DamagesTable = ({ damages, photos, teams, canManage, selected, onToggle, onToggleAll, onAssign, onRemove, onEdit, busy }) => {
   useTranslation();
   const selectable = damages.filter((d) => d.status !== FINALIZED);
   const allSelected = selectable.length > 0 && selectable.every((d) => selected.has(d.id));
@@ -116,6 +116,17 @@ const DamagesTable = ({ damages, photos, teams, canManage, selected, onToggle, o
                         <option value="">{tx('Sin equipo')}</option>
                         {teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
                       </select>
+                      {!d.hasFieldWork && !finalized ? (
+                        <button
+                          type="button"
+                          className={BTN_SECONDARY}
+                          disabled={busy}
+                          aria-label={tx('Corregir {{n}}', { n: label })}
+                          onClick={() => onEdit?.(d)}
+                        >
+                          {tx('Corregir')}
+                        </button>
+                      ) : null}
                       <button
                         type="button"
                         className={BTN_DANGER}
