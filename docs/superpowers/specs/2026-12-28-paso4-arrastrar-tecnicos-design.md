@@ -17,11 +17,13 @@ nombre al equipo»**; **sin fotos** («no lo manejamos»).
    asignados». La tarjeta es zona para soltar: se resalta mientras se arrastra un nombre encima.
 3. **Panel Técnicos:** «Técnicos ({{n}})», buscador «Buscar técnico por nombre…», filtros «Todos», «Disponibles ({{n}})»,
    «En el proyecto ({{n}})»; cada renglón: asa de arrastre, nombre, estado («Disponible» o el nombre del equipo en su color)
-   y botón «Mover a ▾» (menú con los equipos y, si está en el proyecto, «Quitar del proyecto»).
+   (~~botón «Mover a ▾»~~: quitado por el usuario el 28-dic, ver el punto 5).
 4. **Asignar arrastrando:** soltar un nombre en una tarjeta lo agrega al proyecto en ese equipo; soltarlo en otra tarjeta lo
    cambia de equipo. Arrastre nativo del navegador (HTML5 drag and drop), sin librerías nuevas.
-5. **«Mover a ▾»** hace lo mismo que el arrastre: sirve en tableta (el arrastre nativo no funciona con el dedo) y con teclado.
-6. **Quitar:** la «✕» de la ficha o «Quitar del proyecto» saca al técnico del proyecto (regresa a «Disponibles»).
+5. ~~**«Mover a ▾»**~~ **Quitado por el usuario el 28-dic** («lo de mover ya no debería de estar»; eligió «Todo "Mover a"»):
+   solo se asigna arrastrando el nombre y solo se quita con la «✕» de la ficha. Consecuencia: no hay forma de asignar con
+   tableta (el arrastre nativo no funciona con el dedo) ni con teclado.
+6. **Quitar:** la «✕» de la ficha saca al técnico del proyecto (regresa a «Disponibles»).
 7. **Regla nueva:** estar en el proyecto = estar en un equipo. Se quitan las casillas. Un técnico sin equipo solo puede venir
    de un proyecto viejo (aviso del punto 1) y se arrastra a un equipo o se quita.
 8. Responsables (supervisor, planner, coordinador) se quedan arriba igual, con sus menús filtrados por rol y sus avisos.

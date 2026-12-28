@@ -30,7 +30,7 @@ const unassignedNote = (n) =>
 
 /**
  * Paso 4, equipos y técnicos en dos paneles: a la izquierda los equipos (tarjetas donde se suelta el nombre de un técnico),
- * a la derecha los técnicos (arrastrables, con «Mover a ▾» como alternativa). Estar en el proyecto = estar en un equipo:
+ * a la derecha los técnicos (arrastrables). Estar en el proyecto = estar en un equipo:
  * asignar pone al técnico en `technicianIds` y su equipo en `technicianTeams`; quitarlo lo saca de ambos.
  * `damageCounts` (id de equipo → daños, leído de la base) bloquea «Quitar» en esos equipos.
  */
@@ -66,7 +66,6 @@ const TeamBoard = ({ draft, set, people, damageCounts = {} }) => {
     const person = roster.find((p) => p.id === id);
     if (person) say(tx('{{nombre}} quitado del proyecto', { nombre: person.name }));
   };
-  const move = (id, teamKey) => (teamKey ? assign(id, teamKey) : unassign(id));
 
   const add = () =>
     // Se calcula sobre el borrador más reciente para que un doble clic no repita clave ni nombre.
@@ -126,7 +125,7 @@ const TeamBoard = ({ draft, set, people, damageCounts = {} }) => {
           </div>
           <p className="text-xs text-ink-muted">{total === 1 ? tx('1 técnico asignado') : tx('{{n}} técnicos asignados', { n: total })}</p>
         </section>
-        <TechnicianPool roster={roster} teams={labeled} assignedIds={draft.technicianIds} teamOf={teamOf} onMove={move} />
+        <TechnicianPool roster={roster} teams={labeled} assignedIds={draft.technicianIds} teamOf={teamOf} />
       </div>
     </div>
   );

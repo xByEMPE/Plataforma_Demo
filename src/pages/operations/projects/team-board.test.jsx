@@ -46,16 +46,8 @@ const dropOn = (source, target) => {
   fireEvent.dragOver(target, { dataTransfer: dt });
   fireEvent.drop(target, { dataTransfer: dt });
 };
-// «Mover a»: lista desplegable nativa por técnico; se elige por el texto de la opción.
-const moveTo = (name, option) => {
-  const select = screen.getByRole('combobox', { name: `Mover a ${name}` });
-  fireEvent.change(select, { target: { value: within(select).getByRole('option', { name: option }).value } });
-  fireEvent.click(screen.getByRole('button', { name: `Mover ${name}` }));
-};
-const choose = (name, option) => {
-  const select = screen.getByRole('combobox', { name: `Mover a ${name}` });
-  fireEvent.change(select, { target: { value: within(select).getByRole('option', { name: option }).value } });
-};
+// Asigna arrastrando el nombre de la lista a la tarjeta del equipo.
+const moveTo = (name, team) => dropOn(row(name), card(team));
 
 describe('TeamBoard', () => {
   it('soltar un nombre en la tarjeta lo agrega al proyecto con ese equipo y lo anuncia', () => {
@@ -119,34 +111,13 @@ describe('TeamBoard', () => {
     expect(latest.draft.technicianTeams).toEqual({ p2: 't-1' });
   });
 
-  it('«Mover a» asigna, cambia de equipo y quita del proyecto', () => {
-    setup();
-    moveTo('Beto Luna', 'Equipo 2');
-    expect(latest.draft.technicianTeams).toEqual({ p2: 't-2' });
-    expect(within(card('Equipo 2')).getByText('Beto Luna')).toBeInTheDocument();
-    moveTo('Beto Luna', 'Equipo 3');
-    expect(latest.draft.technicianIds).toEqual(['p2']);
-    expect(latest.draft.technicianTeams).toEqual({ p2: 't-3' });
-    expect(within(card('Equipo 2')).queryByText('Beto Luna')).toBeNull();
-    moveTo('Beto Luna', 'Quitar del proyecto');
+  it('«✕» saca al técnico del proyecto y lo anuncia; vuelve a «Disponible»', () => {
+    setup({ ...BASE, technicianIds: ['p1'], technicianTeams: { p1: 't-1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Quitar a Arath Soto del proyecto' }));
     expect(latest.draft.technicianIds).toEqual([]);
     expect(latest.draft.technicianTeams).toEqual({});
-  });
-
-  it('elegir en «Mover a» no mueve a nadie hasta pulsar «Mover», que luego vuelve a «Mover a»', () => {
-    setup({ ...BASE, technicianIds: ['p1'], technicianTeams: { p1: 't-1' } });
-    expect(screen.getByRole('button', { name: 'Mover Beto Luna' })).toBeDisabled();
-    choose('Beto Luna', 'Equipo 2');
-    expect(latest.draft.technicianIds).toEqual(['p1']);
-    expect(screen.getByRole('button', { name: 'Mover Beto Luna' })).toBeEnabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Mover Beto Luna' }));
-    expect(latest.draft.technicianTeams).toEqual({ p1: 't-1', p2: 't-2' });
-    expect(screen.getByRole('combobox', { name: 'Mover a Beto Luna' })).toHaveValue('');
-    choose('Beto Luna', 'Quitar del proyecto');
-    expect(latest.draft.technicianIds).toEqual(['p1', 'p2']);
-    fireEvent.click(screen.getByRole('button', { name: 'Mover Beto Luna' }));
-    expect(latest.draft.technicianIds).toEqual(['p1']);
-    expect(within(screen.getByRole('status')).getByText('Beto Luna quitado del proyecto')).toBeInTheDocument();
+    expect(within(screen.getByRole('status')).getByText('Arath Soto quitado del proyecto')).toBeInTheDocument();
+    expect(within(row('Arath Soto')).getByText('Disponible')).toBeInTheDocument();
   });
 
   it('al quitar una ficha el foco pasa a la siguiente ficha o, si era la última, a «Editar»', () => {
@@ -155,16 +126,6 @@ describe('TeamBoard', () => {
     expect(screen.getByRole('button', { name: 'Quitar a Beto Luna del proyecto' })).toHaveFocus();
     fireEvent.click(screen.getByRole('button', { name: 'Quitar a Beto Luna del proyecto' }));
     expect(screen.getByRole('button', { name: 'Editar Equipo 1' })).toHaveFocus();
-  });
-
-  it('si el movimiento saca la fila del filtro activo, el foco pasa al buscador', () => {
-    setup({ ...BASE, technicianIds: ['p1'], technicianTeams: { p1: 't-1' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Disponibles (2)' }));
-    moveTo('Beto Luna', 'Equipo 2');
-    expect(screen.getByPlaceholderText('Buscar técnico por nombre…')).toHaveFocus();
-    fireEvent.click(screen.getByRole('button', { name: 'En el proyecto (2)' }));
-    moveTo('Beto Luna', 'Quitar del proyecto');
-    expect(screen.getByPlaceholderText('Buscar técnico por nombre…')).toHaveFocus();
   });
 
   it('Enter confirma el nombre, Escape lo descarta y ambos devuelven el foco a «Editar»; el aviso se repite', () => {
@@ -196,13 +157,11 @@ describe('TeamBoard', () => {
     expect(second).not.toBe(first);
   });
 
-  it('«Quitar del proyecto» solo se ofrece a quien ya está en el proyecto y el equipo actual no se repite', () => {
+  it('la lista de técnicos no tiene lista desplegable ni botón «Mover»: solo se asigna arrastrando', () => {
     setup({ ...BASE, technicianIds: ['p1'], technicianTeams: { p1: 't-1' } });
-    const options = (name) => within(screen.getByRole('combobox', { name: `Mover a ${name}` })).getAllByRole('option');
-    expect(options('Beto Luna').map((o) => o.textContent)).toEqual(['Mover a', 'Equipo 1', 'Equipo 2', 'Equipo 3']);
-    expect(options('Arath Soto').map((o) => o.textContent)).toEqual(['Mover a', 'Equipo 1', 'Equipo 2', 'Equipo 3', 'Quitar del proyecto']);
-    expect(options('Arath Soto')[1]).toBeDisabled();
-    expect(screen.getByRole('combobox', { name: 'Mover a Beto Luna' })).toHaveValue('');
+    expect(within(pool()).queryByRole('combobox')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Mover/ })).toBeNull();
+    expect(row('Beto Luna')).toHaveAttribute('draggable', 'true');
   });
 
   it('contadores, filtros y buscador', () => {
@@ -225,7 +184,7 @@ describe('TeamBoard', () => {
     expect(screen.queryByText('Dora Paz')).toBeNull(); // no es técnico
   });
 
-  it('«+ Nuevo equipo» crea «Equipo N» y «Editar» renombra en tarjeta, estado y menú', () => {
+  it('«+ Nuevo equipo» crea «Equipo N» y «Editar» renombra en tarjeta y estado', () => {
     setup();
     fireEvent.click(screen.getByRole('button', { name: '+ Nuevo equipo' }));
     expect(card('Equipo 4')).toBeInTheDocument();
@@ -236,7 +195,6 @@ describe('TeamBoard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Listo' }));
     expect(card('Cuadrilla norte')).toBeInTheDocument();
     expect(within(row('Arath Soto')).getByText('Cuadrilla norte', { selector: 'span' })).toBeInTheDocument();
-    expect(within(screen.getByRole('combobox', { name: 'Mover a Beto Luna' })).getByRole('option', { name: 'Cuadrilla norte' })).toBeInTheDocument();
   });
 
   it('el primer equipo recibe a los técnicos del proyecto que no tenían uno (aunque su clave sea obsoleta)', () => {
@@ -275,7 +233,8 @@ describe('TeamBoard', () => {
     expect(within(row('Beto Luna')).getByText('Sin equipo', { selector: 'span' })).toBeInTheDocument();
     dropOn(row('Beto Luna'), card('Equipo 3'));
     expect(screen.getByText('1 técnico del proyecto sin equipo · Arrastra cada nombre a su equipo')).toBeInTheDocument();
-    moveTo('Carla Ruiz', 'Quitar del proyecto');
+    moveTo('Carla Ruiz', 'Equipo 3');
+    fireEvent.click(screen.getByRole('button', { name: 'Quitar a Carla Ruiz del proyecto' }));
     expect(latest.draft.technicianIds).toEqual(['p1', 'p2']);
     expect(screen.queryByText(/sin equipo · Arrastra/)).toBeNull();
   });

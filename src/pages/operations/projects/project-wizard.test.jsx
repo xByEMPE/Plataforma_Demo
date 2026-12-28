@@ -56,11 +56,14 @@ const waitReady = () => screen.findByLabelText('Servicio');
 const addTeam = () => fireEvent.click(screen.getByRole('button', { name: '+ Nuevo equipo' }));
 const card = (name) => screen.getByRole('group', { name });
 const pool = () => screen.getByRole('region', { name: /^Técnicos \(/ });
-// «Mover a ▾»: asigna al técnico a un equipo (o lo quita del proyecto con «Quitar del proyecto»).
-const assignTo = (person, option) => {
-  const select = screen.getByRole('combobox', { name: `Mover a ${person}` });
-  fireEvent.change(select, { target: { value: within(select).getByRole('option', { name: option }).value } });
-  fireEvent.click(screen.getByRole('button', { name: `Mover ${person}` }));
+// Asigna al técnico arrastrando su nombre de la lista a la tarjeta del equipo.
+const assignTo = (person, team) => {
+  const store = {};
+  const dataTransfer = { setData: (t, v) => { store[t] = v; }, getData: (t) => store[t] ?? '', get types() { return Object.keys(store); } };
+  const source = within(pool()).getByText(person).closest('li');
+  fireEvent.dragStart(source, { dataTransfer });
+  fireEvent.dragOver(screen.getByRole('group', { name: team }), { dataTransfer });
+  fireEvent.drop(screen.getByRole('group', { name: team }), { dataTransfer });
 };
 const rename = (label, n, value) => {
   fireEvent.click(screen.getByRole('button', { name: `Editar ${label}` }));
@@ -540,15 +543,13 @@ describe('ProjectWizardPage', () => {
       expect(localStorage.getItem(EDIT_KEY)).toBeNull();
     });
 
-    it('con equipos: cada técnico está en su tarjeta, «Mover a» cambia de equipo y se guarda', async () => {
+    it('con equipos: cada técnico está en su tarjeta, arrastrar cambia de equipo y se guarda', async () => {
       mocks.repo.getProjectDraft.mockResolvedValue({ ...EDIT_DRAFT, teams: TWO_TEAMS });
       renderEdit();
       await screen.findByLabelText('Servicio');
       goToTeam();
       expect(within(card('Equipo demo')).getByText('Daniel Cruz')).toBeInTheDocument();
       expect(card('Equipo norte')).toBeInTheDocument();
-      const sofia = screen.getByRole('combobox', { name: 'Mover a Sofía Ramos' });
-      expect(within(sofia).getAllByRole('option').map((o) => o.textContent)).toEqual(['Mover a', 'Equipo demo', 'Equipo norte']);
       assignTo('Sofía Ramos', 'Equipo demo');
       // Equipo norte sin técnicos bloquea; Daniel pasa a Equipo norte y Sofía se queda en Equipo demo.
       assignTo('Daniel Cruz', 'Equipo norte');
