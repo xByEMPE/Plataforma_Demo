@@ -62,7 +62,7 @@ docker exec avances-norm-db psql -U postgres -d postgres -c "notify pgrst, 'relo
 ## 4. Pruebas
 
 ```
-npx vitest run          # 131 archivos, 2018 pruebas en verde al 24-dic
+npx vitest run          # 132 archivos, 2066 pruebas en verde al 28-dic
 npm run lint            # 0 errores
 npx vite build          # en Windows, `npm run build` no llega a vite (falla el `|| true` en cmd): correr vite build aparte
 ```
@@ -180,6 +180,15 @@ Seguridad (28-dic; aplicada solo en Docker): **base_05** = `supabase/proposals/b
   - [ ] Contar antes: tablas con permisos de anon `SELECT c.relname, c.relacl FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r','p','v','m','f') AND EXISTS (SELECT 1 FROM aclexplode(c.relacl) a WHERE a.grantee = 'anon'::regrole);`, secuencias `SELECT relname, relacl FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'S';` y políticas para anon `SELECT tablename, policyname, roles, cmd FROM pg_policies WHERE roles && '{anon,public}';`. Si la nube tiene una secuencia que respalda un DEFAULT nextval (serial) de una tabla de authenticated, conserva USAGE (la propuesta lo detecta sola).
   - [ ] Confirmar que la app móvil y el portal no leen como anon nada más que `app-releases` (en Docker ninguna de las 11 tablas tenía política para anon, así que anon ya recibía 0 filas).
   - [ ] Conservar el bloque de seguros. Tras aplicar, `NOTIFY pgrst, 'reload schema'` y probar `curl <url>/rest/v1/app-releases?select=*&limit=1 -H "apikey: <anon>"` (200). No hay cambio de front.
+
+Equipos del proyecto en el asistente (28-dic; parte A de asignar daños a equipos; spec `docs/superpowers/specs/2026-12-28-equipos-del-proyecto-design.md`, plan `docs/superpowers/plans/2026-12-28-equipos-del-proyecto.md`; rama `feat/portal-etapa1b`). **Sin cambios de base de datos**: la política `project_teams_admin_write` ya deja escribir con `projects:write`.
+- Commits: `7ea24ac` y `769c67d` (repositorio: equipos `project_teams` crear, renombrar y desactivar; los equipos nuevos van al final por `sort_order`; roles de cada persona), `ff31205` (validación del paso 4; borrador versión 2) y `848143d` (paso 4 del asistente).
+- Paso 4: los menús de supervisor, planner y coordinador se filtran por el rol del puesto (`supervisor`; `planner_palas` o `planner_mtto` según la línea; `coord_palas`); si la persona guardada ya no tiene el rol sale «(sin el rol)». Sección «Equipos» con «Agregar equipo», nombre editable y «Quitar»; cada técnico con su equipo.
+- Para guardar: al menos un equipo, todos los técnicos con equipo, ningún equipo vacío y nombres sin repetir.
+- Verificado en navegador el 28-dic (Docker, `planner_palas@`, `PE-0001-26`): menús filtrados; agregar, renombrar, asignar equipo y guardar (el nuevo quedó con `sort_order` 100, después del 99 existente); quitar un equipo deja a su técnico sin equipo y bloquea guardar hasta reasignarlo; al guardar, el equipo quitado queda `is_active = false`.
+- **Aviso de datos:** en la base ningún colaborador tiene el puesto «PLANNER DE PALAS Y VERTICALES» (rol `planner_palas`) ni «PLANNER DE CERTIFICACION Y MANTENIMIENTO» (`planner_mtto`), así que el menú Planner sale vacío y no se puede crear un proyecto nuevo hasta asignar ese puesto a alguien en Colaboradores.
+- Vitest: 132 archivos, 2066 pruebas; lint 0 errores.
+- Pendiente, parte B (daños del proyecto): elegirlos de los hallazgos de la inspección con drones más reciente del parque (el planner o el coordinador de palas) o capturarlos a mano con fotos, medidas longitudinal y transversal, radio de inicio y fin, categoría 1–5, sección/lado y tipo de daño; y asignarlos a un equipo.
 
 Base: la propuesta **ops_04** (21-dic) dejó Docker igual al diagrama relacional V7 (`access_method_code`, `brand_id`); las 190 tablas del diagrama existen.
 
