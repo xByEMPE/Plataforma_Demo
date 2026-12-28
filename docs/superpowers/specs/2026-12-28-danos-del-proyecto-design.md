@@ -21,6 +21,24 @@ reparación no puede generar informe. Hoy el portal no crea ni asigna daños. El
 4. Lo hacen el planner de palas y el coordinador de palas.
 5. Diseño de pantalla aprobado (abajo).
 
+## Respuestas de Enrique (equipo de la app, 28-dic)
+1. «La foto de los daños sirve de referencia para los técnicos: ubicarlo en la pala y conocer la severidad del daño de
+   manera visual.»
+2. «La app no lee fotos del proyecto; si un daño nuevo se crea en el portal, solo se queda en el portal, el técnico no ve
+   imágenes.» → un contexto nuevo en `photos` no afecta a la app.
+3. «Todo lo de palas y daños viejos no se debe tocar ni leer, estamos en blanco; las palas del registro no deberían
+   aparecer ni tocar.» → la pestaña no lista daños viejos (con `legacy_source`/`legacy_*`), la numeración no los cuenta, y
+   no se usa ni se crea nada en `wind_turbine_blades`. **Pendiente:** `repair_damages.blade_id` es obligatorio y apunta a
+   ese registro; hay que decidir cómo guardar la pala de un daño nuevo (ver «Preguntas abiertas»).
+
+## Preguntas abiertas (en pausa)
+- Pala del daño sin tocar el registro: propuesta del controlador — `blade_id` deja de ser obligatorio para los daños nuevos
+  y la pala se guarda solo como `blade_position` (A/B/C) del aerogenerador; falta confirmar con Enrique que la app tolera un
+  daño sin `blade_id`.
+- Fotos de referencia para técnicos: si la app no las muestra, ¿las ve el técnico en el portal («Mis informes de
+  reparación»), o solo el planner/coordinador en la pestaña? Propuesta: también en «Mis informes de reparación», solo
+  lectura.
+
 ## Lo que ya existe (no se rehace)
 - `repair_damages`: `project_id`, `wind_farm_id`, `turbine_id`, `blade_position` (A/B/C), `blade_id`, `team_id`
   (puede ser NULL: el equipo se asigna después), `location_id` → `repair_locations` (12: Root/Mid/Tip × TE, LW, LE, WW),
