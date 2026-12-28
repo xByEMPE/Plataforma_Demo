@@ -133,6 +133,12 @@ Fotos:
   pueda mapear queda para que el usuario lo elija antes de importar.
 - Siguiente número de prueba de base de datos: **90**.
 
+## Cambios del plan (28-dic)
+- Las fotos van en una tabla propia `project_damage_photos` y un bucket `damage-photos` en vez de `photos.context='DAMAGE'`
+  (`photos` exige datos de la cámara de la app y la app la sincroniza). Ver `docs/superpowers/plans/2026-12-28-danos-del-proyecto.md`.
+- Datos de prueba: la inspección con dron de SEDENA restaurada del respaldo del 21-dic (a pedido del usuario), no un seed ficticio.
+- Docker no tiene Storage: el gateway local gana un almacenamiento mínimo para probar las fotos.
+
 ## Lo que queda al constructor
 - Propuesta SQL (`ops_06_danos_del_proyecto.sql` o el siguiente `ops_` libre) + prueba 90 (y más si hace falta).
 - Repositorio de daños del proyecto, pestaña, diálogo de captura con subida de fotos, diálogo de importación.
