@@ -35,9 +35,9 @@ reparación no puede generar informe. Hoy el portal no crea ni asigna daños. El
 - Pala del daño sin tocar el registro: propuesta del controlador — `blade_id` deja de ser obligatorio para los daños nuevos
   y la pala se guarda solo como `blade_position` (A/B/C) del aerogenerador; falta confirmar con Enrique que la app tolera un
   daño sin `blade_id`.
-- Fotos de referencia para técnicos: si la app no las muestra, ¿las ve el técnico en el portal («Mis informes de
-  reparación»), o solo el planner/coordinador en la pestaña? Propuesta: también en «Mis informes de reparación», solo
-  lectura.
+- ~~Fotos de referencia para técnicos~~ **Resuelta (usuario, 28-dic: «si»):** el técnico también ve las fotos del daño en el
+  portal, en «Mis informes de reparación», solo lectura (además de planner/coordinador en la pestaña «Daños»). No van en la
+  app ni en el informe PRO-002.
 
 ## Lo que ya existe (no se rehace)
 - `repair_damages`: `project_id`, `wind_farm_id`, `turbine_id`, `blade_position` (A/B/C), `blade_id`, `team_id`
