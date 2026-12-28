@@ -23,8 +23,16 @@
 --     falla; el coordinador (sin projects:write) no escribe.
 -- T10 register_damage_photo: ruta de otro daño falla, origen inválido falla, la misma ruta dos veces devuelve el mismo id.
 -- T11 el técnico del equipo lee las fotos de su daño y no las de otro equipo; planner y Calidad leen todas; cliente ninguna.
--- T12 storage (bucket damage-photos): sube el planner en la ruta de un daño del proyecto; no el supervisor ni con un daño de otro
---     proyecto; el técnico lee el archivo de su daño y no el de otro equipo.
+-- T12 storage (bucket damage-photos): sube el planner en la ruta de un daño del proyecto; no el supervisor, ni con un daño de otro
+--     proyecto, ni con un nombre que termina en «/»; el técnico lee el archivo de su daño y no el de otro equipo; el planner
+--     borra un archivo huérfano pero no uno con foto activa.
+-- Ronda de correcciones 1:
+-- T13 sin INSERT directo en repair_damages (Calidad y planner → 42501); Calidad sigue corrigiendo un daño visible por UPDATE.
+-- T14 el supervisor lee los daños nuevos de sus proyectos y sus fotos; no los legados, ni los quitados, ni los de otra línea; no
+--     escribe.
+-- T15 huecos: proyecto que el planner no ve → 42501; quitar bloqueado por consumos, fotos de la app, avance diario y finalizado;
+--     corregir un daño finalizado; tipos jsonb equivocados; equipo inactivo en project_team_turbines; register_damage_photo exige
+--     el archivo, reactiva una foto inactiva y rechaza una captura de otro parque.
 
 BEGIN;
 
@@ -61,7 +69,8 @@ DECLARE
   v_acciona uuid; v_p uuid; v_ta uuid; v_tb uuid; v_tq uuid;
   v_t1 uuid; v_t2 uuid; v_t3 uuid; v_td uuid; v_loc_lw smallint; v_loc_le smallint; v_tipo uuid; v_f1 uuid; v_f2 uuid;
   v_ids uuid[]; d1 uuid; d2 uuid; d3 uuid; d4 uuid; d5 uuid; d6 uuid; v_legacy uuid; v_dq uuid;
-  v_err text; v_txt text; v_n int; v_foto1 uuid; v_foto2 uuid; v_r record;
+  v_err text; v_txt text; v_n int; v_foto1 uuid; v_foto2 uuid; v_foto3 uuid; v_r record;
+  v_tc uuid; v_pr uuid; v_dr uuid; v_dq_new uuid; v_cap uuid; v_key bigint; e uuid[];
   sql_crear text := 'SELECT public.create_project_damages(%L::uuid, %L::jsonb)::text';
 BEGIN
   -- Cuentas
@@ -102,6 +111,15 @@ BEGIN
   VALUES ('PRUEBA-OPS07', 'prueba ops_07', 'PALAS', 'planificacion', 'EN_PLANEACION', v_farm, v_acciona) RETURNING id INTO v_p;
   INSERT INTO public.project_teams (project_id, name) VALUES (v_p, 'Equipo A') RETURNING id INTO v_ta;
   INSERT INTO public.project_teams (project_id, name) VALUES (v_p, 'Equipo B') RETURNING id INTO v_tb;
+  INSERT INTO public.project_teams (project_id, name, is_active) VALUES (v_p, 'Equipo C (inactivo)', false) RETURNING id INTO v_tc;
+  -- Proyecto de Mantenimiento sin responsables (ni el planner de palas ni el supervisor lo ven) con un daño puesto por postgres
+  INSERT INTO public.projects_backoffice (code, name, service_line, status, workflow_state, wind_farm_id)
+  VALUES ('PRUEBA-OPS07-MTTO', 'prueba ops_07 mtto', 'MANTENIMIENTO', 'planificacion', 'EN_PLANEACION',
+          (SELECT wind_farm_id FROM public.projects_backoffice WHERE id = v_q)) RETURNING id INTO v_pr;
+  INSERT INTO public.repair_damages (project_id, wind_farm_id, turbine_id, blade_position, location_id, damage_type_id, severity)
+  VALUES (v_pr, (SELECT wind_farm_id FROM public.projects_backoffice WHERE id = v_q), v_td, 'A', v_loc_lw, v_tipo, 2)
+  RETURNING id INTO v_dr;
+  SELECT c.id INTO v_cap FROM public.captures c JOIN public.findings f ON f.capture_id = c.id WHERE f.id = v_f1;
   INSERT INTO public.project_technicians (project_id, collaborator_id, team_id) VALUES (v_p, v_tec_colab, v_ta);
 
   -- T1
@@ -138,8 +156,10 @@ BEGIN
   ASSERT v_r.repair_number = '2' AND v_r.blade_id IS NULL AND v_r.turbine_id = v_t2 AND v_r.edge_side = 'LE'
          AND v_r.shell_side IS NULL AND v_r.team_id IS NULL AND v_r.length_mm IS NULL,
          format('T2 el daño 2 quedó mal: %s', to_jsonb(v_r));
-  ASSERT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted),
-         'T2 la numeración no tomó el candado del proyecto';
+  v_key := hashtextextended('ops_07.repair_number:' || v_p::text, 0);
+  ASSERT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND pid = pg_backend_pid() AND granted AND objsubid = 1
+                    AND classid::bigint = (v_key >> 32) & 4294967295 AND objid::bigint = v_key & 4294967295),
+         'T2 la numeración no tomó el candado de este proyecto';
   v_ids := pg_temp.como(u_coord, format(sql_crear, v_p, jsonb_build_array(
              jsonb_build_object('turbine_id', v_t1, 'blade_position', 'C', 'location_id', v_loc_lw, 'damage_type_id', v_tipo,
                                 'severity', 1, 'team_id', v_tb))))::uuid[];
@@ -268,6 +288,9 @@ BEGIN
   v_err := pg_temp.error_de(u_plan, format('INSERT INTO public.project_team_turbines (project_id, team_id, turbine_id) VALUES (%L, %L, %L)',
              v_p, v_tq, v_t2));
   ASSERT v_err = '23514 El equipo no es de este proyecto', format('T9 equipo ajeno: %s', coalesce(v_err, 'sin error'));
+  v_err := pg_temp.error_de(u_plan, format('INSERT INTO public.project_team_turbines (project_id, team_id, turbine_id) VALUES (%L, %L, %L)',
+             v_p, v_tc, v_t3));
+  ASSERT v_err = '23514 El equipo no está activo', format('T9 equipo inactivo: %s', coalesce(v_err, 'sin error'));
   v_err := pg_temp.error_de(u_coord, format('INSERT INTO public.project_team_turbines (project_id, team_id, turbine_id) VALUES (%L, %L, %L)',
              v_p, v_tb, v_t2));
   ASSERT v_err LIKE '42501 %', format('T9 el coordinador (sin projects:write) escribió: %s', coalesce(v_err, 'sin error'));
@@ -279,37 +302,48 @@ BEGIN
          'T9 el cliente lee los aerogeneradores del equipo';
   RAISE NOTICE 'T9 ok: un aerogenerador por equipo, del parque y de un equipo del proyecto';
 
-  -- T10 (fotos: d1 es del equipo A, d2 del equipo B)
+  -- T10 (fotos: d1 es del equipo A, d2 del equipo B). Primero se sube el archivo (storage.objects), luego se registra.
+  ASSERT pg_temp.error_de(u_plan, format('INSERT INTO storage.objects (bucket_id, name) VALUES (''damage-photos'', %L), (''damage-photos'', %L), (''damage-photos'', %L)',
+           v_p || '/' || d1 || '/a.jpg', v_p || '/' || d2 || '/b.jpg', v_p || '/' || d2 || '/insp.jpg')) IS NULL, 'T10 el planner no pudo subir';
   v_err := pg_temp.error_de(u_plan, format('SELECT public.register_damage_photo(%L, %L, ''captura'')', d2, v_p || '/' || d1 || '/a.jpg'));
   ASSERT v_err = 'P0001 La ruta de la foto no es de este daño', format('T10 ruta de otro daño: %s', coalesce(v_err, 'sin error'));
-  v_err := pg_temp.error_de(u_plan, format('SELECT public.register_damage_photo(%L, %L, ''otro'')', d2, v_p || '/' || d2 || '/a.jpg'));
+  v_err := pg_temp.error_de(u_plan, format('SELECT public.register_damage_photo(%L, %L, ''otro'')', d2, v_p || '/' || d2 || '/b.jpg'));
   ASSERT v_err = 'P0001 El origen de la foto debe ser captura o inspeccion', format('T10 origen: %s', coalesce(v_err, 'sin error'));
-  v_err := pg_temp.error_de(u_sup, format('SELECT public.register_damage_photo(%L, %L, ''captura'')', d2, v_p || '/' || d2 || '/a.jpg'));
+  v_err := pg_temp.error_de(u_sup, format('SELECT public.register_damage_photo(%L, %L, ''captura'')', d2, v_p || '/' || d2 || '/b.jpg'));
   ASSERT v_err LIKE '42501 %', format('T10 el supervisor registró una foto: %s', coalesce(v_err, 'sin error'));
+  v_err := pg_temp.error_de(u_plan, format('SELECT public.register_damage_photo(%L, %L, ''captura'')', d2, v_p || '/' || d2 || '/nosubida.jpg'));
+  ASSERT v_err = 'P0001 La foto no se ha subido', format('T10 foto sin archivo: %s', coalesce(v_err, 'sin error'));
+  ASSERT NOT EXISTS (SELECT 1 FROM public.project_damage_photos WHERE storage_path LIKE '%/nosubida.jpg'), 'T10 quedó una fila sin archivo';
   v_foto1 := pg_temp.como(u_plan, format('SELECT public.register_damage_photo(%L, %L, ''captura'')::text', d1, v_p || '/' || d1 || '/a.jpg'));
   v_foto2 := pg_temp.como(u_coord, format('SELECT public.register_damage_photo(%L, %L, ''captura'')::text', d2, v_p || '/' || d2 || '/b.jpg'));
+  v_foto3 := pg_temp.como(u_plan, format('SELECT public.register_damage_photo(%L, %L, ''inspeccion'', %L)::text', d2,
+                                         v_p || '/' || d2 || '/insp.jpg', v_cap));
+  ASSERT (SELECT source = 'inspeccion' AND source_capture_id = v_cap FROM public.project_damage_photos WHERE id = v_foto3),
+         'T10 la foto de la inspección quedó mal';
   ASSERT pg_temp.como(u_plan, format('SELECT public.register_damage_photo(%L, %L, ''captura'')::text', d1, v_p || '/' || d1 || '/a.jpg'))::uuid
          = v_foto1, 'T10 registrar la misma ruta dos veces dio otra fila';
   ASSERT (SELECT uploaded_by = u_plan AND project_id = v_p AND is_active FROM public.project_damage_photos WHERE id = v_foto1),
          'T10 la foto quedó mal';
-  RAISE NOTICE 'T10 ok';
+  UPDATE public.project_damage_photos SET is_active = false WHERE id = v_foto1;   -- foto dada de baja; un reintento la reactiva
+  v_txt := pg_temp.como(u_plan, format('SELECT public.register_damage_photo(%L, %L, ''captura'')::text', d1, v_p || '/' || d1 || '/a.jpg'));
+  ASSERT v_txt::uuid = v_foto1, 'T10 el reintento de una foto inactiva dio otra fila';
+  ASSERT (SELECT is_active FROM public.project_damage_photos WHERE id = v_foto1), 'T10 el reintento no reactivó la foto';
+  RAISE NOTICE 'T10 ok: exige el archivo, ruta y origen; captura de la inspección; reintento idempotente y reactiva';
 
   -- T11
   ASSERT pg_temp.como(u_tec, format('SELECT count(*)::text FROM public.project_damage_photos WHERE damage_id = %L', d1)) = '1',
          'T11 el técnico del equipo A no lee la foto de su daño';
   ASSERT pg_temp.como(u_tec, format('SELECT count(*)::text FROM public.project_damage_photos WHERE damage_id = %L', d2)) = '0',
          'T11 el técnico del equipo A lee la foto de un daño del equipo B';
-  ASSERT pg_temp.como(u_plan, format('SELECT count(*)::text FROM public.project_damage_photos WHERE project_id = %L', v_p)) = '2',
+  ASSERT pg_temp.como(u_plan, format('SELECT count(*)::text FROM public.project_damage_photos WHERE project_id = %L', v_p)) = '3',
          'T11 el planner no lee todas las fotos';
-  ASSERT pg_temp.como(u_cal, format('SELECT count(*)::text FROM public.project_damage_photos WHERE project_id = %L', v_p)) = '2',
+  ASSERT pg_temp.como(u_cal, format('SELECT count(*)::text FROM public.project_damage_photos WHERE project_id = %L', v_p)) = '3',
          'T11 Calidad no lee todas las fotos';
   ASSERT pg_temp.como(u_cli, format('SELECT count(*)::text FROM public.project_damage_photos WHERE project_id = %L', v_p)) = '0',
          'T11 el cliente lee fotos';
   RAISE NOTICE 'T11 ok: el técnico lee la foto de su daño y no la de otro equipo';
 
   -- T12
-  ASSERT pg_temp.error_de(u_plan, format('INSERT INTO storage.objects (bucket_id, name) VALUES (''damage-photos'', %L), (''damage-photos'', %L)',
-           v_p || '/' || d1 || '/a.jpg', v_p || '/' || d2 || '/b.jpg')) IS NULL, 'T12 el planner no pudo subir';
   v_err := pg_temp.error_de(u_sup, format('INSERT INTO storage.objects (bucket_id, name) VALUES (''damage-photos'', %L)',
              v_p || '/' || d2 || '/c.jpg'));
   ASSERT v_err LIKE '42501 %', format('T12 el supervisor subió: %s', coalesce(v_err, 'sin error'));
@@ -317,13 +351,99 @@ BEGIN
   v_err := pg_temp.error_de(u_plan, format('INSERT INTO storage.objects (bucket_id, name) VALUES (''damage-photos'', %L)',
              v_p || '/' || v_dq || '/c.jpg'));
   ASSERT v_err LIKE '42501 %', format('T12 subió con un daño de otro proyecto: %s', coalesce(v_err, 'sin error'));
+  v_err := pg_temp.error_de(u_plan, format('INSERT INTO storage.objects (bucket_id, name) VALUES (''damage-photos'', %L)',
+             v_p || '/' || d2 || '/carpeta/'));
+  ASSERT v_err LIKE '42501 %', format('T12 subió un nombre que termina en «/»: %s', coalesce(v_err, 'sin error'));
   ASSERT pg_temp.como(u_tec, format('SELECT count(*)::text FROM storage.objects WHERE bucket_id = ''damage-photos'' AND name = %L',
            v_p || '/' || d1 || '/a.jpg')) = '1', 'T12 el técnico no lee el archivo de su daño';
   ASSERT pg_temp.como(u_tec, format('SELECT count(*)::text FROM storage.objects WHERE bucket_id = ''damage-photos'' AND name = %L',
            v_p || '/' || d2 || '/b.jpg')) = '0', 'T12 el técnico lee el archivo de un daño de otro equipo';
   ASSERT pg_temp.como(u_cli, format('SELECT count(*)::text FROM storage.objects WHERE bucket_id = ''damage-photos'''))  = '0',
          'T12 el cliente lee archivos de daños';
-  RAISE NOTICE 'T12 ok: storage damage-photos';
+  -- borrar: un archivo con foto activa no se borra; uno huérfano (registro fallido) sí; el supervisor no borra
+  ASSERT pg_temp.como(u_plan, format('WITH b AS (DELETE FROM storage.objects WHERE bucket_id = ''damage-photos'' AND name = %L RETURNING 1) SELECT count(*)::text FROM b',
+           v_p || '/' || d1 || '/a.jpg')) = '0', 'T12 se borró un archivo con foto activa';
+  ASSERT pg_temp.error_de(u_plan, format('INSERT INTO storage.objects (bucket_id, name) VALUES (''damage-photos'', %L)',
+           v_p || '/' || d2 || '/huerfana.jpg')) IS NULL, 'T12 no se pudo subir la huérfana';
+  ASSERT pg_temp.como(u_sup, format('WITH b AS (DELETE FROM storage.objects WHERE bucket_id = ''damage-photos'' AND name = %L RETURNING 1) SELECT count(*)::text FROM b',
+           v_p || '/' || d2 || '/huerfana.jpg')) = '0', 'T12 el supervisor borró un archivo';
+  ASSERT pg_temp.como(u_plan, format('WITH b AS (DELETE FROM storage.objects WHERE bucket_id = ''damage-photos'' AND name = %L RETURNING 1) SELECT count(*)::text FROM b',
+           v_p || '/' || d2 || '/huerfana.jpg')) = '1', 'T12 el planner no pudo borrar la huérfana';
+  RAISE NOTICE 'T12 ok: storage damage-photos (subir, leer, borrar huérfanas)';
+
+  -- T13 sin INSERT directo en repair_damages
+  v_txt := format('INSERT INTO public.repair_damages (project_id, wind_farm_id, turbine_id, blade_position, repair_number) '
+                  'VALUES (%L, %L, %L, ''A'', ''999'')', v_p, v_farm, v_t1);
+  v_err := pg_temp.error_de(u_cal, v_txt);
+  ASSERT v_err LIKE '42501 %', format('T13 Calidad insertó un daño directo: %s', coalesce(v_err, 'sin error'));
+  v_err := pg_temp.error_de(u_plan, v_txt);
+  ASSERT v_err LIKE '42501 %', format('T13 el planner insertó un daño directo: %s', coalesce(v_err, 'sin error'));
+  ASSERT pg_temp.como(u_cal, format('WITH u AS (UPDATE public.repair_damages SET description = ''corregido por Calidad'' WHERE id = %L RETURNING 1) SELECT count(*)::text FROM u',
+           d2)) = '1', 'T13 Calidad ya no corrige un daño visible';
+  ASSERT (SELECT description = 'corregido por Calidad' FROM public.repair_damages WHERE id = d2), 'T13 la corrección de Calidad no quedó';
+  RAISE NOTICE 'T13 ok: sin INSERT directo (Calidad, planner); Calidad sigue corrigiendo por UPDATE';
+
+  -- T14 supervisor: solo lectura de daños nuevos de sus proyectos
+  ASSERT pg_temp.como(u_sup, format('SELECT count(*)::text FROM public.repair_damages WHERE id = %L', d1)) = '1',
+         'T14 el supervisor no lee un daño nuevo de su proyecto';
+  ASSERT pg_temp.como(u_sup, format('SELECT count(*)::text FROM public.repair_damages WHERE id = %L', v_legacy)) = '0',
+         'T14 el supervisor lee un daño legado';
+  ASSERT pg_temp.como(u_sup, format('SELECT count(*)::text FROM public.repair_damages WHERE id = %L', d5)) = '0',
+         'T14 el supervisor lee un daño quitado';
+  ASSERT pg_temp.como(u_sup, format('SELECT count(*)::text FROM public.repair_damages WHERE id = %L', v_dr)) = '0',
+         'T14 el supervisor lee un daño de un proyecto de otra línea';
+  ASSERT pg_temp.como(u_sup, format('SELECT count(*)::text FROM public.project_damage_photos WHERE project_id = %L', v_p)) = '3',
+         'T14 el supervisor no lee las fotos de los daños de su proyecto';
+  ASSERT pg_temp.como(u_sup, format('SELECT count(*)::text FROM storage.objects WHERE bucket_id = ''damage-photos'' AND name = %L',
+           v_p || '/' || d1 || '/a.jpg')) = '1', 'T14 el supervisor no lee el archivo de una foto';
+  ASSERT pg_temp.como(u_sup, format('WITH u AS (UPDATE public.repair_damages SET description = ''supervisor'' WHERE id = %L RETURNING 1) SELECT count(*)::text FROM u',
+           d1)) = '0', 'T14 el supervisor corrigió un daño';
+  v_err := pg_temp.error_de(u_sup, format('SELECT public.archive_project_damage(%L)', d2));
+  ASSERT v_err LIKE '42501 %', format('T14 el supervisor quitó un daño: %s', coalesce(v_err, 'sin error'));
+  RAISE NOTICE 'T14 ok: el supervisor lee daños nuevos y sus fotos; no legados, quitados ni de otra línea; no escribe';
+
+  -- T15 huecos
+  ASSERT pg_temp.como(u_plan, format('SELECT public.my_damage_permissions(%L)::text', v_pr))::jsonb = '{"can_manage": false}',
+         'T15 el planner gestiona un proyecto que no ve';
+  v_err := pg_temp.error_de(u_plan, format(sql_crear, v_pr, jsonb_build_array(jsonb_build_object('turbine_id', v_td,
+             'blade_position', 'A', 'location_id', v_loc_lw, 'damage_type_id', v_tipo, 'severity', 3))));
+  ASSERT v_err LIKE '42501 %', format('T15 proyecto que no ve: %s', coalesce(v_err, 'sin error'));
+  v_err := pg_temp.error_de(u_plan, format(sql_crear, v_p, jsonb_build_array(jsonb_build_object('turbine_id', v_t1,
+             'blade_position', 'A', 'location_id', v_loc_lw, 'damage_type_id', v_tipo, 'severity', 3, 'length_mm', 'abc'))));
+  ASSERT v_err = 'P0001 Las medidas deben ser números', format('T15 medida "abc": %s', coalesce(v_err, 'sin error'));
+  v_err := pg_temp.error_de(u_plan, format(sql_crear, v_p, jsonb_build_array(jsonb_build_object('turbine_id', 5,
+             'blade_position', 'A', 'location_id', v_loc_lw, 'damage_type_id', v_tipo, 'severity', 3))));
+  ASSERT v_err = 'P0001 El aerogenerador no es del parque del proyecto', format('T15 turbine_id número: %s', coalesce(v_err, 'sin error'));
+  v_err := pg_temp.error_de(u_plan, format('SELECT public.update_project_damage(%L, %L)', d3, '{"severity": 2}'));
+  ASSERT v_err = 'P0001 El daño está finalizado y no admite cambios', format('T15 corregir finalizado: %s', coalesce(v_err, 'sin error'));
+  -- quitar: cuatro daños, cada uno con un solo tipo de trabajo (puestos por postgres sin disparadores ni FK, como datos de la app)
+  e := pg_temp.como(u_plan, format(sql_crear, v_p, (SELECT jsonb_agg(jsonb_build_object('turbine_id', v_t2, 'blade_position', 'A',
+         'location_id', v_loc_lw, 'damage_type_id', v_tipo, 'severity', 2)) FROM generate_series(1, 4))))::uuid[];
+  PERFORM set_config('session_replication_role', 'replica', true);
+  INSERT INTO public.repair_material_consumptions (id, project_id, turbine_id, damage_id, material_id, quantity, unit, recorded_by, recorded_at)
+  VALUES (gen_random_uuid(), v_p, v_t2, e[1], (SELECT id FROM public.materials ORDER BY id LIMIT 1), 1, 'pza', v_tec_colab, now());
+  INSERT INTO public.photos (id, context, project_id, taken_by, captured_at, capture_elapsed_ms, storage_path, sha256, width_px, height_px,
+                             size_bytes, watermark_applied, watermark_text, damage_id, process_id, photo_type_id)
+  VALUES (gen_random_uuid(), 'REPAIR', v_p, v_tec_colab, now(), 0, 'prueba91/foto.jpg', repeat('a', 64), 1, 1, 1, false, '', e[2],
+          (SELECT min(id) FROM public.repair_processes), (SELECT min(id) FROM public.repair_photo_types));
+  INSERT INTO public.damage_day_progress (id, project_id, turbine_id, damage_id, report_id, report_date, done_count_at_close, state,
+                                          recorded_by, recorded_at)
+  VALUES (gen_random_uuid(), v_p, v_t2, e[3], gen_random_uuid(), current_date, 0, 'CONCLUIDO', v_tec_colab, now());
+  PERFORM set_config('session_replication_role', 'origin', true);
+  UPDATE public.repair_damages SET status = 'finalizado' WHERE id = e[4];
+  FOR v_n IN 1..4 LOOP
+    v_err := pg_temp.error_de(u_coord, format('SELECT public.archive_project_damage(%L)', e[v_n]));
+    ASSERT v_err = 'P0001 El daño ya tiene trabajo de campo; no se puede quitar',
+           format('T15 quitar con trabajo %s (consumo, foto, avance, finalizado): %s', v_n, coalesce(v_err, 'sin error'));
+  END LOOP;
+  ASSERT (SELECT count(*) FROM public.repair_damages WHERE id = ANY (e) AND is_archived) = 0, 'T15 se quitó un daño con trabajo';
+  -- foto «inspeccion» con una captura de otro parque: un daño nuevo en PE-0001-26 (DOLORES) con la captura de SEDENA
+  v_dq_new := (pg_temp.como(u_plan, format(sql_crear, v_q, jsonb_build_array(jsonb_build_object('turbine_id', v_td,
+                'blade_position', 'A', 'location_id', v_loc_lw, 'damage_type_id', v_tipo, 'severity', 2))))::uuid[])[1];
+  v_err := pg_temp.error_de(u_plan, format('SELECT public.register_damage_photo(%L, %L, ''inspeccion'', %L)', v_dq_new,
+             v_q || '/' || v_dq_new || '/x.jpg', v_cap));
+  ASSERT v_err = 'P0001 La captura no es de una inspección de este parque', format('T15 captura de otro parque: %s', coalesce(v_err, 'sin error'));
+  RAISE NOTICE 'T15 ok: proyecto no visible, tipos jsonb, corregir finalizado, quitar con consumo/foto/avance/finalizado, captura de otro parque';
 END $$;
 
 ROLLBACK;

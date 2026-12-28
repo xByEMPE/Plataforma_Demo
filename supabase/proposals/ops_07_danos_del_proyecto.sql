@@ -1,4 +1,5 @@
--- ops_07_danos_del_proyecto.sql  (SOLO Docker avances-norm-db; nunca la nube sin aprobación)
+-- ops_07_danos_del_proyecto.sql  (APLICADA en avances-norm-db el 2026-12-28, reaplicada con la ronda de correcciones 1; pruebas
+-- 91, 49, 50, 76, 78, 87 y 90 en verde. SOLO Docker; nunca la nube sin aprobación)
 -- Daños del proyecto (parte B de «asignar daños a equipos»): spec docs/superpowers/specs/2026-12-28-danos-del-proyecto-design.md,
 -- plan docs/superpowers/plans/2026-12-28-danos-del-proyecto.md (tarea 1).
 --
@@ -32,12 +33,27 @@
 --    Corregir: solo sin process_runs. Quitar (archivar): sin process_runs, consumos (repair_material_consumptions), fotos de
 --    reparación (photos), avance diario (damage_day_progress) ni estado finalizado. Cambiar equipo: mientras no esté finalizado.
 --    Las funciones no tocan daños legados (legacy_source o legacy_id) ni archivados.
--- Las políticas actuales de repair_damages (repair_damages_admin_write, _select, _app_finalize) se conservan.
+-- 6) Políticas de repair_damages (ronda de correcciones 1, decisión del 28-dic):
+--    · repair_damages_admin_write (FOR ALL) se cambia por repair_damages_admin_update y repair_damages_admin_delete (mismo USING:
+--      repair_reviews:approve y daño visible; WITH CHECK = permiso y proyecto visible). Sin política de INSERT para authenticated:
+--      un daño nuevo entra solo por create_project_damages (antes Calidad o TI podían insertar a mano en cualquier proyecto con
+--      blade_id NULL y cualquier número). Ni el portal (src/) ni ninguna función de la base inserta daños como authenticated.
+--    · repair_damages_supervisor_select: el supervisor lee, solo lectura, los daños nuevos (sin legacy_source ni legacy_id, no
+--      archivados) de los proyectos que ve; los viejos siguen sin leerse. Lo mismo para sus fotos (can_read_damage_photos).
+--    repair_damages_select y repair_damages_app_finalize se conservan.
+-- 7) Bucket damage-photos: borrar un archivo solo si ninguna foto activa lo usa (limpieza tras un registro fallido); por eso
+--    authenticated recibe DELETE en storage.objects (como en Supabase nube; OJO: activa también en Docker la política ya
+--    existente «wtgmFile admin delete», que hasta hoy no tenía efecto por falta del privilegio).
 -- Idempotente (IF NOT EXISTS, CREATE OR REPLACE, DROP … IF EXISTS). Verificación previa: aborta si faltan las piezas de las que
 -- depende o si hay números de reparación repetidos que romperían el índice único.
 --
 -- Reversa (en este orden):
+--   DROP POLICY repair_damages_supervisor_select, repair_damages_admin_update, repair_damages_admin_delete ON public.repair_damages;
+--   CREATE POLICY repair_damages_admin_write ON public.repair_damages TO authenticated
+--     USING ((SELECT private.has_permission('repair_reviews', 'approve')) AND id IN (SELECT private.visible_damage_ids()))
+--     WITH CHECK ((SELECT private.has_permission('repair_reviews', 'approve')));
 --   DROP POLICY damage_photos_files_insert ON storage.objects; DROP POLICY damage_photos_files_select ON storage.objects;
+--   DROP POLICY damage_photos_files_delete ON storage.objects; REVOKE DELETE ON storage.objects FROM authenticated;
 --   DELETE FROM storage.objects WHERE bucket_id = 'damage-photos'; DELETE FROM storage.buckets WHERE id = 'damage-photos';
 --   DROP FUNCTION public.my_damage_permissions(uuid), public.create_project_damages(uuid, jsonb),
 --     public.update_project_damage(uuid, jsonb), public.assign_damages_team(uuid[], uuid), public.archive_project_damage(uuid),
@@ -45,7 +61,8 @@
 --   DROP TABLE public.project_damage_photos, public.project_team_turbines;
 --   DROP FUNCTION private.lock_project_damage(uuid), private.project_damage_fields(uuid, uuid, jsonb),
 --     private.damage_measure(jsonb, text), private.guard_project_team_turbine(), private.can_upload_damage_photo(text),
---     private.can_read_damage_photo_file(text), private.can_read_damage_photos(uuid), private.can_manage_project_damages(uuid);
+--     private.can_read_damage_photo_file(text), private.can_delete_damage_photo_file(text), private.can_read_damage_photos(uuid),
+--     private.can_manage_project_damages(uuid);
 --   DROP INDEX public.repair_damages_project_number_key, public.repair_damages_project_finding_key,
 --     public.repair_damages_source_finding_idx;
 --   ALTER TABLE public.repair_damages DROP COLUMN source_finding_id;
@@ -82,9 +99,27 @@ BEGIN
                     AND conname = 'project_teams_id_project_key' AND contype = 'u') THEN
     RAISE EXCEPTION 'ops_07: falta UNIQUE (id, project_id) en project_teams';
   END IF;
+  -- Políticas de repair_damages: o las de la foto del 2026-12-28 (admin_write FOR ALL, select, app_finalize) o las de ops_07
   IF (SELECT count(*) FROM pg_policies WHERE schemaname = 'public' AND tablename = 'repair_damages'
-         AND policyname IN ('repair_damages_admin_write', 'repair_damages_select', 'repair_damages_app_finalize')) <> 3 THEN
-    RAISE EXCEPTION 'ops_07: las políticas de repair_damages no son las de la foto del 2026-12-28';
+         AND policyname IN ('repair_damages_select', 'repair_damages_app_finalize')) <> 2 THEN
+    RAISE EXCEPTION 'ops_07: faltan repair_damages_select o repair_damages_app_finalize';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = 'repair_damages'
+                AND policyname = 'repair_damages_admin_write') THEN
+    SELECT regexp_replace(qual, '\s+', ' ', 'g') || ' | ' || regexp_replace(with_check, '\s+', ' ', 'g') || ' | ' || cmd
+      INTO v_falta FROM pg_policies
+     WHERE schemaname = 'public' AND tablename = 'repair_damages' AND policyname = 'repair_damages_admin_write';
+    IF v_falta IS DISTINCT FROM '(( SELECT private.has_permission(''repair_reviews''::text, ''approve''::text) AS has_permission) AND (id IN ( SELECT private.visible_damage_ids() AS visible_damage_ids))) | ( SELECT private.has_permission(''repair_reviews''::text, ''approve''::text) AS has_permission) | ALL' THEN
+      RAISE EXCEPTION 'ops_07: repair_damages_admin_write no es la de la foto del 2026-12-28: %', v_falta;
+    END IF;
+    IF (SELECT count(*) FROM pg_policies WHERE schemaname = 'public' AND tablename = 'repair_damages') <> 3 THEN
+      RAISE EXCEPTION 'ops_07: repair_damages tiene políticas inesperadas';
+    END IF;
+    v_falta := NULL;
+  ELSIF (SELECT count(*) FROM pg_policies WHERE schemaname = 'public' AND tablename = 'repair_damages'
+            AND policyname IN ('repair_damages_admin_update', 'repair_damages_admin_delete', 'repair_damages_supervisor_select')) <> 3
+     OR (SELECT count(*) FROM pg_policies WHERE schemaname = 'public' AND tablename = 'repair_damages') <> 5 THEN
+    RAISE EXCEPTION 'ops_07: las políticas de repair_damages no son ni las de la foto del 2026-12-28 ni las de ops_07';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'repair_damages'
                     AND column_name = 'blade_id') THEN
@@ -111,6 +146,21 @@ CREATE INDEX IF NOT EXISTS repair_damages_source_finding_idx
 CREATE UNIQUE INDEX IF NOT EXISTS repair_damages_project_number_key
   ON public.repair_damages (project_id, repair_number) WHERE repair_number ~ '^[0-9]+$' AND NOT is_archived;
 
+-- 1b) Políticas de repair_damages: sin INSERT directo (solo create_project_damages); el supervisor lee los daños nuevos
+DROP POLICY IF EXISTS repair_damages_admin_write ON public.repair_damages;
+DROP POLICY IF EXISTS repair_damages_admin_update ON public.repair_damages;
+CREATE POLICY repair_damages_admin_update ON public.repair_damages FOR UPDATE TO authenticated
+  USING ((SELECT private.has_permission('repair_reviews', 'approve')) AND id IN (SELECT private.visible_damage_ids()))
+  WITH CHECK ((SELECT private.has_permission('repair_reviews', 'approve')) AND project_id IN (SELECT private.visible_project_ids()));
+DROP POLICY IF EXISTS repair_damages_admin_delete ON public.repair_damages;
+CREATE POLICY repair_damages_admin_delete ON public.repair_damages FOR DELETE TO authenticated
+  USING ((SELECT private.has_permission('repair_reviews', 'approve')) AND id IN (SELECT private.visible_damage_ids()));
+DROP POLICY IF EXISTS repair_damages_supervisor_select ON public.repair_damages;
+CREATE POLICY repair_damages_supervisor_select ON public.repair_damages FOR SELECT TO authenticated
+  USING ((SELECT private.has_role('supervisor')) AND NOT (SELECT private.has_role('client'))
+         AND legacy_source IS NULL AND legacy_id IS NULL AND NOT is_archived
+         AND project_id IN (SELECT private.visible_project_ids()));
+
 -- 2) Permiso y lectura de fotos -----------------------------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION private.can_manage_project_damages(p_project uuid)
  RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO ''
@@ -121,18 +171,29 @@ AS $$
      AND p_project IN (SELECT private.visible_project_ids());
 $$;
 
+-- Quién lee las fotos de un daño (tabla y archivos): nunca el cliente;
+--   · el técnico activo del equipo del daño, si el daño no está quitado;
+--   · la oficina que revisa reparaciones (repair_reviews:approve o repairs:configure) con el proyecto visible;
+--   · el supervisor con el proyecto visible, solo daños nuevos (sin legado) no quitados (misma regla que
+--     repair_damages_supervisor_select).
 CREATE OR REPLACE FUNCTION private.can_read_damage_photos(p_damage uuid)
  RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO ''
 AS $$
   SELECT p_damage IS NOT NULL
      AND NOT (SELECT private.has_role('client'))
-     AND (private.is_repair_team_member(p_damage)
-          OR (((SELECT private.has_permission('repair_reviews', 'approve')) OR (SELECT private.has_permission('repairs', 'configure')))
-              AND EXISTS (SELECT 1 FROM public.repair_damages d
-                           WHERE d.id = p_damage AND d.project_id IN (SELECT private.visible_project_ids()))));
+     AND EXISTS (
+       SELECT 1 FROM public.repair_damages d
+        WHERE d.id = p_damage
+          AND (   (NOT d.is_archived AND private.is_repair_team_member(d.id))
+               OR (((SELECT private.has_permission('repair_reviews', 'approve')) OR (SELECT private.has_permission('repairs', 'configure')))
+                   AND d.project_id IN (SELECT private.visible_project_ids()))
+               OR ((SELECT private.has_role('supervisor'))
+                   AND NOT d.is_archived AND d.legacy_source IS NULL AND d.legacy_id IS NULL
+                   AND d.project_id IN (SELECT private.visible_project_ids()))));
 $$;
 
--- Ruta del bucket damage-photos: <project_id>/<damage_id>/<archivo>; el daño debe ser de ese proyecto
+-- Ruta del bucket damage-photos: <project_id>/<damage_id>/<archivo> (sin subcarpetas ni «/» final); el daño debe ser de ese
+-- proyecto, nuevo y no quitado, y la cuenta debe gestionar los daños del proyecto
 CREATE OR REPLACE FUNCTION private.can_upload_damage_photo(p_name text)
  RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO ''
 AS $$
@@ -140,7 +201,7 @@ AS $$
     SELECT 1 FROM public.repair_damages d
      WHERE d.id = private.try_uuid(split_part(p_name, '/', 2))
        AND d.project_id = private.try_uuid(split_part(p_name, '/', 1))
-       AND split_part(p_name, '/', 3) <> '' AND split_part(p_name, '/', 4) = ''
+       AND split_part(p_name, '/', 3) <> '' AND split_part(p_name, '/', 4) = '' AND right(p_name, 1) <> '/'
        AND NOT d.is_archived AND d.legacy_source IS NULL AND d.legacy_id IS NULL
        AND private.can_manage_project_damages(d.project_id));
 $$;
@@ -174,6 +235,9 @@ AS $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM public.project_teams t WHERE t.id = NEW.team_id AND t.project_id = NEW.project_id) THEN
     RAISE EXCEPTION 'El equipo no es de este proyecto' USING ERRCODE = '23514';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.project_teams t WHERE t.id = NEW.team_id AND t.is_active) THEN
+    RAISE EXCEPTION 'El equipo no está activo' USING ERRCODE = '23514';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM public.wind_turbines wt JOIN public.projects_backoffice p ON p.wind_farm_id = wt.farm_id
                   WHERE wt.id = NEW.turbine_id AND p.id = NEW.project_id) THEN
@@ -473,20 +537,30 @@ DECLARE
   v_legacy boolean;
   v_archived boolean;
   v_final boolean;
+  v_projects_changed boolean;
   v_n int;
 BEGIN
   SELECT coalesce(array_agg(DISTINCT x), '{}') INTO v_ids FROM unnest(p_damages) x WHERE x IS NOT NULL;
   IF cardinality(v_ids) = 0 THEN RETURN 0; END IF;
 
-  PERFORM 1 FROM public.repair_damages d WHERE d.id = ANY (v_ids) ORDER BY d.id FOR UPDATE;
-  SELECT count(*), count(DISTINCT d.project_id), (array_agg(d.project_id))[1],
-         bool_or(d.legacy_source IS NOT NULL OR d.legacy_id IS NOT NULL), bool_or(d.is_archived), bool_or(d.status = 'finalizado')
-    INTO v_found, v_projects, v_project, v_legacy, v_archived, v_final
+  -- Primero el permiso (sin bloquear ni mirar filas de proyectos ajenos), luego el candado
+  SELECT count(*), count(DISTINCT d.project_id), (array_agg(d.project_id))[1]
+    INTO v_found, v_projects, v_project
     FROM public.repair_damages d WHERE d.id = ANY (v_ids);
-  IF v_projects > 1 THEN RAISE EXCEPTION 'Los daños deben ser del mismo proyecto' USING ERRCODE = 'P0001'; END IF;
-  IF v_found <> cardinality(v_ids) OR NOT private.can_manage_project_damages(v_project) THEN
+  IF v_found <> cardinality(v_ids) OR v_projects <> 1 OR NOT private.can_manage_project_damages(v_project) THEN
+    IF v_projects > 1 AND NOT EXISTS (SELECT 1 FROM public.repair_damages d WHERE d.id = ANY (v_ids)
+                                         AND NOT private.can_manage_project_damages(d.project_id)) THEN
+      RAISE EXCEPTION 'Los daños deben ser del mismo proyecto' USING ERRCODE = 'P0001';
+    END IF;
     RAISE EXCEPTION 'Sin permiso para gestionar los daños de este proyecto' USING ERRCODE = '42501';
   END IF;
+
+  PERFORM 1 FROM public.repair_damages d WHERE d.id = ANY (v_ids) ORDER BY d.id FOR UPDATE;
+  SELECT bool_or(d.project_id <> v_project), bool_or(d.legacy_source IS NOT NULL OR d.legacy_id IS NOT NULL),
+         bool_or(d.is_archived), bool_or(d.status = 'finalizado')
+    INTO v_projects_changed, v_legacy, v_archived, v_final
+    FROM public.repair_damages d WHERE d.id = ANY (v_ids);
+  IF v_projects_changed THEN RAISE EXCEPTION 'Los daños deben ser del mismo proyecto' USING ERRCODE = 'P0001'; END IF;
   IF v_legacy THEN RAISE EXCEPTION 'Este daño no se gestiona desde el portal' USING ERRCODE = 'P0001'; END IF;
   IF v_archived THEN RAISE EXCEPTION 'El daño ya se quitó' USING ERRCODE = 'P0001'; END IF;
   IF v_final THEN RAISE EXCEPTION 'Hay daños finalizados: su equipo ya no cambia' USING ERRCODE = 'P0001'; END IF;
@@ -550,17 +624,34 @@ BEGIN
     END IF;
   END IF;
 
+  -- No quedan filas de foto sin archivo: primero se sube (storage.objects) y luego se registra
+  IF NOT EXISTS (SELECT 1 FROM storage.objects o WHERE o.bucket_id = 'damage-photos' AND o.name = p_path) THEN
+    RAISE EXCEPTION 'La foto no se ha subido' USING ERRCODE = 'P0001', DETAIL = p_path;
+  END IF;
+
   INSERT INTO public.project_damage_photos (project_id, damage_id, storage_path, source, source_capture_id, uploaded_by)
   VALUES (v.project_id, v.id, p_path, p_source, p_capture, (SELECT auth.uid()))
   ON CONFLICT (storage_path) DO NOTHING
   RETURNING id INTO v_id;
-  IF v_id IS NULL THEN   -- la misma ruta ya estaba registrada (reintento): es de este daño por el prefijo
-    SELECT ph.id INTO v_id FROM public.project_damage_photos ph WHERE ph.storage_path = p_path;
+  IF v_id IS NULL THEN   -- la misma ruta ya estaba registrada (reintento; es de este daño por el prefijo): se reactiva si hacía falta
+    UPDATE public.project_damage_photos ph
+       SET is_active = true, source = p_source, source_capture_id = p_capture
+     WHERE ph.storage_path = p_path
+    RETURNING ph.id INTO v_id;
   END IF;
   RETURN v_id;
 END $$;
 
+-- Borrar un archivo (limpieza de una subida cuyo registro falló): quien puede subirlo, y solo si ninguna foto activa lo usa
+CREATE OR REPLACE FUNCTION private.can_delete_damage_photo_file(p_name text)
+ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO ''
+AS $$
+  SELECT private.can_upload_damage_photo(p_name)
+     AND NOT EXISTS (SELECT 1 FROM public.project_damage_photos ph WHERE ph.storage_path = p_name AND ph.is_active);
+$$;
+
 -- 7) Dueño y permisos de ejecución -------------------------------------------------------------------------------------------
+ALTER FUNCTION private.can_delete_damage_photo_file(text) OWNER TO postgres;
 ALTER FUNCTION private.can_manage_project_damages(uuid) OWNER TO postgres;
 ALTER FUNCTION private.can_read_damage_photos(uuid) OWNER TO postgres;
 ALTER FUNCTION private.can_upload_damage_photo(text) OWNER TO postgres;
@@ -578,11 +669,13 @@ ALTER FUNCTION public.register_damage_photo(uuid, text, text, uuid) OWNER TO pos
 
 REVOKE ALL ON FUNCTION private.can_manage_project_damages(uuid), private.can_read_damage_photos(uuid),
   private.can_upload_damage_photo(text), private.can_read_damage_photo_file(text), private.guard_project_team_turbine(),
-  private.damage_measure(jsonb, text), private.project_damage_fields(uuid, uuid, jsonb), private.lock_project_damage(uuid)
+  private.damage_measure(jsonb, text), private.project_damage_fields(uuid, uuid, jsonb), private.lock_project_damage(uuid),
+  private.can_delete_damage_photo_file(text)
   FROM PUBLIC, anon, authenticated;
 -- las de las políticas (corren como authenticated)
 GRANT EXECUTE ON FUNCTION private.can_manage_project_damages(uuid), private.can_read_damage_photos(uuid),
-  private.can_upload_damage_photo(text), private.can_read_damage_photo_file(text) TO authenticated;
+  private.can_upload_damage_photo(text), private.can_read_damage_photo_file(text), private.can_delete_damage_photo_file(text)
+  TO authenticated;
 REVOKE ALL ON FUNCTION public.my_damage_permissions(uuid), public.create_project_damages(uuid, jsonb),
   public.update_project_damage(uuid, jsonb), public.assign_damages_team(uuid[], uuid), public.archive_project_damage(uuid),
   public.register_damage_photo(uuid, text, text, uuid) FROM PUBLIC, anon;
@@ -598,6 +691,10 @@ CREATE POLICY damage_photos_files_insert ON storage.objects FOR INSERT TO authen
 DROP POLICY IF EXISTS damage_photos_files_select ON storage.objects;
 CREATE POLICY damage_photos_files_select ON storage.objects FOR SELECT TO authenticated
   USING (bucket_id = 'damage-photos' AND private.can_read_damage_photo_file(name));
+DROP POLICY IF EXISTS damage_photos_files_delete ON storage.objects;
+CREATE POLICY damage_photos_files_delete ON storage.objects FOR DELETE TO authenticated
+  USING (bucket_id = 'damage-photos' AND private.can_delete_damage_photo_file(name));
+GRANT DELETE ON storage.objects TO authenticated;   -- como en Supabase nube; cada bucket lo limita con sus políticas
 
 -- 9) Verificación posterior --------------------------------------------------------------------------------------------------
 DO $$ BEGIN
@@ -610,6 +707,10 @@ DO $$ BEGIN
   ASSERT NOT has_table_privilege('authenticated', 'public.project_damage_photos', 'INSERT'), 'V4 authenticated inserta fotos directo';
   ASSERT (SELECT NOT public FROM storage.buckets WHERE id = 'damage-photos'), 'V5 el bucket damage-photos no es privado';
   ASSERT NOT has_function_privilege('anon', 'public.create_project_damages(uuid, jsonb)', 'EXECUTE'), 'V6 anon ejecuta las funciones';
+  ASSERT NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = 'repair_damages'
+                        AND cmd IN ('INSERT', 'ALL')), 'V7 repair_damages sigue con una política que deja insertar directo';
+  ASSERT (SELECT count(*) FROM pg_policies WHERE schemaname = 'public' AND tablename = 'repair_damages') = 5,
+         'V8 repair_damages no tiene las 5 políticas esperadas';
 END $$;
 
 COMMIT;

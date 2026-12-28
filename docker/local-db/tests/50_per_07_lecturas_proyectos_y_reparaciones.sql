@@ -39,7 +39,12 @@ SELECT (SELECT count(*) FROM public.projects_backoffice) AS todos,
          WHERE d.status = 'finalizado' AND EXISTS (SELECT 1 FROM public.repair_damage_signoffs s WHERE s.damage_id = d.id AND s.signer_role = 'calidad'))
          AS liberados,
        (SELECT count(*) FROM public.repair_damages d
-         WHERE d.project_id IN (SELECT id FROM propios)) AS danios_propios;
+         WHERE d.project_id IN (SELECT id FROM propios)) AS danios_propios,
+       -- ops_07: el supervisor lee, solo lectura, los daños nuevos (sin legado, no archivados) de los proyectos que ve
+       (SELECT count(*) FROM public.repair_damages d
+         WHERE d.legacy_source IS NULL AND d.legacy_id IS NULL AND NOT d.is_archived
+           AND d.project_id IN (SELECT id FROM public.projects_backoffice WHERE service_line = 'PALAS' OR id IN (SELECT id FROM propios)))
+         AS danios_sup;
 
 -- Guarda: si cada línea ya da todos los proyectos (p. ej. KEVIN responsable de todos), T2 no distinguiría el alcance por línea
 DO $$ BEGIN
@@ -75,7 +80,7 @@ BEGIN
   SELECT * INTO e FROM esperado;
   FOR r IN SELECT * FROM (VALUES
     -- rol,           proyectos esperados, daños esperados (NULL = no se revisa)
-    ('supervisor',    e.palas,  e.danios_propios),  -- su línea; no lee reparaciones (KEVIN no es responsable de nada; el CASE de abajo exige 0)
+    ('supervisor',    e.palas,  e.danios_sup),      -- su línea; desde ops_07 lee los daños nuevos (sin legado, no archivados) de sus proyectos
     ('planner_palas', e.palas,  e.danios_palas),    -- su línea y revisa reparaciones
     ('planner_mtto',  e.mtto,   0::bigint),         -- su línea; no lee reparaciones
     ('comercial',     e.todos,  0::bigint),         -- todos los proyectos; no lee reparaciones
@@ -89,9 +94,8 @@ BEGIN
     SELECT count(*) INTO danios FROM public.repair_damages;
     EXECUTE 'RESET ROLE';
     ASSERT proyectos = r.esp_proyectos, format('T2 %s ve %s proyectos y debería ver %s', r.rol, proyectos, r.esp_proyectos);
-    -- supervisor: no es afín; lo que ve de daños solo puede venir de ser responsable o equipo, y KEVIN no es ninguno (sin colaborador) → 0
-    ASSERT danios = CASE WHEN r.rol = 'supervisor' THEN 0 ELSE r.esp_danios END,
-           format('T2 %s ve %s daños y debería ver %s', r.rol, danios, CASE WHEN r.rol = 'supervisor' THEN 0 ELSE r.esp_danios END);
+    -- supervisor: no es afín (no ve legados ni archivados); desde ops_07 lee, solo lectura, los daños nuevos de sus proyectos
+    ASSERT danios = r.esp_danios, format('T2 %s ve %s daños y debería ver %s', r.rol, danios, r.esp_danios);
   END LOOP;
 END $$;
 
