@@ -72,8 +72,10 @@ END $$;
 
 -- Datos propios ---------------------------------------------------------------------------------------------------------------
 INSERT INTO public.collaborators (id, first_name, last_name) VALUES (current_setting('t.tec_sin')::uuid, 'Técnico', 'Sin Cuenta (prueba 84)');
-INSERT INTO public.repair_damages (id, project_id, turbine_id, blade_id, blade_position, status, repair_number)
-SELECT x.id, x.proyecto, current_setting('t.turbina')::uuid, current_setting('t.pala')::uuid, 'A', x.estado, x.informe
+-- ops_06: todo daño lleva equipo (el primero del proyecto)
+INSERT INTO public.repair_damages (id, project_id, turbine_id, blade_id, blade_position, status, repair_number, team_id)
+SELECT x.id, x.proyecto, current_setting('t.turbina')::uuid, current_setting('t.pala')::uuid, 'A', x.estado, x.informe,
+       (SELECT t.id FROM public.project_teams t WHERE t.project_id = x.proyecto ORDER BY t.id LIMIT 1)
   FROM (VALUES (current_setting('t.d1')::uuid, current_setting('t.p1')::uuid, 'en_proceso', 'INF-84-001'),
                (current_setting('t.d2')::uuid, current_setting('t.p1')::uuid, 'en_proceso', 'INF-84-002'),
                (current_setting('t.d3')::uuid, current_setting('t.p4')::uuid, 'en_proceso', 'INF-84-003'),
@@ -287,9 +289,9 @@ END $$;
 -- T3 liberar el daño; un rechazo sobre un daño finalizado lo devuelve a en_proceso ---------------------------------------------------
 -- D8 propio: finalizado y archivado, con un proceso APROBADO (no se libera: está archivado).
 SELECT set_config('t.d8', '84840000-0000-4000-8000-0000000000d8', true);
-INSERT INTO public.repair_damages (id, project_id, turbine_id, blade_id, blade_position, status, repair_number, is_archived)
+INSERT INTO public.repair_damages (id, project_id, turbine_id, blade_id, blade_position, status, repair_number, is_archived, team_id)
 VALUES (current_setting('t.d8')::uuid, current_setting('t.p1')::uuid, current_setting('t.turbina')::uuid, current_setting('t.pala')::uuid,
-        'A', 'finalizado', 'INF-84-008', true);
+        'A', 'finalizado', 'INF-84-008', true, (SELECT t.id FROM public.project_teams t WHERE t.project_id = current_setting('t.p1')::uuid ORDER BY t.id LIMIT 1));
 INSERT INTO public.process_runs (id, damage_id, process_id, collaborator_id, status, params, submitted_at)
 VALUES (gen_random_uuid(), current_setting('t.d8')::uuid, current_setting('t.proc_epdr')::smallint, current_setting('t.tec')::uuid,
         'APROBADO', '{}', now());
@@ -664,9 +666,9 @@ SELECT set_config('t.d7', '84840000-0000-4000-8000-0000000000d7', true),
        set_config('t.q_colab', '84840000-0000-4000-8000-0000000000a3', true),
        set_config('t.proc_egcl', (SELECT id::text FROM public.repair_processes WHERE code = 'EGCL'), true),
        set_config('t.corr_antes', (SELECT count(*)::text FROM public.process_run_corrections), true);
-INSERT INTO public.repair_damages (id, project_id, turbine_id, blade_id, blade_position, status, repair_number)
+INSERT INTO public.repair_damages (id, project_id, turbine_id, blade_id, blade_position, status, repair_number, team_id)
 VALUES (current_setting('t.d7')::uuid, current_setting('t.p1')::uuid, current_setting('t.turbina')::uuid, current_setting('t.pala')::uuid,
-        'A', 'en_proceso', 'INF-84-007');
+        'A', 'en_proceso', 'INF-84-007', (SELECT t.id FROM public.project_teams t WHERE t.project_id = current_setting('t.p1')::uuid ORDER BY t.id LIMIT 1));
 DO $$ BEGIN
   ASSERT EXISTS (SELECT 1 FROM public.project_technicians WHERE project_id = current_setting('t.p1')::uuid
                     AND collaborator_id = current_setting('t.tec')::uuid AND team_id = current_setting('t.equipo')::uuid AND is_active),
@@ -846,9 +848,9 @@ DELETE FROM public.user_roles WHERE user_id = current_setting('t.revisor')::uuid
 ALTER TABLE public.user_roles DISABLE TRIGGER user_roles_guard;
 INSERT INTO public.user_roles (user_id, role_key) VALUES (current_setting('t.revisor')::uuid, 'quality');
 ALTER TABLE public.user_roles ENABLE TRIGGER user_roles_guard;
-INSERT INTO public.repair_damages (id, project_id, turbine_id, blade_id, blade_position, status, repair_number)
+INSERT INTO public.repair_damages (id, project_id, turbine_id, blade_id, blade_position, status, repair_number, team_id)
 VALUES (current_setting('t.d9')::uuid, current_setting('t.p1')::uuid, current_setting('t.turbina')::uuid, current_setting('t.pala')::uuid,
-        'A', 'en_proceso', 'INF-84-009');
+        'A', 'en_proceso', 'INF-84-009', (SELECT t.id FROM public.project_teams t WHERE t.project_id = current_setting('t.p1')::uuid ORDER BY t.id LIMIT 1));
 INSERT INTO public.process_runs (id, damage_id, process_id, collaborator_id, status, params, submitted_at)
 VALUES (current_setting('t.r9a')::uuid, current_setting('t.d9')::uuid, current_setting('t.proc_epdr')::smallint, current_setting('t.tec')::uuid,
         'ENVIADO_A_CALIDAD', '{}', now()),

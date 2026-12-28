@@ -52,10 +52,12 @@ DO $$ BEGIN
 END $$;
 
 -- Datos propios ---------------------------------------------------------------------------------------------------------------
-INSERT INTO public.repair_damages (id, project_id, wind_farm_id, turbine_id, blade_id, blade_position, damage_type_id, status, repair_number)
+-- ops_06: todo daño lleva equipo (el primero del proyecto)
+INSERT INTO public.repair_damages (id, project_id, wind_farm_id, turbine_id, blade_id, blade_position, damage_type_id, status, repair_number,
+                                   team_id)
 VALUES (current_setting('t.dano')::uuid, current_setting('t.p1')::uuid, nullif(current_setting('t.farm_dano'), '')::uuid,
         current_setting('t.turbina')::uuid, current_setting('t.pala')::uuid, 'A', current_setting('t.tipo')::uuid, 'en_proceso',
-        'INF-82-001');
+        'INF-82-001', (SELECT t.id FROM public.project_teams t WHERE t.project_id = current_setting('t.p1')::uuid ORDER BY t.id LIMIT 1));
 INSERT INTO public.collaborators (id, first_name, last_name) VALUES (current_setting('t.tec_sin')::uuid, 'Técnico', 'Sin Equipo (prueba 82)');
 INSERT INTO public.project_technicians (project_id, collaborator_id, team_id)
 VALUES (current_setting('t.p1')::uuid, current_setting('t.tec_sin')::uuid, NULL);
