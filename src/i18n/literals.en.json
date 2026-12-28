@@ -1687,6 +1687,7 @@
   "Informe enviado": "Report sent",
   "La cantidad debe ser mayor que cero.": "The quantity must be greater than zero.",
   "Listo para generar informe": "Ready to generate report",
+  "Falta el número de reparación": "Repair number missing",
   "Lote": "Lot",
   "Materiales del paso": "Step materials",
   "No se pudo enviar.": "Could not send.",

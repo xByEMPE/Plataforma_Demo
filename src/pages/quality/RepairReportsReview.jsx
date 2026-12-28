@@ -31,7 +31,7 @@ const keyOf = (r) => `${r.reportId}|${r.versionNo}|${r.step}`;
 
 const toItem = (r, onOpen) => ({
   id: keyOf(r),
-  title: [r.projectCode, r.turbine, r.damageType].filter(Boolean).join(' · '),
+  title: [r.folio, r.projectCode, r.turbine, r.damageType].filter(Boolean).join(' · '), // el folio distingue daños iguales
   subtitle: [tx('Versión {{n}}', { n: r.versionNo }), r.technician, fmtDate(r.submittedAt)].filter(Boolean).join(' · '),
   action: { label: tx('Revisar'), onClick: () => onOpen(r) },
 });

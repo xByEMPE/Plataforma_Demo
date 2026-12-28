@@ -16,13 +16,18 @@ import { BTN_PRIMARY, BTN_SECONDARY } from '@/lib/classes';
 const STEP_TEXT = {
   procesos: () => tx('Procesos en revisión'),
   listo: () => tx('Listo para generar informe'),
+  sin_numero: () => tx('Falta el número de reparación'),
   borrador: () => tx('Borrador'),
   en_revision: () => tx('En revisión del coordinador'),
   en_calidad: () => tx('En revisión de Calidad'),
   aceptado: () => tx('Aceptado'),
 };
 const stepText = (it) => (it.step === 'devuelto' ? tx('Devuelto: {{motivo}}', { motivo: it.returnReason ?? '—' }) : (STEP_TEXT[it.step] ?? (() => it.step))());
-const title = (it) => [it.projectCode, it.turbine, it.blade ? `${tx('Pala')} ${it.blade}` : null, it.damageType].filter(Boolean).join(' · ');
+// A-<número de reparación> primero: varios daños pueden tener la misma turbina, pala y tipo
+const title = (it) => [it.repairNumber ? `A-${it.repairNumber}` : null, it.projectCode, it.turbine, it.blade ? `${tx('Pala')} ${it.blade}` : null, it.damageType]
+  .filter(Boolean).join(' · ');
+const EDITABLE = ['borrador', 'devuelto'];
+const SENT = ['en_revision', 'en_calidad', 'aceptado']; // ya enviado: el editor lo abre solo para leer (con la vista previa de la última versión)
 
 /** Campo › Mis informes de reparación: cada daño del técnico con el paso del informe PRO-002 y la acción que toca. */
 const MyRepairReportsPage = () => {
@@ -76,8 +81,11 @@ const MyRepairReportsPage = () => {
                   {it.step === 'listo' ? (
                     <button type="button" disabled={busy} className={BTN_PRIMARY} onClick={() => generate(it.damageId)}>{tx('Generar informe')}</button>
                   ) : null}
-                  {it.step === 'borrador' || it.step === 'devuelto' ? (
+                  {EDITABLE.includes(it.step) ? (
                     <button type="button" className={BTN_SECONDARY} onClick={() => open(it.damageId)}>{tx('Abrir')}</button>
+                  ) : null}
+                  {SENT.includes(it.step) ? (
+                    <button type="button" className={BTN_SECONDARY} onClick={() => open(it.damageId)}>{tx('Ver')}</button>
                   ) : null}
                 </div>
               </BentoCard>

@@ -20,8 +20,9 @@ import { shortDate } from '@/pages/operations/projects/projectView';
 
 const DASH = '—';
 
-const damageMeta = (d) =>
-  [d.bladePosition ? tx('Pala: {{value}}', { value: d.bladePosition }) : null, d.locationCode, d.damageType].filter(Boolean).join(' · ');
+// Con informe, su código (A-<número de reparación>) va primero: distingue daños con la misma turbina, pala y tipo
+const damageMeta = (d, code) =>
+  [code, d.bladePosition ? tx('Pala: {{value}}', { value: d.bladePosition }) : null, d.locationCode, d.damageType].filter(Boolean).join(' · ');
 
 /** Daños liberados de un proyecto, bajo el nombre del proyecto. */
 const ProjectGroup = ({ name, damages, reports, busy, onView, onSign }) => {
@@ -34,17 +35,19 @@ const ProjectGroup = ({ name, damages, reports, busy, onView, onSign }) => {
       <ul className="flex flex-col">
         {damages.map((d) => {
           const report = reports.get(d.id);
+          const meta = damageMeta(d, report?.snapshot?.report?.code ?? null);
           return (
             <li key={d.id} className="flex items-baseline justify-between gap-3 border-b border-line-subtle py-2 last:border-0">
               <div className="min-w-0">
                 <p className="text-sm font-medium text-ink">{d.turbineName || DASH}</p>
-                {damageMeta(d) ? <p className="text-xs text-ink-muted">{damageMeta(d)}</p> : null}
+                {meta ? <p className="text-xs text-ink-muted">{meta}</p> : null}
                 {report?.clientSignedAt ? (
                   <p className="text-xs text-ink-muted">{tx('Firmado el {{fecha}}', { fecha: shortDate(report.clientSignedAt) || DASH })}</p>
                 ) : null}
               </div>
               <div className="flex shrink-0 flex-col items-end gap-1">
-                <span className="text-xs text-ink-muted">{shortDate(d.releasedAt) || DASH}</span>
+                {/* con informe, la fecha en que Calidad liberó el informe; sin él (datos viejos), la del daño */}
+                <span className="text-xs text-ink-muted">{shortDate(report?.releasedAt ?? d.releasedAt) || DASH}</span>
                 {report ? (
                   <div className="flex gap-2">
                     <button type="button" disabled={busy} className={BTN_SECONDARY} onClick={() => onView(report)}>{tx('Ver informe')}</button>

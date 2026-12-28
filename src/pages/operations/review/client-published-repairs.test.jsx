@@ -100,6 +100,20 @@ describe('Informe PRO-002 (cliente)', () => {
     mocks.toast.mockReset();
   });
 
+  it('con informe muestra su código (A-<número>) y la fecha en que se liberó el informe; sin informe, la del daño', async () => {
+    mocks.listClientReports.mockResolvedValue(new Map([
+      ['d1', report({ snapshot: { report: { code: 'A-61' } }, releasedAt: '2026-03-09T18:00:00Z' })],
+      ['d2', report({ reportId: 'r2', snapshot: { report: { code: 'A-62' } }, releasedAt: '2026-03-10T18:00:00Z' })],
+    ]));
+    renderPage();
+    await screen.findByText('WTG-01');
+    expect(within(rowOf('WTG-01')).getByText(/A-61/)).toBeInTheDocument();
+    expect(within(rowOf('WTG-02')).getByText(/A-62/)).toBeInTheDocument();
+    expect(within(rowOf('WTG-01')).getByText('9 mar')).toBeInTheDocument();
+    expect(within(rowOf('WTG-01')).queryByText('5 mar')).toBeNull();
+    expect(within(rowOf('WTG-77')).getByText('10 feb')).toBeInTheDocument();
+  });
+
   it('busca los informes por los ids de los daños liberados', async () => {
     renderPage();
     await screen.findByText('WTG-01');

@@ -90,12 +90,12 @@ describe('acciones (RPC)', () => {
 
 describe('listMyDamages', () => {
   const dmg = (id, status, runs, over = {}) => ({
-    id, status, blade_position: 'A', is_archived: false, legacy_turbine_name: null,
+    id, status, blade_position: 'A', is_archived: false, legacy_turbine_name: null, repair_number: `N-${id}`, project_id: 'p1', team_id: 't1',
     turbine: { name: `WTG-${id}` }, damage_type: { name: 'Erosión' }, project: { code: 'PE-1-26' },
     runs: runs.map((s) => ({ status: s })), ...over,
   });
   const seed = () => {
-    state.responses.project_technicians = ok([{ project_id: 'p1' }, { project_id: 'p1' }]);
+    state.responses.project_technicians = ok([{ project_id: 'p1', team_id: 't1' }, { project_id: 'p1', team_id: 't1' }]);
     state.responses.repair_damages = ok([
       dmg('d1', 'en_proceso', ['APROBADO']),            // procesos: no finalizado
       dmg('d2', 'finalizado', ['APROBADO', 'RECHAZADO']), // procesos: uno rechazado
@@ -146,6 +146,42 @@ describe('listMyDamages', () => {
     expect(byId.d9.turbine).toBe('T-viejo');
   });
 
+  it('listo sin número de reparación (nulo o en blanco) → sin_numero; con informe el número ya no decide el paso', async () => {
+    state.responses.project_technicians = ok([{ project_id: 'p1', team_id: 't1' }]);
+    state.responses.repair_damages = ok([
+      dmg('a', 'finalizado', ['APROBADO'], { repair_number: null }),
+      dmg('b', 'finalizado', ['APROBADO'], { repair_number: '   ' }),
+      dmg('c', 'en_proceso', ['APROBADO'], { repair_number: null }), // aún en procesos
+      dmg('d', 'finalizado', ['APROBADO'], { repair_number: null }), // ya tiene informe
+      dmg('e', 'finalizado', ['APROBADO'], { repair_number: 'E3-002' }),
+    ]);
+    state.responses.service_reports = ok([{ id: 'r-d', repair_damage_id: 'd' }]);
+    state.responses.service_report_drafts = ok([{ report_id: 'r-d', holder: 'tecnico', return_reason: null }]);
+    const byId = Object.fromEntries((await repo.listMyDamages()).map((d) => [d.damageId, d]));
+    expect(Object.fromEntries(Object.entries(byId).map(([k, v]) => [k, v.step]))).toEqual({
+      a: 'sin_numero', b: 'sin_numero', c: 'procesos', d: 'borrador', e: 'listo',
+    });
+    expect(byId.e.repairNumber).toBe('E3-002');
+    expect(byId.b.repairNumber).toBeNull();
+    expect(opOf(callsOf('repair_damages')[0], 'select')[1]).toContain('repair_number');
+  });
+
+  it('solo los daños del equipo del usuario: otro equipo del mismo proyecto, otro proyecto con el mismo equipo o sin equipo no salen', async () => {
+    state.responses.project_technicians = ok([{ project_id: 'p1', team_id: 't1' }, { project_id: 'p2', team_id: 't2' }]);
+    state.responses.repair_damages = ok([
+      dmg('mio', 'en_proceso', []),
+      dmg('mio2', 'en_proceso', [], { project_id: 'p2', team_id: 't2' }),
+      dmg('otro-equipo', 'en_proceso', [], { team_id: 't9' }),
+      dmg('cruzado', 'en_proceso', [], { project_id: 'p2', team_id: 't1' }),
+      dmg('sin-equipo', 'en_proceso', [], { team_id: null }),
+    ]);
+    expect((await repo.listMyDamages()).map((d) => d.damageId)).toEqual(['mio', 'mio2']);
+    const [call] = callsOf('repair_damages');
+    expect([...opOf(call, 'in')].slice(0, 2)).toEqual(['in', 'team_id']);
+    expect([...opOf(call, 'in')[2]].sort()).toEqual(['t1', 't2']);
+    expect(opOf(callsOf('project_technicians')[0], 'select')[1]).toContain('team_id');
+  });
+
   it('sin equipos activos no consulta daños', async () => {
     state.responses.project_technicians = ok([]);
     expect(await repo.listMyDamages()).toEqual([]);
@@ -153,7 +189,7 @@ describe('listMyDamages', () => {
   });
 
   it('pide a los técnicos activos con equipo del usuario y lee los daños por páginas de 1000 con orden estable', async () => {
-    state.responses.project_technicians = ok([{ project_id: 'p1' }]);
+    state.responses.project_technicians = ok([{ project_id: 'p1', team_id: 't1' }]);
     const full = Array.from({ length: 1000 }, (_, i) => dmg(`d${i}`, 'en_proceso', []));
     state.responses.repair_damages = (call) => ok(opOf(call, 'range')[1] === 0 ? full : [dmg('last', 'en_proceso', [])]);
     const list = await repo.listMyDamages();
@@ -184,7 +220,8 @@ describe('listForReview', () => {
     };
     state.responses.service_report_drafts = ok([{ report_id: 'rC', updated_at: '2026-12-05T10:00:00Z' }]);
     state.responses.service_reports = ok([
-      { id: 'rA', repair_damage_id: 'dA' }, { id: 'rB', repair_damage_id: 'dB' }, { id: 'rC', repair_damage_id: 'dC' },
+      { id: 'rA', repair_damage_id: 'dA', folio: 'PE-1-26/A-1' }, { id: 'rB', repair_damage_id: 'dB', folio: 'PE-1-26/A-2' },
+      { id: 'rC', repair_damage_id: 'dC', folio: 'PE-1-26/A-3' },
     ]);
     const damage = (id, name) => ({ id, turbine: { name }, damage_type: { name: 'Erosión' }, project: { code: 'PE-1-26' } });
     state.responses.repair_damages = ok([damage('dA', 'WTG-1'), damage('dB', 'WTG-2'), damage('dC', 'WTG-3')]);
@@ -195,9 +232,10 @@ describe('listForReview', () => {
     const list = await repo.listForReview('coordinador');
     expect(list.map((i) => [i.reportId, i.step])).toEqual([['rA', 'coordinador'], ['rC', 'devuelto_a_coordinador']]);
     expect(list[0]).toEqual({
-      reportId: 'rA', versionNo: 1, step: 'coordinador', projectCode: 'PE-1-26', turbine: 'WTG-1', damageType: 'Erosión',
+      reportId: 'rA', versionNo: 1, step: 'coordinador', folio: 'PE-1-26/A-1', projectCode: 'PE-1-26', turbine: 'WTG-1', damageType: 'Erosión',
       technician: 'Ana', submittedAt: '2026-12-03T10:00:00Z',
     });
+    expect(opOf(callsOf('service_reports')[0], 'select')[1]).toContain('folio');
     expect(list[1]).toMatchObject({ technician: 'Ana', submittedAt: '2026-12-05T10:00:00Z' });
     expect(callsOf('staff_members')).toHaveLength(0);
   });
@@ -213,6 +251,18 @@ describe('listForReview', () => {
     await repo.listForReview('calidad');
     const sel = callsOf('service_report_versions')[0].ops.find((o) => o[0] === 'select')[1];
     expect(sel).toContain('technician_name:snapshot->technician->>name');
+  });
+
+  it('la cola solo trae versiones de informes de reparación (inspección y mantenimiento no)', async () => {
+    seedReview();
+    await repo.listForReview('coordinador');
+    await repo.listForReview('calidad');
+    const queues = callsOf('service_report_versions').filter((c) => opOf(c, 'in')[1] === 'status');
+    expect(queues).toHaveLength(2);
+    queues.forEach((c) => {
+      expect(opOf(c, 'select')[1]).toContain('report:service_reports!inner(report_type)');
+      expect(c.ops).toContainEqual(['eq', 'report.report_type', 'reparacion']);
+    });
   });
 
   it('ignora un borrador del coordinador cuya última versión ya no es RECHAZADO', async () => {
@@ -332,14 +382,16 @@ describe('listClientReports', () => {
   it('une informe y versión aceptada por daño, sin versiones no aceptadas', async () => {
     state.responses.service_reports = ok([{ id: 'r1', repair_damage_id: 'd1' }, { id: 'r2', repair_damage_id: 'd2' }]);
     state.responses.service_report_versions = ok([
-      { report_id: 'r1', version_no: 1, snapshot: { a: 1 }, coordinator_name: 'Coord', client_signer_name: null, client_signed_at: null },
-      { report_id: 'r1', version_no: 2, snapshot: { a: 2 }, coordinator_name: 'Coord', client_signer_name: 'Ana', client_signed_at: '2026-03-06T10:00:00Z' },
+      { report_id: 'r1', version_no: 1, snapshot: { a: 1 }, coordinator_name: 'Coord', client_signer_name: null, client_signed_at: null, released_at: '2026-03-01T10:00:00Z' },
+      { report_id: 'r1', version_no: 2, snapshot: { a: 2 }, coordinator_name: 'Coord', client_signer_name: 'Ana', client_signed_at: '2026-03-06T10:00:00Z', released_at: '2026-03-05T10:00:00Z' },
     ]);
     const map = await repo.listClientReports(['d1', 'd2', 'd3']);
     expect([...map.keys()]).toEqual(['d1']);
     expect(map.get('d1')).toEqual({
       reportId: 'r1', versionNo: 2, snapshot: { a: 2 }, coordinatorName: 'Coord', clientSignerName: 'Ana', clientSignedAt: '2026-03-06T10:00:00Z',
+      releasedAt: '2026-03-05T10:00:00Z',
     });
+    expect(opOf(callsOf('service_report_versions')[0], 'select')[1]).toContain('released_at');
     expect(callsOf('service_report_versions')[0].ops).toContainEqual(['eq', 'status', 'ACEPTADO']);
     expect(callsOf('service_reports')[0].ops).toContainEqual(['eq', 'report_type', 'reparacion']);
   });

@@ -20,7 +20,7 @@ const rpc = async (fn, args) => {
 };
 
 // Daño con los mismos embeds que `repairReviewRepository` (aerogenerador, tipo, proyecto); `turbine` cae al nombre heredado.
-const DAMAGE_SELECT = `id, status, blade_position, is_archived, legacy_turbine_name,
+const DAMAGE_SELECT = `id, status, blade_position, is_archived, legacy_turbine_name, repair_number,
   turbine:wind_turbines(name),
   damage_type:repair_damage_types(name),
   project:projects_backoffice(code)`;
@@ -66,8 +66,11 @@ const lastVersionByReport = (versions) => {
 const IN_REVIEW = ['ENVIADO_A_REVISION', 'REVISION_COORDINADOR'];
 const IN_QUALITY = ['ENVIADO_A_CALIDAD', 'REVISION_CALIDAD'];
 
-const stepOf = ({ ready, report, last, draft }) => {
-  if (!report) return ready ? 'listo' : 'procesos';
+const blankToNull = (s) => (typeof s === 'string' && s.trim() ? s.trim() : null);
+
+// Sin número de reparación el folio <código>/A-<n> no se puede armar: start_repair_report lo rechazaría.
+const stepOf = ({ ready, hasNumber, report, last, draft }) => {
+  if (!report) return !ready ? 'procesos' : hasNumber ? 'listo' : 'sin_numero';
   if (!last) return 'borrador';
   if (last.status === 'ACEPTADO') return 'aceptado';
   if (IN_REVIEW.includes(last.status)) return 'en_revision';
@@ -76,39 +79,43 @@ const stepOf = ({ ready, report, last, draft }) => {
   return (draft?.holder ?? 'tecnico') === 'coordinador' ? 'en_calidad' : 'devuelto';
 };
 
-// Proyectos donde el usuario actual es técnico activo de un equipo (misma regla que `private.is_project_team_member`).
-const myProjectIds = async () => {
+// Equipos donde el usuario actual es técnico activo, como claves `proyecto|equipo` (misma regla que `private.is_repair_team_member`:
+// el informe es del equipo del daño, no de todo el equipo del proyecto).
+const teamKey = (projectId, teamId) => `${projectId}|${teamId}`;
+const myTeams = async () => {
   const { data } = await supabase.auth.getUser();
   const uid = data?.user?.id;
   if (!uid) return [];
-  const rows = await fetchAll((from, to) =>
+  return fetchAll((from, to) =>
     supabase
       .from('project_technicians')
-      .select('project_id, collaborator:collaborators!inner(user_id)')
+      .select('project_id, team_id, collaborator:collaborators!inner(user_id)')
       .eq('is_active', true)
       .not('team_id', 'is', null)
       .eq('collaborator.user_id', uid)
       .order('project_id')
       .range(from, to),
   );
-  return uniq(rows.map((r) => r.project_id));
 };
 
 const listMyDamages = async () => {
-  const projectIds = await myProjectIds();
-  if (!projectIds.length) return [];
+  const teams = await myTeams();
+  if (!teams.length) return [];
+  const mine = new Set(teams.map((t) => teamKey(t.project_id, t.team_id)));
+  const teamIds = uniq(teams.map((t) => t.team_id));
 
+  // Por equipo (un daño sin equipo no es de nadie); el par proyecto|equipo se vuelve a comprobar abajo.
   const damages = [];
-  for (const part of chunks(projectIds)) {
+  for (const part of chunks(teamIds)) {
     damages.push(...(await fetchAll((from, to) =>
       supabase
         .from('repair_damages')
-        .select(`${DAMAGE_SELECT}, runs:process_runs(status)`)
-        .in('project_id', part)
+        .select(`${DAMAGE_SELECT}, project_id, team_id, runs:process_runs(status)`)
+        .in('team_id', part)
         .eq('is_archived', false)
         .order('id')
         .range(from, to),
-    )));
+    )).filter((d) => mine.has(teamKey(d.project_id, d.team_id))));
   }
   if (!damages.length) return [];
 
@@ -128,9 +135,11 @@ const listMyDamages = async () => {
     const ready = d.status === 'finalizado' && !d.is_archived && runs.length > 0 && runs.every((r) => r.status === 'APROBADO');
     const report = reportOf.get(d.id) ?? null;
     const draft = report ? draftOf.get(report.id) : null;
-    const step = stepOf({ ready, report, last: report ? lastOf.get(report.id) : null, draft });
+    const repairNumber = blankToNull(d.repair_number);
+    const step = stepOf({ ready, hasNumber: Boolean(repairNumber), report, last: report ? lastOf.get(report.id) : null, draft });
     return {
       damageId: d.id,
+      repairNumber,
       projectCode: d.project?.code ?? null,
       turbine: turbineName(d),
       blade: d.blade_position ?? null,
@@ -150,10 +159,12 @@ const VERSION_SELECT = 'report_id, version_no, status, created_at, technician_na
 const listForReview = async (scope = 'coordinador') => {
   const isCoord = scope === 'coordinador';
   const waitingStatus = isCoord ? 'ENVIADO_A_REVISION' : 'ENVIADO_A_CALIDAD';
+  // Solo informes de reparación: inspección y mantenimiento comparten la tabla y los estados.
   const waiting = await fetchAll((from, to) =>
     supabase
       .from('service_report_versions')
-      .select(VERSION_SELECT)
+      .select(`${VERSION_SELECT}, report:service_reports!inner(report_type)`)
+      .eq('report.report_type', 'reparacion')
       .in('status', [waitingStatus])
       .order('report_id')
       .order('version_no')
@@ -174,18 +185,20 @@ const listForReview = async (scope = 'coordinador') => {
   }
   if (!items.length) return [];
 
-  const reports = await fetchIn('service_reports', 'id, repair_damage_id', 'id', items.map((i) => i.v.report_id), ['id']);
+  const reports = await fetchIn('service_reports', 'id, repair_damage_id, folio', 'id', items.map((i) => i.v.report_id), ['id']);
   const damages = await fetchIn('repair_damages', DAMAGE_SELECT, 'id', reports.map((r) => r.repair_damage_id), ['id']);
   const reportMap = byKey(reports, 'id');
   const damageMap = byKey(damages, 'id');
 
   return items
     .map(({ v, step, at }) => {
-      const d = damageMap.get(reportMap.get(v.report_id)?.repair_damage_id);
+      const report = reportMap.get(v.report_id);
+      const d = damageMap.get(report?.repair_damage_id);
       return {
         reportId: v.report_id,
         versionNo: v.version_no,
         step,
+        folio: report?.folio ?? null,
         projectCode: d?.project?.code ?? null,
         turbine: d ? turbineName(d) : null,
         damageType: d?.damage_type?.name ?? null,
@@ -246,7 +259,7 @@ const listClientReports = async (damageIds) => {
     versions.push(...(await fetchAll((from, to) =>
       supabase
         .from('service_report_versions')
-        .select('report_id, version_no, snapshot, coordinator_name, client_signer_name, client_signed_at')
+        .select('report_id, version_no, snapshot, coordinator_name, client_signer_name, client_signed_at, released_at')
         .eq('status', 'ACEPTADO')
         .in('report_id', part)
         .order('report_id')
@@ -265,6 +278,7 @@ const listClientReports = async (damageIds) => {
       coordinatorName: v.coordinator_name ?? null,
       clientSignerName: v.client_signer_name ?? null,
       clientSignedAt: v.client_signed_at ?? null,
+      releasedAt: v.released_at ?? null, // fecha de liberación del informe (la del daño es la de finalización)
     });
   }
   return out;

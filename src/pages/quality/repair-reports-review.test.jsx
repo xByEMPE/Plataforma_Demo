@@ -32,8 +32,8 @@ const snap = (over = {}) => ({
 });
 const snap2 = () => snap({ processes: [{ process_id: 1, name: 'Laminación', date: '2026-12-20', values: [], materials: [], photos: [] }] });
 
-const COORD_ITEM = { reportId: 'r1', versionNo: 2, step: 'coordinador', projectCode: 'PRJ-1', turbine: 'WTG-01', damageType: 'Erosión', technician: 'Ana Pérez', submittedAt: '2026-12-20T10:00:00Z' };
-const BACK_ITEM = { reportId: 'r2', versionNo: 1, step: 'devuelto_a_coordinador', projectCode: 'PRJ-2', turbine: 'WTG-02', damageType: 'Grieta', technician: 'Luis Soto', submittedAt: '2026-12-21T10:00:00Z' };
+const COORD_ITEM = { reportId: 'r1', versionNo: 2, step: 'coordinador', folio: 'PRJ-1/A-61', projectCode: 'PRJ-1', turbine: 'WTG-01', damageType: 'Erosión', technician: 'Ana Pérez', submittedAt: '2026-12-20T10:00:00Z' };
+const BACK_ITEM = { reportId: 'r2', versionNo: 1, step: 'devuelto_a_coordinador', folio: 'PRJ-2/A-7', projectCode: 'PRJ-2', turbine: 'WTG-02', damageType: 'Grieta', technician: 'Luis Soto', submittedAt: '2026-12-21T10:00:00Z' };
 const QUALITY_ITEM = { reportId: 'r3', versionNo: 1, step: 'calidad', projectCode: 'PRJ-3', turbine: 'WTG-03', damageType: 'Abertura', technician: 'Eva Ríos', submittedAt: '2026-12-22T10:00:00Z' };
 
 const version = (n, over = {}) => ({ versionNo: n, status: 'ENVIADO_A_REVISION', snapshot: n === 1 ? snap() : snap2(), coordinatorName: 'Coord Uno', clientSignerName: null, clientSignedAt: null, createdAt: '2026-12-20T10:00:00Z', releasedAt: null, ...over });
@@ -71,6 +71,13 @@ beforeEach(() => {
 });
 
 describe('Informes PRO-002: lista por rol', () => {
+  it('cada fila lleva el folio del informe para distinguir daños con la misma turbina y tipo', async () => {
+    const twin = { ...COORD_ITEM, reportId: 'r9', folio: 'PRJ-1/A-62' };
+    setup(COORD(), { coordinador: [COORD_ITEM, twin] });
+    expect(await screen.findByText('PRJ-1/A-61 · PRJ-1 · WTG-01 · Erosión')).toBeInTheDocument();
+    expect(screen.getByText('PRJ-1/A-62 · PRJ-1 · WTG-01 · Erosión')).toBeInTheDocument();
+  });
+
   it('coordinador: ve lo por revisar y lo que Calidad le devolvió, y solo pide su ámbito', async () => {
     setup(COORD());
     expect(await screen.findByText(/PRJ-1/)).toHaveTextContent('WTG-01');
@@ -196,10 +203,10 @@ describe('Informes PRO-002: coordinador', () => {
 
   it('un error de la base se muestra en un toast con su mensaje y el detalle sigue abierto', async () => {
     setup(COORD());
-    mocks.repo.review = vi.fn().mockRejectedValue(new Error('Quien aprobó no puede aceptar'));
+    mocks.repo.review = vi.fn().mockRejectedValue(new Error('La versión ya no está en revisión'));
     await open(/PRJ-1/);
     fireEvent.click(await screen.findByRole('button', { name: 'Aprobar' }));
-    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'destructive', description: 'Quien aprobó no puede aceptar' })));
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'destructive', description: 'La versión ya no está en revisión' })));
     expect(screen.getByRole('region', { name: 'Revisión del informe' })).toBeInTheDocument();
     expect(mocks.repo.listForReview).toHaveBeenCalledTimes(1);
   });

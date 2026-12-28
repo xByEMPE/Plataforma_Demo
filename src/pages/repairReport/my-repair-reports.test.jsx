@@ -10,7 +10,7 @@ vi.mock('@/data/repositories/repairReportRepository', () => ({ getRepairReportRe
 vi.mock('@/components/ui/use-toast', () => ({ toast: (...a) => mocks.toast(...a) }));
 
 const item = (over = {}) => ({
-  damageId: 'd1', projectCode: 'PRJ-1', turbine: 'WTG-01', blade: 'A', damageType: 'Erosión', status: 'finalizado',
+  damageId: 'd1', repairNumber: null, projectCode: 'PRJ-1', turbine: 'WTG-01', blade: 'A', damageType: 'Erosión', status: 'finalizado',
   reportId: null, step: 'listo', returnReason: null, ...over,
 });
 
@@ -65,13 +65,36 @@ describe('MyRepairReportsPage', () => {
     expect(mocks.repo.start).toHaveBeenCalledWith('b');
   });
 
-  it('un borrador o un devuelto se abre con «Abrir» y un daño en revisión no tiene acciones', async () => {
-    setup([item({ damageId: 'c', step: 'borrador', reportId: 'r3' }), item({ damageId: 'e', step: 'en_revision', reportId: 'r5' })]);
+  it('un borrador o un devuelto se abre con «Abrir»; procesos en revisión no tiene acciones', async () => {
+    setup([item({ damageId: 'c', step: 'borrador', reportId: 'r3' }), item({ damageId: 'a', step: 'procesos' })]);
     await screen.findByText('Borrador');
-    const open = screen.getAllByRole('button', { name: 'Abrir' });
-    expect(open).toHaveLength(1);
-    fireEvent.click(open[0]);
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Abrir' }));
     expect(screen.getByTestId('where')).toHaveTextContent('/campo/reparaciones/c');
+  });
+
+  it.each(['en_revision', 'en_calidad', 'aceptado'])('%s: «Ver» abre el informe (el editor lo muestra solo para leer)', async (step) => {
+    setup([item({ damageId: 'e', step, reportId: 'r5' })]);
+    const view = await screen.findByRole('button', { name: 'Ver' });
+    expect(screen.queryByRole('button', { name: 'Abrir' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Generar informe' })).not.toBeInTheDocument();
+    fireEvent.click(view);
+    expect(screen.getByTestId('where')).toHaveTextContent('/campo/reparaciones/e');
+  });
+
+  it('sin número de reparación: «Falta el número de reparación» y ningún botón', async () => {
+    setup([item({ damageId: 'n', step: 'sin_numero' })]);
+    expect(await screen.findByText('Falta el número de reparación')).toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('el título empieza con A-<número de reparación> para distinguir daños iguales', async () => {
+    setup([
+      item({ damageId: 'x', repairNumber: 'E3-002', step: 'procesos' }),
+      item({ damageId: 'y', repairNumber: 'E3-003', step: 'procesos' }),
+    ]);
+    expect(await screen.findByText('A-E3-002 · PRJ-1 · WTG-01 · Pala A · Erosión')).toBeInTheDocument();
+    expect(screen.getByText('A-E3-003 · PRJ-1 · WTG-01 · Pala A · Erosión')).toBeInTheDocument();
   });
 
   it('si start falla muestra un toast con el mensaje y no navega', async () => {
