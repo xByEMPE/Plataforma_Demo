@@ -306,6 +306,31 @@ const photoUrl = async (storagePath) => {
   }
 };
 
+// Fotos de referencia del daño (solo lectura para el técnico del equipo): nunca lanza, devuelve [] si algo falla.
+const listDamagePhotos = async (damageId) => {
+  try {
+    const { data, error } = await supabase
+      .from('project_damage_photos')
+      .select('id, storage_path')
+      .eq('damage_id', damageId)
+      .eq('is_active', true)
+      .order('created_at')
+      .order('id');
+    if (error || !Array.isArray(data)) return [];
+    const signed = await Promise.all(data.map(async (row) => {
+      try {
+        const res = await supabase.storage.from('damage-photos').createSignedUrl(row.storage_path, SIGNED_URL_SECONDS);
+        return res?.error || !res?.data?.signedUrl ? null : { id: row.id, url: res.data.signedUrl };
+      } catch {
+        return null;
+      }
+    }));
+    return signed.filter(Boolean);
+  } catch {
+    return [];
+  }
+};
+
 const preview = async (reportId) => {
   const { data, error } = await supabase.rpc('preview_repair_report', { p_report: reportId });
   if (error) throw new Error(error.message || 'Error al consultar la base de datos');
@@ -332,6 +357,7 @@ const repository = {
   listTools,
   listParameterTypes,
   photoUrl,
+  listDamagePhotos,
   preview,
   start: startReport,
   saveDraft: (reportId, content) => rpc('save_repair_report_draft', { p_report: reportId, p_content: content }),

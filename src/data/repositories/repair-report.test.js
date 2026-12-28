@@ -48,6 +48,26 @@ beforeEach(() => {
   state.signed.mockImplementation(async (_b, path) => ({ data: { signedUrl: `https://x/${path}` }, error: null }));
 });
 
+describe('listDamagePhotos', () => {
+  it('lista las fotos activas del daño y firma cada ruta en damage-photos', async () => {
+    state.responses.project_damage_photos = ok([{ id: 'p1', storage_path: 'a/1.jpg' }, { id: 'p2', storage_path: 'a/2.jpg' }]);
+    await expect(repo.listDamagePhotos('d1')).resolves.toEqual([{ id: 'p1', url: 'https://x/a/1.jpg' }, { id: 'p2', url: 'https://x/a/2.jpg' }]);
+    const call = callsOf('project_damage_photos')[0];
+    expect(opOf(call, 'eq')).toEqual(['eq', 'damage_id', 'd1']);
+    expect(call.ops).toContainEqual(['eq', 'is_active', true]);
+    expect(opOf(call, 'order')[1]).toBe('created_at');
+    expect(state.signed).toHaveBeenCalledWith('damage-photos', 'a/1.jpg', expect.any(Number));
+  });
+
+  it('descarta las que no se pueden firmar y no lanza si la consulta falla', async () => {
+    state.responses.project_damage_photos = ok([{ id: 'p1', storage_path: 'a/1.jpg' }, { id: 'p2', storage_path: 'a/2.jpg' }]);
+    state.signed.mockImplementation(async (_b, path) => (path === 'a/1.jpg' ? { data: null, error: { message: 'no' } } : { data: { signedUrl: 'u2' }, error: null }));
+    await expect(repo.listDamagePhotos('d1')).resolves.toEqual([{ id: 'p2', url: 'u2' }]);
+    state.responses.project_damage_photos = { data: null, error: { message: 'rls' } };
+    await expect(repo.listDamagePhotos('d1')).resolves.toEqual([]);
+  });
+});
+
 describe('acciones (RPC)', () => {
   it.each([
     ['saveDraft', ['r1', { a: 1 }], 'save_repair_report_draft', { p_report: 'r1', p_content: { a: 1 } }],

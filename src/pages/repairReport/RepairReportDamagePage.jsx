@@ -17,6 +17,18 @@ const RepairReportDamagePage = () => {
   const navigate = useNavigate();
   const [state, setState] = useState({ status: 'loading', reportId: null, error: '' });
   const [dirty, setDirty] = useState(false);
+  const [photos, setPhotos] = useState([]);
+
+  // Fotos de referencia del daño: solo lectura, fuera del informe; si fallan, simplemente no se muestran.
+  useEffect(() => {
+    let live = true;
+    setPhotos([]);
+    Promise.resolve()
+      .then(() => getRepairReportRepository().listDamagePhotos(damageId))
+      .then((rows) => { if (live) setPhotos(Array.isArray(rows) ? rows : []); })
+      .catch(() => {});
+    return () => { live = false; };
+  }, [damageId]);
 
   useEffect(() => {
     let live = true;
@@ -38,6 +50,18 @@ const RepairReportDamagePage = () => {
       {/* BrowserRouter no ofrece useBlocker: con cambios sin guardar se confirma aquí y, al cerrar la pestaña, con beforeunload del editor */}
       <Link to="/campo/reparaciones" onClick={(e) => { if (dirty && !window.confirm(tx('Tienes cambios sin guardar. ¿Salir sin guardarlos?'))) e.preventDefault(); }}
         className="text-sm font-semibold text-info underline">{tx('Volver a Mis informes de reparación')}</Link>
+      {photos.length > 0 ? (
+        <section aria-labelledby="damage-photos-title" className="space-y-2">
+          <h2 id="damage-photos-title" className="text-base font-semibold text-ink">{tx('Fotos del daño')}</h2>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+            {photos.map((p, i) => (
+              <a key={p.id} href={p.url} target="_blank" rel="noreferrer">
+                <img src={p.url} alt={tx('Foto del daño {{n}}', { n: i + 1 })} loading="lazy" className="h-40 w-full rounded-lg border border-line object-cover" />
+              </a>
+            ))}
+          </div>
+        </section>
+      ) : null}
       <PageState status={state.status} error={state.error} skeleton={<Skeleton lines={6} />}
         empty={<EmptyState icon={FileText}>{tx('Este daño todavía no tiene informe.')}</EmptyState>}>
         {state.reportId ? <RepairReportEditor reportId={state.reportId} role="tecnico" onSent={() => navigate('/campo/reparaciones', { replace: true })} onDirtyChange={setDirty} /> : null}

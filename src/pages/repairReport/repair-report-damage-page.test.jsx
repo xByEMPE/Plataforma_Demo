@@ -28,9 +28,32 @@ const setup = () =>
 
 beforeEach(() => {
   mocks.repo.listMyDamages = vi.fn();
+  mocks.repo.listDamagePhotos = vi.fn().mockResolvedValue([]);
 });
 
 describe('RepairReportDamagePage', () => {
+  it('con 2 fotos muestra la sección «Fotos del daño» con sus imágenes', async () => {
+    mocks.repo.listMyDamages.mockResolvedValue([{ damageId: 'd1', reportId: 'r9', step: 'borrador' }]);
+    mocks.repo.listDamagePhotos.mockResolvedValue([{ id: 'p1', url: 'https://x/1.jpg' }, { id: 'p2', url: 'https://x/2.jpg' }]);
+    setup();
+    expect(await screen.findByRole('heading', { name: 'Fotos del daño' })).toBeInTheDocument();
+    expect(screen.getByAltText('Foto del daño 1')).toHaveAttribute('src', 'https://x/1.jpg');
+    expect(screen.getByAltText('Foto del daño 2')).toHaveAttribute('src', 'https://x/2.jpg');
+    expect(mocks.repo.listDamagePhotos).toHaveBeenCalledWith('d1');
+    expect(screen.getByText('editor r9 tecnico')).toBeInTheDocument();
+  });
+
+  it('sin fotos o si fallan no aparece la sección', async () => {
+    mocks.repo.listMyDamages.mockResolvedValue([{ damageId: 'd1', reportId: 'r9', step: 'borrador' }]);
+    setup();
+    await screen.findByText('editor r9 tecnico');
+    expect(screen.queryByRole('heading', { name: 'Fotos del daño' })).not.toBeInTheDocument();
+    mocks.repo.listDamagePhotos.mockRejectedValue(new Error('x'));
+    setup();
+    await waitFor(() => expect(mocks.repo.listDamagePhotos).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole('heading', { name: 'Fotos del daño' })).not.toBeInTheDocument();
+  });
+
   it('abre el editor del informe del daño como técnico', async () => {
     mocks.repo.listMyDamages.mockResolvedValue([{ damageId: 'd1', reportId: 'r9', step: 'borrador' }]);
     setup();
