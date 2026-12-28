@@ -20,6 +20,7 @@ import { BTN_SECONDARY } from '@/lib/classes';
 import { BackLink, ProjectAside, ProjectInfoTab, ProjectPendingTab } from './ProjectDetailParts';
 import ClientProjectDetail from './ClientProjectDetail';
 import { shortDate } from './projectView';
+import ProjectDamagesTab from './damages/ProjectDamagesTab';
 
 const TABS = Object.freeze([
   { id: 'info', label: 'Información' },
@@ -28,7 +29,11 @@ const TABS = Object.freeze([
   { id: 'docs', label: 'Documentación' },
   { id: 'plan', label: 'Planeación' },
   { id: 'insp', label: 'Inspecciones', onlyPalas: true },
+  { id: 'danos', label: 'Daños', onlyPalas: true, hideForFieldRoles: true },
 ]);
+
+// Cuentas que no ven la pestaña «Daños»: técnicos (repairer, auxiliar) y cliente.
+const FIELD_ROLES = new Set(['repairer', 'auxiliar']);
 
 /**
  * Detalle de proyecto del personal: encabezado con código, línea y estado · ciclo de vida · pestañas por URL · panel
@@ -38,7 +43,7 @@ const TABS = Object.freeze([
 const StaffProjectDetail = ({ id, tab }) => {
   useTranslation();
   const navigate = useNavigate();
-  const { can } = usePermissions();
+  const { can, realRoleKey, isClient } = usePermissions();
   const [state, setState] = useState({ status: 'loading', project: null, error: '' });
   const [progress, setProgress] = useState(null);
 
@@ -71,7 +76,8 @@ const StaffProjectDetail = ({ id, tab }) => {
     );
   }
 
-  const tabs = !project ? [] : TABS.filter((t) => !t.onlyPalas || project.line === 'Palas');
+  const hideField = Boolean(isClient) || FIELD_ROLES.has(realRoleKey);
+  const tabs = !project ? [] : TABS.filter((t) => (!t.onlyPalas || project.line === 'Palas') && !(t.hideForFieldRoles && hideField));
   const active = tabs.some((t) => t.id === tab) ? tab : 'info';
   const life = project?.lifecycle;
 
@@ -130,7 +136,9 @@ const StaffProjectDetail = ({ id, tab }) => {
           onTab={(next) => navigate(`/operaciones/proyectos/${project.id}/${next}`)}
           aside={<ProjectAside project={project} progress={progress} />}
         >
-          {active === 'info' ? <ProjectInfoTab project={project} /> : <ProjectPendingTab tab={active} />}
+          {active === 'info' ? <ProjectInfoTab project={project} /> : null}
+          {active === 'danos' ? <ProjectDamagesTab project={project} /> : null}
+          {active !== 'info' && active !== 'danos' ? <ProjectPendingTab tab={active} /> : null}
         </DetailTemplate>
       ) : null}
     </PageState>

@@ -141,6 +141,25 @@ describe('ProjectDetailPage', () => {
     expect(screen.queryByRole('tab', { name: /Inspecciones/ })).toBeNull();
   });
 
+  it('Daños: aparece para el personal en Palas; oculta para cliente, técnicos y otras líneas', async () => {
+    mocks.ctx = { loading: false, realRoleKey: 'planner_palas', can: () => false };
+    const { unmount } = renderAt(`/operaciones/proyectos/${ID}`);
+    expect(await screen.findByRole('tab', { name: /Daños/ })).toBeInTheDocument();
+    unmount();
+    for (const realRoleKey of ['repairer', 'auxiliar']) {
+      mocks.ctx = { loading: false, realRoleKey, can: () => false };
+      const r = renderAt(`/operaciones/proyectos/${ID}`);
+      await screen.findByRole('heading', { level: 1 });
+      expect(screen.queryByRole('tab', { name: /Daños/ })).toBeNull();
+      r.unmount();
+    }
+    mocks.ctx = { loading: false, realRoleKey: 'planner_palas', can: () => false };
+    mocks.repo.getProject.mockResolvedValue(project({ line: 'Mantenimiento' }));
+    renderAt(`/operaciones/proyectos/${ID}`);
+    await screen.findByRole('heading', { level: 1 });
+    expect(screen.queryByRole('tab', { name: /Daños/ })).toBeNull();
+  });
+
   it.each(['diarios', 'semanal', 'docs', 'plan'])('la pestaña %s muestra En desarrollo', async (tab) => {
     renderAt(`/operaciones/proyectos/${ID}/${tab}`);
     expect(await screen.findByText(/se está desarrollando/)).toBeInTheDocument();

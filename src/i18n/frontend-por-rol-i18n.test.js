@@ -46,6 +46,8 @@ const FILES = [
   'src/pages/operations/projects/projectWizardLogic.js',
   'src/pages/operations/projects/ProjectDetailPage.jsx',
   'src/pages/operations/projects/ProjectDetailParts.jsx',
+  'src/pages/operations/projects/damages/ProjectDamagesTab.jsx',
+  'src/pages/operations/projects/damages/DamagesTable.jsx',
   'src/pages/operations/projects/ProgressCell.jsx',
   'src/pages/operations/projects/InspectionRows.jsx',
   'src/pages/operations/projects/ClientProjectsList.jsx',
