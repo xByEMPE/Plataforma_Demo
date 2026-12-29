@@ -145,8 +145,13 @@ DO $$
 DECLARE i t_ids%ROWTYPE;
 BEGIN
   SELECT * INTO i FROM t_ids;
-  ASSERT pg_temp.fin(i.rh, 'f0010000-0000-4000-8000-000000000002', 'sinrol.fn01@vindgroup.test', 'repairer') = 'P0001',
-         'T5 finalize aceptó una cuenta sin ficha de personal';
+  -- fn_02: una cuenta recién creada que quedó como cliente (Auth guarda app_metadata después del INSERT) se convierte en
+  -- personal con el rol pedido; antes de fn_02 esto daba P0001. Detalle en la prueba 100.
+  ASSERT pg_temp.fin(i.rh, 'f0010000-0000-4000-8000-000000000002', 'sinrol.fn01@vindgroup.test', 'repairer') LIKE 'ok:%',
+         'T5 finalize no convirtió en personal la cuenta que quedó como cliente';
+  ASSERT EXISTS (SELECT 1 FROM public.staff_members WHERE user_id = 'f0010000-0000-4000-8000-000000000002')
+     AND NOT EXISTS (SELECT 1 FROM public.user_profiles WHERE id = 'f0010000-0000-4000-8000-000000000002'),
+         'T5 la conversión dejó perfil de cliente o no creó la ficha';
   ASSERT pg_temp.fin(i.rh, 'f0010000-0000-4000-8000-000000000001', 'nuevo.fn01@vindgroup.test', 'repairer') = 'P0001',
          'T5 finalize aceptó un rol distinto al creado';
   ASSERT pg_temp.fin(i.kevin, 'f0010000-0000-4000-8000-000000000001', 'nuevo.fn01@vindgroup.test', 'planner_mtto') = '42501',
