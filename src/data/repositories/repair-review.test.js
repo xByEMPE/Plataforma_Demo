@@ -262,6 +262,13 @@ describe('getDamageReview', () => {
     expect(state.signed).toHaveBeenCalledWith('field-photos', 'a/1.jpg', 3600);
   });
 
+  it('firma la ruta sin el nombre del bucket que guarda la app', async () => {
+    setupDetail([run()], { photos: ok([{ id: 'p1', process_id: 1, photo_type_id: 4, storage_path: 'field-photos/proy/a.jpg' }]) });
+    const d = await repo.getDamageReview('d1');
+    expect(state.signed).toHaveBeenCalledWith('field-photos', 'proy/a.jpg', 3600);
+    expect(d.processes[0].photos[0].url).toBe('https://x/proy/a.jpg');
+  });
+
   it('released y releasedAt salen de la firma calidad', async () => {
     setupDetail([run()], { repair_damage_signoffs: ok([{ signed_at: '2026-12-10T10:00:00Z' }]) });
     const d = await repo.getDamageReview('d1');

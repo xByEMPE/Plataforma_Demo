@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase';
+import { objectName } from '@/lib/photoPath';
 
 // Repositorio de la revisión de reparaciones (Calidad, coordinador, planner de palas). Solo datos: sin textos de UI.
 // La base es la autoridad (RLS, guard_process_run_review y las funciones cal_05).
@@ -49,7 +50,7 @@ const fetchCollaborators = async (ids) =>
 
 const signUrl = async (path) => {
   try {
-    const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(path, SIGNED_URL_SECONDS);
+    const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(objectName(path), SIGNED_URL_SECONDS);
     return error ? null : (data?.signedUrl ?? null);
   } catch {
     return null;
