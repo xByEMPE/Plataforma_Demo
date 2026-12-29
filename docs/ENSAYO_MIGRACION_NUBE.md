@@ -583,12 +583,12 @@ NULL.
 
 | Tabla | Qué se hizo | Por qué hay duda |
 |---|---|---|
-| `company_contacts` (184) | Se conserva | Es parte del listado de clientes, pero son nombres y correos de personas de los clientes |
-| `collaborator_health` (60) | Se conserva | Es el expediente de salud de los colaboradores (datos sensibles) |
+| `company_contacts` (184) | Se conserva (**decidido 29-dic**) | Es parte del listado de clientes, pero son nombres y correos de personas de los clientes |
+| `collaborator_health` (60) | **Se borra (decidido 29-dic)** | Es el expediente de salud de los colaboradores (datos sensibles); probado en la copia del ensayo: 60 → 0, colaboradores 75 intactos |
 | `material_usage_merge_log` (604) | Se conserva | Es la bitácora de las telas fusionadas por la normalización (detalle de consumos, pero es una bitácora) |
 | `wind_turbine_blade_legacy_refs` (650) | Se conserva | Liga de los IDs de pala del sistema anterior con las palas; no es dato de negocio nuevo |
 | `legacy_archive.value_map` (147) | Se conserva | Lo usan los disparadores de la normalización; en Docker está vacío |
-| `project_wind_farms` (871) | Se borra | Los proyectos conservados se quedan con su `wind_farm_id`, pero sin la lista de parques del proyecto |
+| `project_wind_farms` (871) | Se borra (**decidido 29-dic**: la lista de parques se conserva solo en la inspección con drones, `project_farms` 1) | Los proyectos de reparación conservados se quedan con su `wind_farm_id`, pero sin la lista de parques del proyecto |
 | `project_members` (4) | Se borra | Personas asignadas al proyecto DEMO de la plataforma vieja |
 | Datos maestros vacíos: `vehicles`, `equipment`, `facilities`, `hse_assets`, `courses`, `uniform_items`, `client_access_requirements` | Se conservan (0 filas) | Son catálogos o inventario, no registros; hoy vacíos |
 | `vacation_entitlements` (11), `client_platforms` (3) | Se conservan | Son tablas de reglas (días por antigüedad, plataformas de cliente) |

@@ -4,10 +4,13 @@
 -- Último paso (113) de docs/MIGRACION_NUBE_PRUEBAS.md. Ensayado en docs/ENSAYO_MIGRACION_NUBE.md («Limpieza final»).
 --
 -- Decisión del usuario (29-dic): la nube de pruebas se queda solo con estos datos, «para que no haya detalle»; lo demás se
--- borra. Corrección del mismo día: el detalle de los daños (fotos, procesos y consumos) SE CONSERVA.
+-- borra. Corrección del mismo día: el detalle de los daños (fotos, procesos y consumos) SE CONSERVA. También el 29-dic: los
+-- datos de salud de los colaboradores (collaborator_health) se borran; los contactos de clientes se conservan; la lista de
+-- parques se conserva solo en la inspección con drones (project_farms); la de los proyectos de reparación
+-- (project_wind_farms) se borra.
 --
 -- SE CONSERVA (todas las filas):
---   • Colaboradores: collaborators, collaborator_identity, collaborator_health, collaborator_technician_roles,
+--   • Colaboradores: collaborators, collaborator_identity, collaborator_technician_roles,
 --     collaborator_consents, collaborator_documents, collaborator_trainings (collaborators.user_id queda en NULL al borrar las
 --     cuentas).
 --   • Puestos: job_positions, job_position_roles, departments, company_roles, technician_roles.
@@ -42,7 +45,7 @@
 --     (private.project_locked_turbine_ids; la regla de ops_11 no deja quitarlos).
 --   • daily_reports: solo los que referencia una foto o un avance de daño conservado (sin sus hijos).
 --   • stored_files: solo los que referencia el expediente o el equipo conservado.
--- SE BORRA: todo lo demás de public (bitácora audit_logs, personal en proyectos, roles de proyecto, reportes, HSE, tickets,
+-- SE BORRA: todo lo demás de public (bitácora audit_logs, datos de salud collaborator_health, personal en proyectos, roles de proyecto, reportes, HSE, tickets,
 -- avisos, KPI, vacaciones, almacén, vehículos asignados, informes…), las 5 cuentas de auth.users (en cascada staff_members,
 -- user_roles, user_profiles, staff_invitations, user_modules, project_access), private.alert_log y las copias de
 -- legacy_archive (salvo value_map).
@@ -58,7 +61,7 @@ SET LOCAL statement_timeout = 0;
 CREATE TEMP TABLE n99_clase (tabla text PRIMARY KEY, clase text NOT NULL) ON COMMIT DROP;
 INSERT INTO n99_clase
 SELECT t, 'conservar' FROM unnest(ARRAY[
-  'collaborators', 'collaborator_identity', 'collaborator_health', 'collaborator_technician_roles', 'collaborator_consents',
+  'collaborators', 'collaborator_identity', 'collaborator_technician_roles', 'collaborator_consents',
   'collaborator_documents', 'collaborator_trainings',
   'job_positions', 'job_position_roles', 'departments', 'company_roles', 'technician_roles',
   'materials', 'material_groups', 'material_roles', 'material_brands', 'material_fabric_weights', 'measurement_units', 'brands',
@@ -86,7 +89,7 @@ UNION ALL SELECT t, 'parcial' FROM unnest(ARRAY[
 UNION ALL SELECT t, 'por_cuentas' FROM unnest(ARRAY[
   'staff_members', 'user_roles', 'user_profiles', 'staff_invitations', 'user_modules', 'project_access']) AS t
 UNION ALL SELECT t, 'borrar' FROM unnest(ARRAY[
-  'audit_logs', 'controlled_document_versions', 'controlled_documents', 'corrective_action_files',
+  'audit_logs', 'collaborator_health', 'controlled_document_versions', 'controlled_documents', 'corrective_action_files',
   'corrective_action_reschedules', 'corrective_actions', 'customer_complaints', 'daily_report_adjustments', 'daily_report_crew',
   'daily_report_milestones', 'daily_report_segments', 'daily_report_time_totals', 'disciplinary_notices',
   'equipment_assignments', 'equipment_checks', 'hse_anchor_installations', 'hse_checklist_answers',
@@ -165,7 +168,7 @@ DO $$
 DECLARE t text;
 BEGIN
   FOREACH t IN ARRAY ARRAY[
-    'controlled_document_versions', 'controlled_documents', 'corrective_action_files', 'corrective_action_reschedules',
+    'collaborator_health', 'controlled_document_versions', 'controlled_documents', 'corrective_action_files', 'corrective_action_reschedules',
     'corrective_actions', 'customer_complaints', 'daily_report_adjustments', 'daily_report_crew', 'daily_report_milestones',
     'daily_report_segments', 'daily_report_time_totals', 'disciplinary_notices', 'equipment_assignments', 'equipment_checks',
     'hse_anchor_installations', 'hse_checklist_answers', 'hse_extinguisher_inspections', 'hse_ppe_replacement_items',
