@@ -54,7 +54,8 @@ const BackLink = ({ to, children }) => (
  * Asistente de 4 pasos con autoguardado local (alta o edición). Los catálogos (servicios, parques, personal) salen de
  * la base. Sin `project` crea el proyecto en Planeación (el código lo asigna la base); con `project`
  * ({ id, code, lockedTurbineIds }) guarda los cambios de ese proyecto sin tocar su código ni sus aprobaciones (los
- * aerogeneradores de `lockedTurbineIds` tienen daños y no se pueden quitar). Recargar a mitad no pierde lo capturado.
+ * aerogeneradores de `lockedTurbineIds` tienen daños no quitados o capturas de campo: vienen elegidos y no se pueden
+ * quitar). Recargar a mitad no pierde lo capturado.
  * En la línea Palas hay un paso 5 «Daños» que trabaja sobre el proyecto ya guardado: el paso 4 ofrece «Guardar y seguir
  * con daños» (en alta crea el proyecto y abre su edición en el paso 5; en edición guarda y `onSavedToDamages` recarga
  * el proyecto ya en el paso 5). Solo se abre en edición y sin cambios sin guardar.

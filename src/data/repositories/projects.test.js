@@ -575,6 +575,8 @@ describe('isProjectLocked', () => {
 
 describe('getProjectDraft', () => {
   const ID = '11111111-1111-4111-8111-111111111111';
+  // Sin aerogeneradores bloqueados (project_locked_turbines vacía) salvo que la prueba diga otra cosa.
+  beforeEach(() => state.rpc.mockResolvedValue({ data: [], error: null }));
 
   it('id no UUID → null sin consultar', async () => {
     expect(await repo.getProjectDraft('no-uuid')).toBeNull();
@@ -1300,31 +1302,61 @@ describe('lo que pide la app: aerogeneradores del proyecto, jornada, zona horari
   });
 
   describe('getProjectDraft', () => {
-    it('trae los aerogeneradores del proyecto, los bloqueados por daños, la jornada y field_app', async () => {
+    beforeEach(() => state.rpc.mockResolvedValue({ data: [], error: null }));
+
+    it('trae los aerogeneradores del proyecto, los bloqueados por daños o capturas (de la base), la jornada y field_app', async () => {
       state.responses.projects_backoffice = {
         data: { id: ID, code: 'X', status: 'programado', technicians: [], field_app: 'NUEVA', daily_work_minutes: 480, work_weekdays: [6, 1, 2] },
         error: null,
       };
       state.responses.project_turbines = { data: [{ turbine_id: 'w1' }, { turbine_id: 'w2' }, { turbine_id: 'w3' }], error: null };
-      state.responses.repair_damages = { data: [{ turbine_id: 'w2' }, { turbine_id: 'w2' }], error: null };
+      state.rpc.mockResolvedValue({ data: ['w2'], error: null });
       expect(await repo.getProjectDraft(ID)).toMatchObject({
         turbineIds: ['w1', 'w2', 'w3'], lockedTurbineIds: ['w2'], dailyWorkMinutes: 480, workWeekdays: [1, 2, 6], fieldApp: true,
       });
       const select = opsOf(callsOf('projects_backoffice')[0], 'select')[0][1];
       ['field_app', 'daily_work_minutes', 'work_weekdays'].forEach((col) => expect(select).toContain(col));
       expect(opsOf(callsOf('project_turbines')[0], 'eq')).toEqual([['eq', 'project_id', ID]]);
-      const damages = callsOf('repair_damages')[0];
-      expect(opsOf(damages, 'eq')).toEqual([['eq', 'project_id', ID], ['eq', 'is_archived', false]]);
-      expect(opsOf(damages, 'in')).toEqual([['in', 'turbine_id', ['w1', 'w2', 'w3']]]);
-      expect(opsOf(damages, 'range')[0]).toEqual(['range', 0, 999]);
+      expect(state.rpc).toHaveBeenCalledWith('project_locked_turbines', { p_project: ID });
+      expect(callsOf('repair_damages')).toHaveLength(0);
     });
 
-    it('sin aerogeneradores del proyecto no consulta daños; sin jornada usa 576 de lunes a viernes; field_app nulo = apagada', async () => {
+    it('proyecto viejo sin aerogeneradores del proyecto: los que tienen daños o capturas vienen elegidos y bloqueados', async () => {
+      state.responses.projects_backoffice = { data: { id: ID, code: 'X', status: 'programado', technicians: [], field_app: null }, error: null };
+      state.rpc.mockResolvedValue({ data: ['w4', 'w7'], error: null });
+      expect(await repo.getProjectDraft(ID)).toMatchObject({ turbineIds: ['w4', 'w7'], lockedTurbineIds: ['w4', 'w7'] });
+    });
+
+    it('bloqueados fuera de project_turbines se suman a los del proyecto, sin repetir', async () => {
+      state.responses.projects_backoffice = { data: { id: ID, code: 'X', status: 'programado', technicians: [] }, error: null };
+      state.responses.project_turbines = { data: [{ turbine_id: 'w1' }, { turbine_id: 'w2' }], error: null };
+      state.rpc.mockResolvedValue({ data: ['w2', 'w5'], error: null });
+      expect(await repo.getProjectDraft(ID)).toMatchObject({ turbineIds: ['w1', 'w2', 'w5'], lockedTurbineIds: ['w2', 'w5'] });
+    });
+
+    it('sin aerogeneradores ni bloqueados: nada elegido; sin jornada usa 576 de lunes a viernes; field_app nulo = apagada', async () => {
       state.responses.projects_backoffice = { data: { id: ID, code: 'X', status: 'programado', technicians: [], field_app: null }, error: null };
       expect(await repo.getProjectDraft(ID)).toMatchObject({
         turbineIds: [], lockedTurbineIds: [], dailyWorkMinutes: 576, workWeekdays: [1, 2, 3, 4, 5], fieldApp: false,
       });
       expect(callsOf('repair_damages')).toHaveLength(0);
+    });
+
+    it('si la base no tiene project_locked_turbines, bloquea los daños no quitados de todo el proyecto (paginado)', async () => {
+      state.responses.projects_backoffice = { data: { id: ID, code: 'X', status: 'programado', technicians: [] }, error: null };
+      state.rpc.mockResolvedValue({ data: null, error: { code: 'PGRST202', message: 'Could not find the function' } });
+      state.responses.repair_damages = { data: [{ turbine_id: 'w2' }, { turbine_id: 'w2' }, { turbine_id: null }], error: null };
+      expect(await repo.getProjectDraft(ID)).toMatchObject({ turbineIds: ['w2'], lockedTurbineIds: ['w2'] });
+      const damages = callsOf('repair_damages')[0];
+      expect(opsOf(damages, 'eq')).toEqual([['eq', 'project_id', ID], ['eq', 'is_archived', false]]);
+      expect(opsOf(damages, 'in')).toEqual([]);
+      expect(opsOf(damages, 'range')[0]).toEqual(['range', 0, 999]);
+    });
+
+    it('otro error de project_locked_turbines se propaga con su mensaje', async () => {
+      state.responses.projects_backoffice = { data: { id: ID, code: 'X', status: 'programado', technicians: [] }, error: null };
+      state.rpc.mockResolvedValue({ data: null, error: { code: '42501', message: 'Sin permiso para ver este proyecto' } });
+      await expect(repo.getProjectDraft(ID)).rejects.toThrow('Sin permiso para ver este proyecto');
     });
   });
 });

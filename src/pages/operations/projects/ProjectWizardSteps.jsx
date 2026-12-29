@@ -87,7 +87,8 @@ const coordsLabel = ({ lat, lon }) =>
 
 /**
  * Paso 2: el parque autollena ubicación, cliente, modelo y encargado (este último aún no existe en la base).
- * Con aerogeneradores bloqueados (`lockedTurbineIds`: tienen daños o capturas, al editar) el parque no se puede cambiar.
+ * Con aerogeneradores bloqueados (`lockedTurbineIds`, al editar: tienen daños no quitados o capturas de campo en el
+ * proyecto, aunque aún no estén en sus aerogeneradores guardados) el parque no se puede cambiar.
  */
 export const LocationStep = ({ draft, set, parks, park, lockedTurbineIds = [] }) => {
   useTranslation();

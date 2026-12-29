@@ -183,12 +183,16 @@ const damagesByTeam = async (teamIds) => {
 };
 
 /**
- * Aerogeneradores del proyecto (de `turbineIds`) que tienen daños no archivados: la pantalla los muestra bloqueados.
- * Paginada de 1000 en 1000. Solo es informativa: la base rechaza quitar uno con daños o capturas.
+ * Aerogeneradores del parque del proyecto con daños no quitados o capturas de campo, estén o no en `project_turbines`
+ * (RPC project_locked_turbines, ops_11: las mismas tablas que revisa la base al quitar uno). La pantalla los muestra
+ * elegidos y sin poder quitarlos. En bases sin ops_11, solo los daños no quitados del proyecto (paginada de 1000 en 1000).
+ * Solo es informativa: la base rechaza quitar uno con daños o capturas, o dejarlos fuera del proyecto.
  */
-const turbinesWithDamages = async (projectId, turbineIds) => {
+const lockedTurbinesOf = async (projectId) => {
+  const rpc = await supabase.rpc('project_locked_turbines', { p_project: projectId });
+  if (!rpc.error) return new Set((rpc.data ?? []).filter(Boolean));
+  if (!MISSING_FUNCTION.includes(rpc.error.code)) throw new Error(rpc.error.message || 'Error al consultar la base de datos');
   const locked = new Set();
-  if (turbineIds.length === 0) return locked;
   for (let from = 0; ; from += PAGE) {
     const { data } = unwrap(
       await supabase
@@ -196,7 +200,6 @@ const turbinesWithDamages = async (projectId, turbineIds) => {
         .select('turbine_id')
         .eq('project_id', projectId)
         .eq('is_archived', false)
-        .in('turbine_id', turbineIds)
         .order('id')
         .range(from, from + PAGE - 1),
     );
@@ -658,8 +661,9 @@ const repository = {
     const { data } = unwrap(await supabase.from('projects_backoffice').select(DRAFT_SELECT).eq('id', id).maybeSingle());
     if (!data) return null;
     const { data: projectTurbines } = unwrap(await supabase.from('project_turbines').select('turbine_id').eq('project_id', id));
-    const turbineIds = [...new Set((projectTurbines ?? []).map((r) => r.turbine_id).filter(Boolean))];
-    const locked = await turbinesWithDamages(id, turbineIds);
+    const locked = await lockedTurbinesOf(id);
+    // Los bloqueados van siempre entre los del proyecto: un proyecto viejo sin `project_turbines` los trae elegidos.
+    const turbineIds = [...new Set([...(projectTurbines ?? []).map((r) => r.turbine_id).filter(Boolean), ...locked])];
     const activeTechnicians = (data.technicians ?? []).filter((t) => t?.is_active !== false && t?.collaborator_id);
     const { data: teamRows } = unwrap(
       await supabase.from('project_teams').select('id, name').eq('project_id', id).eq('is_active', true).order('sort_order').order('created_at'),
@@ -699,7 +703,8 @@ const repository = {
       // Devuelto por comercial: el asistente muestra el motivo (no forma parte del borrador que se guarda).
       returnReason: data.return_reason ?? null,
       workflowState: data.workflow_state ?? null,
-      // Aerogeneradores del proyecto con daños no archivados: el paso 3 los muestra sin poder quitarlos (no se guarda).
+      // Aerogeneradores con daños no quitados o capturas de campo (todos están en `turbineIds`): el paso 3 los muestra
+      // elegidos y sin poder quitarlos, y el parque no se puede cambiar (no se guarda).
       lockedTurbineIds: turbineIds.filter((t) => locked.has(t)),
     };
   },
