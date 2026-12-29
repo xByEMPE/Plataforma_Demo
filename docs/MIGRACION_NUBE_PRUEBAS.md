@@ -34,6 +34,14 @@ reparación…). Los datos de Docker (seeds ficticios, proyectos de prueba, insp
    (imagen `supabase/postgres` o una rama de Supabase) → correr toda la lista → comparar el esquema con `avances-norm-db`
    (sección 2, paso 0.3). Solo con el visto bueno se repite en la nube de pruebas.
 
+**En la nube se corre todo con el corredor** `docker/local-db/nube/aplicar_en_nube.sh` (respaldo + `cadena_nube.sql`, que
+es esta lista con `\i` en una sola sesión; se detiene en el primer error y se retoma con el número de paso). Lo lanza el
+usuario en su terminal porque pide la contraseña de la base (ver `docs/ENSAYO_MIGRACION_NUBE.md` §12):
+
+```
+docker run --rm -it -v "${PWD}:/work" -w /work postgres:17 bash docker/local-db/nube/aplicar_en_nube.sh
+```
+
 Cómo se corre cada archivo (en el clon y luego en la nube), con `psql` y la cadena de conexión directa o del *session
 pooler* como `postgres` (nunca en el chat ni en el repo):
 

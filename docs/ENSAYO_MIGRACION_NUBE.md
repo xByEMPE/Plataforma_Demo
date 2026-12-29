@@ -595,3 +595,30 @@ NULL.
 
 Consecuencias que conviene saber: sin cuentas nadie entra a la nube de pruebas hasta que se creen de nuevo (Edge Function de
 alta); `process_runs.quality_reviewed_by` y `repair_damage_signoffs.signed_by` quedarían en NULL (hoy ya lo están).
+
+
+## 12. Tercera corrida (29-dic, tarde): se borra toda la reparación y se usa el corredor de la nube
+
+**Decisión del usuario (29-dic):** los datos de reparación de la nube de pruebas (823 proyectos del portal 2022–oct 2026,
+1,208 daños de reparación con 46,907 fotos, 4,988 procesos y 19,340 consumos) **se borran todos**. Se conservan los
+catálogos (también los de daños de reparación) y la inspección con drones (proyecto DEMO, 212 capturas). Los proyectos de
+inspección de palas con daños localizados que usa el equipo están en **producción**, no en pruebas. Con esto las listas de
+10.4 (códigos renumerados) y 10.5 (aerogeneradores de otro parque) dejan de importar: todo eso se borra en el paso 113.
+
+- `nube_99_limpieza_de_datos.sql` reescrito: reparación completa en «borrar» (hijos antes que padres), `collaborator_health`
+  borrado, solo `stored_files` queda «en parte». Ensayado sobre `/tmp/ensayo_tras_cadena.dump` (base `ensayo2`): pasa, y una
+  segunda pasada también.
+- Corredor nuevo `docker/local-db/nube/`: `cadena_nube.sql` (los 115 archivos del plan con `\i`, en una sola sesión de
+  `psql`, + `pasos_110_112.sql` + `paso_111_pg_cron.sql` solo con `-v nube=1`) y `aplicar_en_nube.sh` (pide la contraseña sin
+  mostrarla, respaldo `pg_dump -Fc`, cadena con bitácora, retomar desde el paso N).
+- **Corrida completa con el corredor** sobre `/tmp/ensayo_base.dump` (base `ensayo3`, `-v nube=0`): **0 errores, 97 s**.
+  Resultado: `projects_backoffice` 0, `repair_damages` 0, `collaborators` 75, `collaborator_health` 0, `company_contacts` 184,
+  `wind_turbines` 3,445, `projects` 1 (DEMO; «prueba» lo borra la normalización 42, decisión D3), `captures` 212, cuentas 0,
+  `audit_logs` 0.
+- Paso 110 ahora también quita `EXECUTE` a `service_role` (las Edge Functions no usan esas RPC).
+- **Sonda de permisos en la nube** (29-dic, dentro de una transacción revertida, como `postgres`): crear y cambiar políticas
+  de `storage.objects`, `GRANT` sobre `storage.objects`, cambiar `storage.buckets`, crear un event trigger, `btree_gist`,
+  apagar/encender el disparador de `audit_logs`, crear esquema y borrar en `auth.users`: **todo permitido**; se comprobó
+  después que no quedó nada.
+- En la nube hubo un inicio de sesión hoy a las 17:39 UTC (6 filas nuevas de `audit_logs` desde el respaldo de la mañana);
+  los datos de negocio no cambiaron. El corredor saca un respaldo nuevo antes de aplicar.
