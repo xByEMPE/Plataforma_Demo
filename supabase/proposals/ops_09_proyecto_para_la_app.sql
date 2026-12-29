@@ -1,5 +1,5 @@
--- ops_09_proyecto_para_la_app.sql  (APLICADA en avances-norm-db el 2026-12-28; pruebas 49, 50, 76, 78, 87, 90, 91, 92 y 93 en
--- verde. SOLO Docker; nunca la nube sin aprobación)
+-- ops_09_proyecto_para_la_app.sql  (APLICADA en avances-norm-db el 2026-12-28 y reaplicada con la ronda de correcciones 1 el
+-- 2026-12-29; pruebas 49, 50, 76, 78, 87, 90, 91, 92 y 93 en verde. SOLO Docker; nunca la nube sin aprobación)
 -- Lo que pide la app de campo (parte C): spec docs/superpowers/specs/2026-12-28-lo-que-pide-la-app-design.md (decisiones del
 -- usuario del 28-dic), plan .superpowers/sdd/2026-12-28-lo-que-pide-la-app (tarea 1). Depende de ops_07, ops_08 y per_13.
 --
@@ -11,12 +11,22 @@
 --    · Antes del índice, renumera los repetidos que ya existen: en cada código repetido se queda el proyecto más antiguo
 --      (created_at, id) y cada uno de los demás toma el siguiente número libre del año de su código; cada cambio sale en un NOTICE.
 --    · Índice único projects_backoffice_code_key (code).
---    · Disparador BEFORE INSERT projects_backoffice_assign_code (private.assign_project_code, SECURITY DEFINER para ver TODOS los
---      proyectos aunque la cuenta no los vea): code = 'PE-' || número de 4 cifras (más si pasa de 9999) || '-' || año de 2 cifras
---      (fecha del alta en America/Mexico_City); número = máximo de los códigos 'PE-<n>-<año>' de todos los proyectos + 1. Siempre
---      ignora el code que mande quien inserta (portal, pruebas o postgres). Candado por año (pg_advisory_xact_lock): dos altas a la
---      vez esperan una a la otra y salen con números distintos, sin error. INSERT … RETURNING (per_13) sigue funcionando y
---      devuelve el código asignado (el portal debe leerlo de ahí y dejar de mandarlo).
+--    · Siguiente código del año: private.next_project_code(año) (SECURITY DEFINER para ver TODOS los proyectos aunque la cuenta
+--      no los vea): toma el candado del año (pg_advisory_xact_lock) y devuelve 'PE-' || número de 4 cifras (más si pasa de
+--      9999) || '-' || año; número = máximo de los códigos bien formados '^PE-([0-9]{1,9})-([0-9]{2})$' de ese año + 1 (un
+--      código mal formado o enorme, p. ej. 'PE-99999999999-26', no cuenta y no rompe las altas). La usan la renumeración y
+--      el disparador.
+--    · Disparador BEFORE INSERT projects_backoffice_assign_code (private.assign_project_code; año = fecha del alta en
+--      America/Mexico_City). Cuentas (authenticated/anon, el portal): siempre ignora el code que manden y asigna el siguiente.
+--      postgres/service_role (seeds, importaciones): si mandan un código bien formado que nadie usa, se queda; si no, se
+--      asigna. Dos altas a la vez esperan una a la otra (candado del año) y salen con números distintos, sin error.
+--      INSERT … RETURNING (per_13) sigue funcionando y devuelve el código asignado (el portal debe leerlo de ahí y dejar de
+--      mandarlo).
+--      Upsert (INSERT … ON CONFLICT (id) DO UPDATE SET code = EXCLUDED.code …): si el id ya existe, el disparador deja en NEW el
+--      código que ya tiene el proyecto, así que EXCLUDED.code = el código actual y el upsert NO lo reescribe (ni gasta número).
+--    · Disparador BEFORE UPDATE OF code projects_backoffice_code_guard (private.guard_project_code): una cuenta
+--      (authenticated/anon) no cambia el código → 42501 «El código del proyecto lo asigna el sistema». postgres sí puede
+--      (correcciones a mano, como la renumeración).
 -- 2) public.project_turbines (aerogeneradores del proyecto, paso 3 del asistente):
 --    · RLS: lee quien ve el proyecto; escribe projects:write con el proyecto visible (USING y WITH CHECK). Políticas TO authenticated.
 --    · Disparador project_turbines_guard (BEFORE INSERT OR UPDATE OR DELETE):
@@ -25,9 +35,15 @@
 --        ese aerogenerador, daños no quitados (repair_damages, is_archived = false) o capturas de campo. Tablas de capturas
 --        revisadas (todas las de public con turbine_id ligadas a un proyecto): photos, damage_day_progress,
 --        repair_material_consumptions, daily_report_milestones y daily_report_segments (proyecto por daily_reports),
---        repair_photos, repair_blade_photos, hse_submissions. No se revisan: project_team_turbines (reparto del paso 4, no es
+--        repair_photos, repair_blade_photos, hse_submissions, y process_runs de cualquier daño (aun quitado) de ese
+--        aerogenerador en el proyecto (trabajo de campo). No se revisan: project_team_turbines (reparto del paso 4, no es
 --        captura), blades/turbine_* (inspección con dron, sin proyecto del portal), wind_turbine_blades (no se lee).
+--      - baja permitida: se borran también las filas de project_team_turbines de ese proyecto y aerogenerador (el reparto del
+--        paso 4 solo tiene aerogeneradores del proyecto).
 --      - Si el proyecto o el aerogenerador ya no existe (borrado en cascada desde projects_backoffice o wind_turbines), la baja pasa.
+--    · project_team_turbines (ops_07): private.guard_project_team_turbine exige además que el aerogenerador esté en
+--      project_turbines de ese proyecto («El aerogenerador no es del proyecto», 23514). Antes se completa project_turbines con
+--      los pares (proyecto, aerogenerador) que ya estaban repartidos en project_team_turbines (NOTICE con cuántos).
 -- 3) Tipo de foto 11 «Bote: lote y caducidad» (decisión 4): se borra de repair_photo_types solo si ninguna fila de photos,
 --    repair_photos ni repair_damage_photos lo usa; si alguna lo usa, aborta con mensaje. La foto del bote va en el consumo
 --    (repair_material_consumptions.photo_id / photo_storage_path / lot_serial). También se quita del seed 21_seed_catalogos.sql.
@@ -57,11 +73,15 @@
 --   ALTER TABLE public.daily_reports DROP COLUMN missing_evidence_count; ALTER TABLE public.photos DROP COLUMN quality_rejected;
 --   INSERT INTO public.repair_photo_types (id, name, is_pre_assessment, applies_to, sort_order)
 --     VALUES (11, 'Bote: lote y caducidad', false, 'material', 11);
+--   volver a correr el punto 3 de ops_07 (guard_project_team_turbine sin la regla de project_turbines);
 --   DROP TRIGGER project_turbines_guard ON public.project_turbines; DROP FUNCTION private.guard_project_turbine();
+--   (las filas de project_turbines completadas desde project_team_turbines se quedan)
 --   políticas de project_turbines como estaban (TO public): project_turbines_select USING (project_id IN visible_project_ids()),
 --     project_turbines_admin_write FOR ALL USING (projects:write AND project_id IN visible_project_ids())
 --     WITH CHECK (projects:write);
+--   DROP TRIGGER projects_backoffice_code_guard ON public.projects_backoffice; DROP FUNCTION private.guard_project_code();
 --   DROP TRIGGER projects_backoffice_assign_code ON public.projects_backoffice; DROP FUNCTION private.assign_project_code();
+--   DROP FUNCTION private.next_project_code(text);
 --   DROP INDEX public.projects_backoffice_code_key;   (los códigos renumerados se quedan: ver los NOTICE)
 -- Prueba: docker/local-db/tests/93_ops_09_proyecto_para_la_app.sql
 
@@ -77,7 +97,8 @@ BEGIN
     FROM unnest(ARRAY['private.has_role(text)', 'private.has_permission(text,text)', 'private.visible_project_ids()',
                       'private.is_repair_team_member(uuid)', 'private.can_manage_project_damages(uuid)',
                       'private.lock_project_damage(uuid)', 'public.archive_project_damage(uuid)',
-                      'private.project_scope_all()', 'private.audit_row_change()']) f
+                      'private.project_scope_all()', 'private.audit_row_change()',
+                      'private.guard_project_team_turbine()']) f
    WHERE to_regprocedure(f) IS NULL;
   IF v_falta IS NOT NULL THEN RAISE EXCEPTION 'ops_09: faltan funciones de las que depende: %', v_falta; END IF;
 
@@ -87,7 +108,8 @@ BEGIN
                       'public.daily_report_milestones', 'public.daily_report_segments', 'public.daily_reports',
                       'public.repair_photos', 'public.repair_blade_photos', 'public.hse_submissions',
                       'public.repair_photo_types', 'public.repair_damage_photos', 'public.vehicle_models',
-                      'public.collaborators']) t
+                      'public.collaborators', 'public.project_team_turbines', 'public.project_teams',
+                      'public.process_runs']) t
    WHERE to_regclass(t) IS NULL;
   IF v_falta IS NOT NULL THEN RAISE EXCEPTION 'ops_09: faltan tablas de las que depende: %', v_falta; END IF;
 
@@ -126,12 +148,28 @@ BEGIN
 END $$;
 
 -- 1) Código de proyecto -----------------------------------------------------------------------------------------------------
--- 1a) Renumerar repetidos: se queda el más antiguo; los demás toman el siguiente número libre del año de su código
+-- 1a) Siguiente código del año (con el candado del año; lo usan la renumeración y el disparador)
+CREATE OR REPLACE FUNCTION private.next_project_code(p_yy text)
+ RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path TO ''
+AS $$
+DECLARE
+  v_n bigint;
+BEGIN
+  IF p_yy IS NULL OR p_yy !~ '^[0-9]{2}$' THEN RAISE EXCEPTION 'Año de código no válido: %', p_yy USING ERRCODE = '22023'; END IF;
+  -- Un alta a la vez por año: la segunda espera a que la primera termine y ya ve su código (READ COMMITTED: cada consulta de
+  -- esta función toma una foto nueva de los datos después del candado)
+  PERFORM pg_advisory_xact_lock(hashtextextended('ops_09.project_code:' || p_yy, 0));
+  -- solo códigos bien formados (1 a 9 cifras): uno mal formado o enorme no cuenta ni desborda
+  SELECT coalesce(max((regexp_match(p.code, '^PE-([0-9]{1,9})-([0-9]{2})$'))[1]::bigint), 0) + 1 INTO v_n
+    FROM public.projects_backoffice p
+   WHERE (regexp_match(p.code, '^PE-([0-9]{1,9})-([0-9]{2})$'))[2] = p_yy;
+  RETURN 'PE-' || CASE WHEN v_n > 9999 THEN v_n::text ELSE lpad(v_n::text, 4, '0') END || '-' || p_yy;
+END $$;
+
+-- 1b) Renumerar repetidos: se queda el más antiguo; los demás toman el siguiente número libre del año de su código
 DO $$
 DECLARE
   r record;
-  v_yy text;
-  v_n int;
   v_nuevo text;
 BEGIN
   FOR r IN
@@ -141,11 +179,8 @@ BEGIN
      WHERE p.k > 1
      ORDER BY p.created_at, p.id
   LOOP
-    v_yy := coalesce(substring(r.code FROM '^PE-[0-9]+-([0-9]{2})$'),
-                     to_char(r.created_at AT TIME ZONE 'America/Mexico_City', 'YY'));
-    SELECT coalesce(max(substring(x.code FROM '^PE-([0-9]+)-[0-9]{2}$')::int), 0) + 1 INTO v_n
-      FROM public.projects_backoffice x WHERE x.code ~ ('^PE-[0-9]+-' || v_yy || '$');
-    v_nuevo := 'PE-' || CASE WHEN v_n > 9999 THEN v_n::text ELSE lpad(v_n::text, 4, '0') END || '-' || v_yy;
+    v_nuevo := private.next_project_code(coalesce((regexp_match(r.code, '^PE-([0-9]{1,9})-([0-9]{2})$'))[2],
+                                                  to_char(r.created_at AT TIME ZONE 'America/Mexico_City', 'YY')));
     UPDATE public.projects_backoffice SET code = v_nuevo WHERE id = r.id;
     RAISE NOTICE 'ops_09: código repetido % → % (proyecto %, «%», creado %)', r.code, v_nuevo, r.id, r.name, r.created_at;
   END LOOP;
@@ -153,26 +188,55 @@ END $$;
 
 CREATE UNIQUE INDEX IF NOT EXISTS projects_backoffice_code_key ON public.projects_backoffice (code);
 
--- 1b) Asignación al insertar (siempre; ignora el code que llegue)
-CREATE OR REPLACE FUNCTION private.assign_project_code()
- RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO ''
+-- 1c) Asignación al insertar. SECURITY INVOKER a propósito: mira current_user (dentro de SECURITY DEFINER sería siempre
+--     postgres); lo que necesita ver de todos los proyectos lo hacen next_project_code y project_code_on_insert.
+CREATE OR REPLACE FUNCTION private.project_code_on_insert(p_id uuid, p_code text, p_keep boolean)
+ RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path TO ''
 AS $$
 DECLARE
-  v_yy text := to_char(now() AT TIME ZONE 'America/Mexico_City', 'YY');
-  v_n int;
+  v_actual text;
+  v_yy text;
 BEGIN
-  -- Un alta a la vez por año: la segunda espera a que la primera termine y ya ve su código (READ COMMITTED: cada consulta de
-  -- esta función toma una foto nueva de los datos después del candado)
-  PERFORM pg_advisory_xact_lock(hashtextextended('ops_09.project_code:' || v_yy, 0));
-  SELECT coalesce(max(substring(p.code FROM '^PE-([0-9]+)-[0-9]{2}$')::int), 0) + 1 INTO v_n
-    FROM public.projects_backoffice p WHERE p.code ~ ('^PE-[0-9]+-' || v_yy || '$');
-  NEW.code := 'PE-' || CASE WHEN v_n > 9999 THEN v_n::text ELSE lpad(v_n::text, 4, '0') END || '-' || v_yy;
+  -- Upsert ON CONFLICT (id): el proyecto ya existe → se devuelve su código, así EXCLUDED.code no lo cambia
+  IF p_id IS NOT NULL THEN
+    SELECT p.code INTO v_actual FROM public.projects_backoffice p WHERE p.id = p_id;
+    IF FOUND THEN RETURN v_actual; END IF;
+  END IF;
+  -- seeds e importaciones (postgres, service_role): un código bien formado que nadie usa se queda
+  v_yy := (regexp_match(p_code, '^PE-([0-9]{1,9})-([0-9]{2})$'))[2];
+  IF p_keep AND v_yy IS NOT NULL THEN
+    PERFORM pg_advisory_xact_lock(hashtextextended('ops_09.project_code:' || v_yy, 0));
+    IF NOT EXISTS (SELECT 1 FROM public.projects_backoffice p WHERE p.code = p_code) THEN RETURN p_code; END IF;
+  END IF;
+  RETURN private.next_project_code(to_char(now() AT TIME ZONE 'America/Mexico_City', 'YY'));
+END $$;
+
+CREATE OR REPLACE FUNCTION private.assign_project_code()
+ RETURNS trigger LANGUAGE plpgsql SET search_path TO ''
+AS $$
+BEGIN
+  NEW.code := private.project_code_on_insert(NEW.id, NEW.code, current_user NOT IN ('authenticated', 'anon'));
   RETURN NEW;
 END $$;
 
 DROP TRIGGER IF EXISTS projects_backoffice_assign_code ON public.projects_backoffice;
 CREATE TRIGGER projects_backoffice_assign_code BEFORE INSERT ON public.projects_backoffice
   FOR EACH ROW EXECUTE FUNCTION private.assign_project_code();
+
+-- 1d) Una cuenta no cambia el código (lo asigna el sistema)
+CREATE OR REPLACE FUNCTION private.guard_project_code()
+ RETURNS trigger LANGUAGE plpgsql SET search_path TO ''
+AS $$
+BEGIN
+  IF current_user IN ('authenticated', 'anon') AND NEW.code IS DISTINCT FROM OLD.code THEN
+    RAISE EXCEPTION 'El código del proyecto lo asigna el sistema' USING ERRCODE = '42501';
+  END IF;
+  RETURN NEW;
+END $$;
+
+DROP TRIGGER IF EXISTS projects_backoffice_code_guard ON public.projects_backoffice;
+CREATE TRIGGER projects_backoffice_code_guard BEFORE UPDATE OF code ON public.projects_backoffice
+  FOR EACH ROW EXECUTE FUNCTION private.guard_project_code();
 
 -- 2) Aerogeneradores del proyecto --------------------------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION private.guard_project_turbine()
@@ -199,9 +263,13 @@ BEGIN
                         WHERE r.project_id = p AND x.turbine_id = t)
             OR EXISTS (SELECT 1 FROM public.repair_photos x WHERE x.project_id = p AND x.turbine_id = t)
             OR EXISTS (SELECT 1 FROM public.repair_blade_photos x WHERE x.project_id = p AND x.turbine_id = t)
-            OR EXISTS (SELECT 1 FROM public.hse_submissions x WHERE x.project_id = p AND x.turbine_id = t)) THEN
+            OR EXISTS (SELECT 1 FROM public.hse_submissions x WHERE x.project_id = p AND x.turbine_id = t)
+            OR EXISTS (SELECT 1 FROM public.process_runs x JOIN public.repair_damages d ON d.id = x.damage_id
+                        WHERE d.project_id = p AND d.turbine_id = t)) THEN
       RAISE EXCEPTION 'No se puede quitar: tiene daños o capturas' USING ERRCODE = 'P0001';
     END IF;
+    -- baja permitida: el reparto del paso 4 solo tiene aerogeneradores del proyecto
+    DELETE FROM public.project_team_turbines x WHERE x.project_id = p AND x.turbine_id = t;
   END IF;
   IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
 
@@ -227,6 +295,44 @@ CREATE POLICY project_turbines_admin_write ON public.project_turbines FOR ALL TO
   WITH CHECK ((SELECT private.has_permission('projects', 'write')) AND project_id IN (SELECT private.visible_project_ids()));
 REVOKE ALL ON public.project_turbines FROM anon;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.project_turbines TO authenticated;
+
+-- 2b) El reparto del paso 4 (project_team_turbines) solo con aerogeneradores del proyecto
+DO $$
+DECLARE v_n int;
+BEGIN
+  INSERT INTO public.project_turbines (project_id, turbine_id)
+  SELECT DISTINCT x.project_id, x.turbine_id FROM public.project_team_turbines x
+   WHERE NOT EXISTS (SELECT 1 FROM public.project_turbines pt WHERE pt.project_id = x.project_id AND pt.turbine_id = x.turbine_id)
+  ON CONFLICT DO NOTHING;
+  GET DIAGNOSTICS v_n = ROW_COUNT;
+  RAISE NOTICE 'ops_09: % aerogeneradores agregados a project_turbines desde project_team_turbines', v_n;
+END $$;
+
+-- cuerpo de ops_07 y UNA regla nueva (antes de «ya es de otro equipo»): el aerogenerador debe estar en project_turbines
+CREATE OR REPLACE FUNCTION private.guard_project_team_turbine()
+ RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO ''
+AS $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.project_teams t WHERE t.id = NEW.team_id AND t.project_id = NEW.project_id) THEN
+    RAISE EXCEPTION 'El equipo no es de este proyecto' USING ERRCODE = '23514';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.project_teams t WHERE t.id = NEW.team_id AND t.is_active) THEN
+    RAISE EXCEPTION 'El equipo no está activo' USING ERRCODE = '23514';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.wind_turbines wt JOIN public.projects_backoffice p ON p.wind_farm_id = wt.farm_id
+                  WHERE wt.id = NEW.turbine_id AND p.id = NEW.project_id) THEN
+    RAISE EXCEPTION 'El aerogenerador no es del parque del proyecto' USING ERRCODE = '23514';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.project_turbines pt WHERE pt.project_id = NEW.project_id AND pt.turbine_id = NEW.turbine_id) THEN
+    RAISE EXCEPTION 'El aerogenerador no es del proyecto' USING ERRCODE = '23514';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.project_team_turbines x
+              WHERE x.project_id = NEW.project_id AND x.turbine_id = NEW.turbine_id AND x.team_id <> NEW.team_id
+                AND NOT (TG_OP = 'UPDATE' AND x.team_id = OLD.team_id AND x.turbine_id = OLD.turbine_id)) THEN
+    RAISE EXCEPTION 'El aerogenerador ya es de otro equipo del proyecto' USING ERRCODE = '23505';
+  END IF;
+  RETURN NEW;
+END $$;
 
 -- 3) Tipo de foto 11 ------------------------------------------------------------------------------------------------------------
 DO $$
@@ -309,14 +415,23 @@ CREATE TRIGGER repair_damages_archive_guard BEFORE UPDATE OF is_archived ON publ
   FOR EACH ROW EXECUTE FUNCTION private.guard_damage_archive();
 
 -- 7) Dueño y permisos de ejecución -------------------------------------------------------------------------------------------
+ALTER FUNCTION private.next_project_code(text) OWNER TO postgres;
+ALTER FUNCTION private.project_code_on_insert(uuid, text, boolean) OWNER TO postgres;
 ALTER FUNCTION private.assign_project_code() OWNER TO postgres;
+ALTER FUNCTION private.guard_project_code() OWNER TO postgres;
 ALTER FUNCTION private.guard_project_turbine() OWNER TO postgres;
+ALTER FUNCTION private.guard_project_team_turbine() OWNER TO postgres;
 ALTER FUNCTION private.is_active_collaborator() OWNER TO postgres;
 ALTER FUNCTION private.guard_damage_archive() OWNER TO postgres;
 ALTER FUNCTION public.archive_project_damage(uuid) OWNER TO postgres;
-REVOKE ALL ON FUNCTION private.assign_project_code(), private.guard_project_turbine(), private.guard_damage_archive(),
-  private.is_active_collaborator() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION private.next_project_code(text), private.project_code_on_insert(uuid, text, boolean),
+  private.assign_project_code(), private.guard_project_code(), private.guard_project_turbine(),
+  private.guard_project_team_turbine(), private.guard_damage_archive(), private.is_active_collaborator()
+  FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION private.is_active_collaborator() TO authenticated;   -- la usa la política (corre como authenticated)
+-- el disparador del código corre como quien inserta (SECURITY INVOKER) y llama a esta. Solo calcula y devuelve un código (no
+-- escribe nada); el esquema private no está expuesto en PostgREST.
+GRANT EXECUTE ON FUNCTION private.project_code_on_insert(uuid, text, boolean) TO authenticated;
 REVOKE ALL ON FUNCTION public.archive_project_damage(uuid) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.archive_project_damage(uuid) TO authenticated;
 
@@ -342,6 +457,15 @@ DO $$ BEGIN
   ASSERT NOT has_table_privilege('authenticated', 'public.repair_damages', 'DELETE'), 'V11 authenticated sigue borrando daños';
   ASSERT position('is_repair_team_member' IN pg_get_functiondef('public.archive_project_damage(uuid)'::regprocedure)) > 0,
          'V12 archive_project_damage sin el técnico del equipo';
+  ASSERT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'public.projects_backoffice'::regclass
+                    AND tgname = 'projects_backoffice_code_guard' AND NOT tgisinternal), 'V13 falta el guardia del código';
+  ASSERT NOT (SELECT prosecdef FROM pg_proc WHERE oid = 'private.assign_project_code()'::regprocedure),
+         'V14 assign_project_code no debe ser SECURITY DEFINER (mira current_user)';
+  ASSERT NOT EXISTS (SELECT 1 FROM public.project_team_turbines x WHERE NOT EXISTS (
+           SELECT 1 FROM public.project_turbines pt WHERE pt.project_id = x.project_id AND pt.turbine_id = x.turbine_id)),
+         'V15 hay reparto del paso 4 con aerogeneradores que no son del proyecto';
+  ASSERT position('El aerogenerador no es del proyecto' IN pg_get_functiondef('private.guard_project_team_turbine()'::regprocedure)) > 0,
+         'V16 guard_project_team_turbine sin la regla de project_turbines';
 END $$;
 
 COMMIT;

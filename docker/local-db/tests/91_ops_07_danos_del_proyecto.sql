@@ -124,6 +124,8 @@ BEGIN
   RETURNING id INTO v_dr;
   SELECT c.id INTO v_cap FROM public.captures c JOIN public.findings f ON f.capture_id = c.id WHERE f.id = v_f1;
   INSERT INTO public.project_technicians (project_id, collaborator_id, team_id) VALUES (v_p, v_tec_colab, v_ta);
+  -- con ops_09 el reparto del paso 4 (T9) solo admite aerogeneradores del proyecto (project_turbines)
+  INSERT INTO public.project_turbines (project_id, turbine_id) VALUES (v_p, v_t1), (v_p, v_t2), (v_p, v_t3);
 
   -- T1
   ASSERT pg_temp.como(u_plan, format('SELECT public.my_damage_permissions(%L)::text', v_p))::jsonb->>'can_manage' = 'true',
