@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { Wrench, Zap } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { tx } from '@/i18n/tx';
+import SearchableSelect from '@/components/ui/SearchableSelect';
 import { BTN_SECONDARY, INPUT } from '@/lib/classes';
 import { cn } from '@/lib/utils';
 import {
@@ -38,17 +39,17 @@ const LINES = [
 export const ServiceStep = ({ draft, set, services, service }) => {
   useTranslation();
   const line = service?.line;
+  const serviceOptions = useMemo(() => services.map((s) => ({ value: s.id, label: s.name })), [services]);
   return (
     <div className="flex flex-col gap-5">
       <Field id="wz-service" label={tx('Servicio')}>
-        <Select id="wz-service" value={draft.serviceId} onChange={(v) => set({ serviceId: v })}>
-          <option value="">{tx('Elige un servicio')}</option>
-          {services.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name}
-            </option>
-          ))}
-        </Select>
+        <SearchableSelect
+          id="wz-service"
+          value={draft.serviceId}
+          options={serviceOptions}
+          onChange={(v) => set({ serviceId: v })}
+          placeholder={tx('Elige un servicio')}
+        />
       </Field>
       <fieldset className="flex flex-col gap-2">
         <legend className="mb-1 text-sm font-medium text-ink">{tx('Línea')}</legend>
@@ -93,6 +94,7 @@ const coordsLabel = ({ lat, lon }) =>
 export const LocationStep = ({ draft, set, parks, park, lockedTurbineIds = [] }) => {
   useTranslation();
   const parkLocked = lockedTurbineIds.length > 0;
+  const parkOptions = useMemo(() => parks.map((p) => ({ value: p.id, label: p.name })), [parks]);
   const rows = [
     ['Ubicación', park?.location],
     ['Cliente', park?.clientName],
@@ -114,14 +116,15 @@ export const LocationStep = ({ draft, set, parks, park, lockedTurbineIds = [] })
         label={tx('Parque')}
         hint={parkLocked ? tx('No se puede cambiar el parque: hay aerogeneradores con daños o capturas') : undefined}
       >
-        <Select id="wz-park" value={draft.parkId} onChange={onPark} disabled={parkLocked} describedBy={parkLocked ? 'wz-park-hint' : undefined}>
-          <option value="">{tx('Elige un parque')}</option>
-          {parks.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </Select>
+        <SearchableSelect
+          id="wz-park"
+          value={draft.parkId}
+          options={parkOptions}
+          onChange={onPark}
+          placeholder={tx('Elige un parque')}
+          disabled={parkLocked}
+          describedBy={parkLocked ? 'wz-park-hint' : undefined}
+        />
       </Field>
       <div role="group" aria-label={tx('Datos del parque')} className="rounded-lg border border-line-subtle bg-surface-card p-4">
         <dl className="grid gap-3 sm:grid-cols-2">

@@ -36,6 +36,7 @@ const MIGRATED_FILES = [
   'components/wtgm/EditCalibrationDialog.jsx',
   'pages/ReportViewerPage.jsx',
   'components/Header.jsx',
+  'components/ui/SearchableSelect.jsx',
   'components/DeleteProjectDialog.jsx',
   'pages/operations/projects/ProgressCell.jsx',
   'pages/operations/projects/TeamBoard.jsx',

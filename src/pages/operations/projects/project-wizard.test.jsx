@@ -59,7 +59,12 @@ const renderWizard = () =>
     </MemoryRouter>,
   );
 
-const choose = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+const choose = (label, value) => {
+  const field = screen.getByLabelText(label);
+  if (field.getAttribute('role') !== 'combobox') return fireEvent.change(field, { target: { value } });
+  fireEvent.focus(field);
+  return fireEvent.click(document.querySelector(`[role=option][data-value="${value}"]`));
+};
 const next = () => fireEvent.click(screen.getByRole('button', { name: 'Siguiente' }));
 const waitReady = () => screen.findByLabelText('Servicio');
 // Paso 3: marca aerogeneradores del parque (esperan a que carguen).
@@ -466,7 +471,7 @@ describe('ProjectWizardPage', () => {
       await fillToTeam();
       expect(cards()[1]).toHaveTextContent('Parque P.E. Sierra Norte • Cliente: Eólica del Golfo');
       fireEvent.click(screen.getByRole('button', { name: 'Editar Ubicación' }));
-      expect(screen.getByLabelText('Parque')).toHaveValue('f1');
+      expect(screen.getByLabelText('Parque')).toHaveValue('P.E. Sierra Norte');
       expect(within(cards()[1]).getByText('Paso activo')).toBeInTheDocument();
     });
 
@@ -558,7 +563,7 @@ describe('ProjectWizardPage', () => {
       first.unmount();
 
       renderWizard();
-      expect(await screen.findByLabelText('Parque')).toHaveValue('f2');
+      expect(await screen.findByLabelText('Parque')).toHaveValue('P.E. Altiplano');
     });
 
     it('borrador corrupto arranca limpio en el paso 1', async () => {
@@ -797,13 +802,13 @@ describe('ProjectWizardPage', () => {
 
     it('modo edición llega lleno y guarda con updateProject', async () => {
       renderEdit();
-      expect(await screen.findByLabelText('Servicio')).toHaveValue('s-rep');
+      expect(await screen.findByLabelText('Servicio')).toHaveValue('Reparación de palas');
       expect(screen.getByRole('heading', { level: 1, name: 'Editar proyecto' })).toBeInTheDocument();
       expect(within(screen.getByRole('list', { name: 'Pasos' })).getAllByRole('listitem')[0]).toHaveTextContent('PE-0150-26');
       expect(screen.queryByText('El código definitivo se asigna al enviar.')).toBeNull();
       expect(mocks.repo.getProjectDraft).toHaveBeenCalledWith(PID);
       next();
-      expect(screen.getByLabelText('Parque')).toHaveValue('f1');
+      expect(screen.getByLabelText('Parque')).toHaveValue('P.E. Sierra Norte');
       next();
       expect(screen.getByLabelText('Fecha de inicio')).toHaveValue('2026-12-01');
       expect(await screen.findByRole('checkbox', { name: 'WTG 01' })).toBeChecked();
@@ -1124,7 +1129,7 @@ describe('ProjectWizardPage', () => {
       expect(await screen.findByRole('alert')).toHaveTextContent(/permission denied/);
       expect(screen.queryByLabelText('Servicio')).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
-      expect(await screen.findByLabelText('Servicio')).toHaveValue('s-rep');
+      expect(await screen.findByLabelText('Servicio')).toHaveValue('Reparación de palas');
     });
 
     it('error de updateProject muestra el banner y no navega', async () => {
@@ -1146,7 +1151,7 @@ describe('ProjectWizardPage', () => {
       it('usa su propia clave y no mezcla con el borrador de alta', async () => {
         localStorage.setItem('vnd-draft:project-wizard', JSON.stringify({ version: 1, value: { ...INITIAL_DRAFT, serviceId: 's-mtto' } }));
         renderEdit();
-        expect(await screen.findByLabelText('Servicio')).toHaveValue('s-rep');
+        expect(await screen.findByLabelText('Servicio')).toHaveValue('Reparación de palas');
         next();
         choose('Parque', 'f2');
         await act(async () => { await vi.advanceTimersByTimeAsync(600); });
@@ -1172,7 +1177,7 @@ describe('ProjectWizardPage', () => {
         expect(await screen.findByText('El proyecto cambió desde tu última edición; se cargaron los datos actuales.')).toBeInTheDocument();
         expect(localStorage.getItem(EDIT_KEY)).toBeNull(); // el borrador viejo se descarta
         next();
-        expect(screen.getByLabelText('Parque')).toHaveValue('f1');
+        expect(screen.getByLabelText('Parque')).toHaveValue('P.E. Sierra Norte');
         next();
         expect(screen.getByLabelText('Fecha de fin')).toHaveValue('2027-02-01');
         fireEvent.click(screen.getByRole('checkbox', { name: 'Sábado' }));
@@ -1186,13 +1191,13 @@ describe('ProjectWizardPage', () => {
         await leaveLocalEdit();
         renderEdit();
         expect(await screen.findByText('Se recuperaron tus cambios sin guardar.')).toBeInTheDocument();
-        expect(screen.getByLabelText('Parque')).toHaveValue('f2');
+        expect(screen.getByLabelText('Parque')).toHaveValue('P.E. Altiplano');
         fireEvent.click(screen.getByRole('button', { name: 'Descartar' }));
         expect(screen.queryByText('Se recuperaron tus cambios sin guardar.')).toBeNull();
         expect(localStorage.getItem(EDIT_KEY)).toBeNull();
-        expect(screen.getByLabelText('Servicio')).toHaveValue('s-rep');
+        expect(screen.getByLabelText('Servicio')).toHaveValue('Reparación de palas');
         next();
-        expect(screen.getByLabelText('Parque')).toHaveValue('f1');
+        expect(screen.getByLabelText('Parque')).toHaveValue('P.E. Sierra Norte');
       });
 
       it('Cancelar vuelve al proyecto y borra el borrador de edición', async () => {
@@ -1417,7 +1422,7 @@ describe('ProjectWizardPage', () => {
       choose('Parque', 'f2');
       fireEvent.click(screen.getByRole('button', { name: '5. Daños' }));
       expect(screen.getByText('Guarda los cambios para capturar daños')).toHaveAttribute('role', 'status');
-      expect(screen.getByLabelText('Parque')).toHaveValue('f2');
+      expect(screen.getByLabelText('Parque')).toHaveValue('P.E. Altiplano');
       expect(screen.queryByText('Sin daños en este proyecto')).toBeNull();
       // Al moverse a otro paso el aviso se va.
       next();
@@ -1460,7 +1465,7 @@ describe('ProjectWizardPage', () => {
     it('?paso=danos en un proyecto de Mantenimiento abre el paso 1 con 4 tarjetas', async () => {
       mocks.repo.getProjectDraft.mockResolvedValue({ ...SAVED, serviceId: 's-mtto' });
       renderAt(`/operaciones/proyectos/${PID}/editar?paso=danos`);
-      expect(await screen.findByLabelText('Servicio')).toHaveValue('s-mtto');
+      expect(await screen.findByLabelText('Servicio')).toHaveValue('Mantenimiento correctivo');
       expect(cards()).toHaveLength(4);
       expect(mocks.damages.listDamages).not.toHaveBeenCalled();
     });

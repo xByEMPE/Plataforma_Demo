@@ -20,10 +20,15 @@ const Harness = () => {
   return <LocationStep draft={draft} set={set} parks={PARKS} park={PARKS.find((p) => p.id === draft.parkId)} />;
 };
 
+const choosePark = (id) => {
+  fireEvent.focus(screen.getByLabelText('Parque'));
+  fireEvent.click(document.querySelector(`[role=option][data-value="${id}"]`));
+};
+
 describe('paso 2: cambio de parque', () => {
   it('elegir otro parque vacía los aerogeneradores del proyecto y los de todos los equipos', () => {
     render(<Harness />);
-    fireEvent.change(screen.getByLabelText('Parque'), { target: { value: 'pk2' } });
+    choosePark('pk2');
     expect(latest.draft.parkId).toBe('pk2');
     expect(latest.draft.turbineIds).toEqual([]);
     expect(latest.draft.teams.map((t) => t.turbineIds)).toEqual([[], []]);
@@ -31,7 +36,7 @@ describe('paso 2: cambio de parque', () => {
 
   it('volver a elegir el mismo parque no los vacía', () => {
     render(<Harness />);
-    fireEvent.change(screen.getByLabelText('Parque'), { target: { value: 'pk1' } });
+    choosePark('pk1');
     expect(latest.draft.turbineIds).toEqual(['w1', 'w2', 'w3']);
     expect(latest.draft.teams.map((t) => t.turbineIds)).toEqual([['w1'], ['w2', 'w3']]);
   });
