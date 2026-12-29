@@ -6,6 +6,14 @@ event triggers que Docker, **conservando los datos que ya tiene la nube** (823 p
 reparación…). Los datos de Docker (seeds ficticios, proyectos de prueba, inspección de SEDENA restaurada, cuentas
 `@vindgroup.test`) **no se llevan**.
 
+> **APLICADO el 29-dic-2026, 18:00–18:17 UTC** con `docker/local-db/nube/aplicar_en_nube.sh` (aprobado por el usuario):
+> respaldo `docker/local-db/backups/nube_pruebas_antes_cadena_20261229_1800.dump` (17.8 MB, fuera de git), los 115 archivos
+> + pasos 110–112 + 111 (`pg_cron`, trabajo `avisos-diarios`) + limpieza 113, **0 errores** (bitácora
+> `cadena_nube_20261229_1800.log`). Verificado después: columnas, políticas, disparadores y funciones idénticos al ensayo
+> local (que se comparó con Docker, `docs/ENSAYO_MIGRACION_NUBE.md` §5 y §12); 0 proyectos y daños de reparación, 0 cuentas,
+> 0 bitácora; catálogos, colaboradores (75), clientes y la inspección con drones (DEMO, 212 capturas) intactos. Pendiente:
+> Edge Functions, secretos y crear cuentas nuevas.
+>
 > **Regla vigente (docs/ENTREGA.md §7):** «El proyecto `tddtfhmkjlpbcqtahcgf` no se toca; todo se ensaya en Docker».
 > Este documento es el plan para cuando el usuario lo apruebe. Nada de esto se ha aplicado en la nube.
 > Casi todas las propuestas dicen en su encabezado «SOLO Docker… nunca en la nube»: significa «no sin aprobación». Este plan
