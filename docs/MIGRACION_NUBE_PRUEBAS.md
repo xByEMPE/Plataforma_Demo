@@ -12,7 +12,13 @@ reparación…). Los datos de Docker (seeds ficticios, proyectos de prueba, insp
 > `cadena_nube_20261229_1800.log`). Verificado después: columnas, políticas, disparadores y funciones idénticos al ensayo
 > local (que se comparó con Docker, `docs/ENSAYO_MIGRACION_NUBE.md` §5 y §12); 0 proyectos y daños de reparación, 0 cuentas,
 > 0 bitácora; catálogos, colaboradores (75), clientes y la inspección con drones (DEMO, 212 capturas) intactos. Pendiente:
-> Edge Functions, secretos y crear cuentas nuevas.
+> secretos y crear cuentas nuevas.
+> **Edge Functions publicadas el 29-dic** (todas con `verify_jwt`): `admin-create-staff-user` v1, `admin-delete-user` v1,
+> `notify-inspection-complete` v1, `send-notification-emails` v1; `admin-change-user-email` se deja en su v5 (mismo
+> código que el repo). Las cinco arrancan y rechazan a quien no es una cuenta válida (401 con la llave pública).
+> Faltan los secretos del panel: `ALLOWED_ORIGINS`, `SMTP_USERNAME`, `SMTP_PASSWORD` (y opcionales `SMTP_FROM`,
+> `PORTAL_URL`). Primera cuenta: sin cuentas nadie puede usar el alta; se arranca con una invitación `ti_lead` en
+> `staff_invitations` para el correo del Master Dev y la cuenta creada en Auth (el disparador `handle_new_user` la toma).
 >
 > **Regla vigente (docs/ENTREGA.md §7):** «El proyecto `tddtfhmkjlpbcqtahcgf` no se toca; todo se ensaya en Docker».
 > Este documento es el plan para cuando el usuario lo apruebe. Nada de esto se ha aplicado en la nube.
