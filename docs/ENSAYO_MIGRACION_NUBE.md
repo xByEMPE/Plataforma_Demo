@@ -4,6 +4,10 @@ Ensayo **solo local** del plan `docs/MIGRACION_NUBE_PRUEBAS.md` sobre una copia 
 ni `avances-norm-db` (solo lecturas, en transacción de solo lectura), ni `avances-local-db`. Ningún archivo del repo se
 editó: donde hizo falta seguir, se corrió una **copia de ensayo** del archivo (sección 7).
 
+> **Estado final (mismo día):** con las decisiones del usuario se agregaron 4 pasos previos de nube y 2 variantes de
+> verificación, y la **segunda corrida pasó completa con 0 fallas** (sección 10). La **limpieza final** de datos también se
+> ensayó (sección 11). Las secciones 1 a 9 describen la primera corrida.
+
 ## 1. Resumen
 
 - **Llegó hasta el final:** los 109 archivos en orden y los pasos puntuales 110 y 112. El 111 (`pg_cron`) no se puede en la
@@ -260,7 +264,7 @@ transacción de solo lectura.
 **Diferencias en objetos que existen en ambos:**
 - Bucket `certificates`: privado en Docker, **público** en la nube (F7). `damage-photos` tiene en la nube el límite de 15 MB
   e imágenes (en Docker no hay columnas para eso).
-- 10 políticas de escritura de la plataforma vieja (`blades`, `captures`, `findings`, `turbines` insert/update/delete y
+- 13 políticas de escritura de la plataforma vieja (`blades`, `captures`, `findings`, `turbines` insert/update/delete y
   `projects_update`): misma regla escrita distinto (nube `private.can_write_project(…)` por renglón; Docker
   `IN (SELECT private.writable_project_ids())`, más rápida). Las SELECT quedaron iguales porque per_12 las reescribe.
 - 8 políticas de `project_role_events`, `project_teams`, `project_technicians`, `project_wind_farms`: misma condición, pero
@@ -300,9 +304,294 @@ No están en el repo. Son copias de los archivos con el cambio mínimo para pode
 
 ## 9. Cómo repetir o borrar el ensayo
 
-- El contenedor `avances-ensayo-db` sigue encendido con el resultado final (contiene datos reales de la empresa: no
-  compartirlo). Dentro está `/tmp/ensayo_base.dump`, la foto tras restaurar y correr el stub; para repetir en otra base del
-  mismo contenedor: `docker exec avances-ensayo-db createdb -U postgres ensayo2` y
+- El contenedor `avances-ensayo-db` sigue encendido con el resultado final de la segunda corrida y la limpieza (contiene
+  datos reales de la empresa: no compartirlo). Dentro hay dos fotos: `/tmp/ensayo_base.dump` (tras restaurar y correr el
+  stub) y `/tmp/ensayo_tras_cadena.dump` (tras la segunda corrida y los pasos 110 y 112, antes de la limpieza). Para
+  repetir en otra base del mismo contenedor: `docker exec avances-ensayo-db createdb -U postgres ensayo2` y
   `docker exec avances-ensayo-db pg_restore -U postgres -d ensayo2 /tmp/ensayo_base.dump`, y correr la lista contra `-d ensayo2`.
 - Para borrarlo del todo (incluye su volumen anónimo con la copia de los datos; no afecta a otros contenedores):
   `docker rm -f -v avances-ensayo-db`.
+
+## 10. Segunda corrida (con los pasos previos de nube)
+
+### 10.1 Qué cambió
+
+Decisiones del usuario (29-dic): las limpiezas (per_02, rh_13, alm_05, rh_05…) se aplican como en Docker; el personal lee
+`collaborators` como en Docker; el bucket `certificates` se cierra como en Docker. Para que la cadena corra en la nube sin
+fallas **sin cambiar lo que hacen los archivos ya aplicados en Docker**:
+
+| Nuevo | Dónde va en el plan | Qué resuelve |
+|---|---|---|
+| `supabase/proposals/nube_00_storage_buckets_del_plan.sql` | 0a, antes de staff_01 | F4 y F7: `certificates` privado; `storage_staff_all` angostado a `images`, `lps`, `pc-releases`, `pc_releases`, `app-releases` (los buckets que solo tiene la nube; salen `certificates` y `wtgmFile`); borra `storage_client_read_certs`; crea las 4 políticas `wtgmFile admin *` con la condición que hoy tiene la nube (gerencia o dev), que rol_04 pasa a `inspections:write` como en Docker |
+| `supabase/proposals/nube_01_wtgmfile_sin_is_admin.sql` | 0b | F3: borra `wtgm_admin_all` |
+| `supabase/proposals/nube_02_collaborators_select.sql` | 0c | F5: crea `collaborators_select` igual que en Docker |
+| `supabase/proposals/nube_03_politicas_plataforma_vieja.sql` | 3a, tras staff_04 (necesita las funciones que crea staff_01) | F6: las 18 políticas de la plataforma vieja con el texto de Docker (`prod_baseline`) |
+| `docker/local-db/normalizacion/80_verificar_nube.sql` | 14, en lugar de `80_verificar.sql` | F1: igual salvo 6 conteos de la plataforma vieja (35→4, 16→0, 4,180→12, 375→0, 90→25, 9→0) |
+| `supabase/proposals/base_02_liga_colaborador_y_buckets_nube.sql` | 31, en lugar de `base_02_…sql` | F2: igual salvo el seguro «8 ligas» → 0 |
+
+Los 6 archivos llevan el encabezado «Solo para la migración de Supabase de pruebas; en Docker no se aplica». Los pasos
+previos son idempotentes y traen sus seguros. `docs/MIGRACION_NUBE_PRUEBAS.md` ya los lista en su lugar.
+
+Si la nube cambia antes de la corrida real (nuevas cuentas de personal, nuevos datos de la plataforma vieja), hay que volver a
+medir los valores de las dos variantes (las consultas están en sus encabezados).
+
+### 10.2 Resultado
+
+Base restaurada desde `/tmp/ensayo_base.dump` (la misma foto de la primera corrida) y la lista del plan corrida completa,
+archivo por archivo, con `psql -v ON_ERROR_STOP=1`. **113 archivos, 0 fallas** (62 s). Paso 110 OK, paso 112 OK; el 111
+(`pg_cron`) sigue sin poderse en la imagen local. Los conteos finales de todas las tablas son **idénticos** a los de la primera
+corrida: los pasos previos no cambian datos (salvo la marca `public` del bucket `certificates`).
+
+| Paso | Archivo | Resultado | Nota (tiempo) |
+|---|---|---|---|
+| 0a | `nube_00_storage_buckets_del_plan.sql` | OK | Pre-paso nube: certificates privado, storage_staff_all angostado, 4 políticas wtgmFile (0s) |
+| 0b | `nube_01_wtgmfile_sin_is_admin.sql` | OK | Pre-paso nube: sin wtgm_admin_all (0s) |
+| 0c | `nube_02_collaborators_select.sql` | OK | Pre-paso nube: collaborators_select (1s) |
+| 1–3 | 3 archivo(s), de `staff_01_split_staff_members.sql` a `staff_04_delete_user_account.sql` | OK | |
+| 3a | `nube_03_politicas_plataforma_vieja.sql` | OK | Pre-paso nube: 18 políticas de la plataforma vieja con el texto de Docker (0s) |
+| 4–13 | 10 archivo(s), de `10_legacy_archive.sql` a `60_funciones.sql` | OK | |
+| 14 | `80_verificar_nube.sql` | OK | Variante de nube: 62 chequeos, 0 FALLA (1s) |
+| 15–30 | 16 archivo(s), de `81_prueba_sync.sql` a `base_01_roles_permisos_archivos.sql` | OK | |
+| 31 | `base_02_liga_colaborador_y_buckets_nube.sql` | OK | Variante de nube: 0 ligas (0s) |
+| 32–64 | 33 archivo(s), de `app_01_tablas_existentes_y_configuracion.sql` a `app_03_catalogo_de_danos.sql` | OK | |
+| 65 | `per_09_plataforma_de_dron.sql` | OK | Ya sin wtgm_admin_all (1s) |
+| 66–67 | 2 archivo(s), de `rol_02_is_dev_a_permisos.sql` a `rol_03_cuentas_por_rol_fino.sql` | OK | |
+| 68 | `rol_04_contraer_rol_grueso.sql` | OK | Las 4 políticas wtgmFile ya existen (0s) |
+| 69–86 | 18 archivo(s), de `hse_05_zonas_norte_y_sin_hospital.sql` a `ops_03_metodo_de_acceso_catalogo.sql` | OK | |
+| 87 | `per_10_menus_por_rol.sql` | OK | collaborators_select ya existe (1s) |
+| 88–91 | 4 archivo(s), de `ops_04_acceso_y_marca_segun_modelo.sql` a `hse_08_pendientes_del_mes.sql` | OK | |
+| 92 | `per_12_cliente_inspecciones_viejas.sql` | OK | Verificación previa en verde (5 políticas como en la foto) (0s) |
+| 93–104 | 12 archivo(s), de `alm_06_vista_consumo_de_campo.sql` a `ops_08_fotos_de_danos.sql` | OK | |
+| 105 | `ops_09_proyecto_para_la_app.sql` | OK | Renumera 98 códigos (lista abajo) (2s) |
+| 106–108 | 3 archivo(s), de `ops_10_danos_en_aerogeneradores_del_proyecto.sql` a `app_09_zonas_de_un_dano.sql` | OK | |
+| 109 | `ops_11_aerogeneradores_con_daños_en_el_proyecto.sql` | OK | 0 agregados; 73 avisos de otro parque (lista abajo) (3s) |
+
+### 10.3 Diferencias de esquema que quedan contra `avances-norm-db`
+
+Misma comparación de la sección 6, tras la segunda corrida y antes de la limpieza. Desaparecieron todas las diferencias que
+venían de la plataforma vieja y de los buckets del plan: las 13 + 5 políticas de `projects`/`turbines`/`blades`/`captures`/
+`findings`, las 4 `wtgmFile admin *` de `storage.objects`, `storage_client_read_certs`, el bucket `certificates` público y el
+acceso de `storage_staff_all` a `certificates` y `wtgmFile`. Tablas, columnas y privilegios de tablas siguen idénticos
+(199 tablas + 27 vistas; 452 privilegios). Quedan solo estas:
+
+| Diferencia | Tipo | Comentario |
+|---|---|---|
+| `private.storage_prefixes` (tabla, 4 funciones, 2 disparadores en `projects`), `legacy.id_map`, disparadores `audit_capture_row_changes` (`captures`, `findings`) y `update_companies_modtime` (`companies`), buckets públicos `app-releases`/`images`/`lps`/`pc-releases`, políticas `storage_staff_all` (ya solo para esos buckets), `storage_client_read_images`, `storage_client_read_open` | Solo nube | Esperado (plan 4.8): ninguna propuesta los toca |
+| 6 event triggers de Supabase y extensiones `pg_stat_statements`, `uuid-ossp`; tablas internas de `auth` y `storage` | Solo nube | Esperado (Supabase real) |
+| `wtgmFile`: la nube lee con `wtgm_staff_select` (solo personal); Docker con `"wtgmFile read authenticated"` (`USING true`) | Distinto | Se dejó la de la nube a propósito (más estricta; ninguna propuesta depende de ella). Si se quiere idéntico a Docker, agregarlo a `nube_01` |
+| 8 políticas de `project_role_events`, `project_teams`, `project_technicians`, `project_wind_farms`: Docker `TO public`, nube `TO authenticated` | Distinto | Misma condición; la nube es más estricta |
+| `EXECUTE` de funciones: la nube ya tiene quitado a PUBLIC/anon `handle_new_user`, `rls_auto_enable`, `sync_project_relations`, `get_project_progress`; `readable/writable_project_ids()` en la nube de PUBLIC y en Docker solo de `authenticated`; `register_staff_with_key` y `delete_user_account` sin `authenticated` en la nube (paso 110) | Distinto | Esperado o más estricto en la nube |
+| `public.storage_local_put/can_read/delete` | Solo Docker | Gateway local (esperado) |
+| `private.actor_can`, `private.actor_is_master`, `public.admin_create_staff_precheck/finalize/rollback`, `public.admin_delete_user_audit` | Solo Docker | **Nuevas en Docker durante el día** (propuesta `fn_01_alta_y_baja_de_cuentas.sql`, para las Edge Functions de alta y baja). No están en la lista del plan: si se van a usar en la nube, agregar `fn_01` al plan (antes del paso 110) |
+| `companies.roles` (valor por omisión escrito distinto) y 33 funciones con texto distinto (CR/LF, comentarios, `SET search_path` en `get_project_progress`) | Cosmético | No cambia nada |
+
+### 10.4 Los 98 códigos de proyecto que renumera ops_09 (paso 105)
+
+ops_09 hace único el código de proyecto: a los repetidos les da el siguiente `PE-NNNN-AA` libre de su año. Lista para
+revisión (código anterior → nuevo, fecha de creación del proyecto):
+
+| # | Código anterior | Código nuevo | Creado |
+|---|---|---|---|
+| 1 | `ACROM-30-ACROM-21-22` | `PE-0135-22` | 2022-02-02 |
+| 2 | `ACROM-13-ACROM-25-22` | `PE-0136-22` | 2022-02-14 |
+| 3 | `ACROM-30-ACROM-5-22` | `PE-0137-22` | 2022-02-18 |
+| 4 | `ACROM-32--22` | `PE-0138-22` | 2022-02-21 |
+| 5 | `ACROM-32--22` | `PE-0139-22` | 2022-02-22 |
+| 6 | `ACROM-13-ACROM-25-22` | `PE-0140-22` | 2022-03-01 |
+| 7 | `ACROM-3-ACROM-25-22` | `PE-0141-22` | 2022-03-02 |
+| 8 | `undefined-22` | `PE-0142-22` | 2022-04-06 |
+| 9 | `ACROM-28-22` | `PE-0143-22` | 2022-04-25 |
+| 10 | `undefined-22` | `PE-0144-22` | 2022-05-13 |
+| 11 | `undefined-22` | `PE-0145-22` | 2022-05-13 |
+| 12 | `undefined-22` | `PE-0146-22` | 2022-05-14 |
+| 13 | `ACROM-5-22` | `PE-0147-22` | 2022-05-17 |
+| 14 | `undefined-22` | `PE-0148-22` | 2022-05-24 |
+| 15 | `PE-23-22-ACROM-20` | `PE-0149-22` | 2022-10-14 |
+| 16 | `PE-23-22-ACROM-20` | `PE-0150-22` | 2022-10-14 |
+| 17 | `-23-ACROM-20` | `PE-0140-23` | 2023-02-13 |
+| 18 | `-23-ACROM-20` | `PE-0141-23` | 2023-04-06 |
+| 19 | `-23-ACROM-20` | `PE-0142-23` | 2023-04-17 |
+| 20 | `-23-ACROM-20` | `PE-0143-23` | 2023-05-08 |
+| 21 | `PE-119-23-ACROM-11` | `PE-0144-23` | 2023-06-07 |
+| 22 | `-23-ACROM-20` | `PE-0145-23` | 2023-06-20 |
+| 23 | `-23-ACROM-20` | `PE-0146-23` | 2023-06-21 |
+| 24 | `-23-ACROM-20` | `PE-0147-23` | 2023-06-21 |
+| 25 | `-23-ACROM-20` | `PE-0148-23` | 2023-07-25 |
+| 26 | `ACROM-10-23-ACROM-20` | `PE-0149-23` | 2023-09-04 |
+| 27 | `-23-ACROM-20` | `PE-0150-23` | 2023-09-18 |
+| 28 | `-23-ACROM-20` | `PE-0151-23` | 2023-09-18 |
+| 29 | `-23-ACROM-20` | `PE-0152-23` | 2023-09-20 |
+| 30 | `-23-ACROM-20` | `PE-0153-23` | 2023-09-20 |
+| 31 | `-23-ACROM-20` | `PE-0154-23` | 2023-09-28 |
+| 32 | `-23-ACROM-20` | `PE-0155-23` | 2023-09-29 |
+| 33 | `-23-ACROM-20` | `PE-0156-23` | 2023-09-30 |
+| 34 | `-23-ACROM-20` | `PE-0157-23` | 2023-10-03 |
+| 35 | `-23-ACROM-20` | `PE-0158-23` | 2023-10-09 |
+| 36 | `-23-ACROM-20` | `PE-0159-23` | 2023-10-13 |
+| 37 | `-23-ACROM-20` | `PE-0160-23` | 2023-10-16 |
+| 38 | `-23-ACROM-20` | `PE-0161-23` | 2023-10-16 |
+| 39 | `-23-ACROM-20` | `PE-0162-23` | 2023-10-16 |
+| 40 | `-23-ACROM-20` | `PE-0163-23` | 2023-10-23 |
+| 41 | `-23-ACROM-20` | `PE-0164-23` | 2023-11-14 |
+| 42 | `PE-44-24-ACROM-11` | `PE-0158-24` | 2024-04-15 |
+| 43 | `-24-ACROM-20` | `PE-0159-24` | 2024-05-16 |
+| 44 | `-24-ACROM-20` | `PE-0160-24` | 2024-05-29 |
+| 45 | `-24-ACROM-20` | `PE-0161-24` | 2024-06-03 |
+| 46 | `-24-ACROM-20` | `PE-0162-24` | 2024-07-12 |
+| 47 | `-24-ACROM-20` | `PE-0163-24` | 2024-07-17 |
+| 48 | `PE-56-24-ACROM-22` | `PE-0164-24` | 2024-08-08 |
+| 49 | `PE-55-24-ACROM-20` | `PE-0165-24` | 2024-08-19 |
+| 50 | `-24-ACROM-20` | `PE-0166-24` | 2024-09-02 |
+| 51 | `PE-120-24-ACROM-20` | `PE-0167-24` | 2024-09-02 |
+| 52 | `-24-ACROM-22` | `PE-0168-24` | 2024-09-03 |
+| 53 | `PE-120-24-ACROM-22` | `PE-0169-24` | 2024-09-03 |
+| 54 | `-24-ACROM-20` | `PE-0170-24` | 2024-09-09 |
+| 55 | `-24-ACROM-22` | `PE-0171-24` | 2024-09-24 |
+| 56 | `PE-56-24-ACROM-27` | `PE-0172-24` | 2024-09-30 |
+| 57 | `-24-ACROM-20` | `PE-0173-24` | 2024-10-04 |
+| 58 | `PE-65-24-ACROM-20` | `PE-0174-24` | 2024-10-04 |
+| 59 | `PE-40-24-ACROM-20` | `PE-0175-24` | 2024-10-07 |
+| 60 | `-24-ACROM-22` | `PE-0176-24` | 2024-10-15 |
+| 61 | `-24-ACROM-20` | `PE-0177-24` | 2024-11-14 |
+| 62 | `PE-120-24-ACROM-20` | `PE-0178-24` | 2024-11-29 |
+| 63 | `-24-ACROM-22` | `PE-0179-24` | 2024-11-29 |
+| 64 | `PE-26-25-ACROM-20` | `PE-0160-25` | 2025-03-15 |
+| 65 | `-25-ACROM-20` | `PE-0161-25` | 2025-03-21 |
+| 66 | `-25-ACROM-20` | `PE-0162-25` | 2025-03-29 |
+| 67 | `-25-ACROM-20` | `PE-0163-25` | 2025-04-18 |
+| 68 | `-25-ACROM-20` | `PE-0164-25` | 2025-05-30 |
+| 69 | `-25-ACROM-20` | `PE-0165-25` | 2025-08-13 |
+| 70 | `-25-ACROM-20` | `PE-0166-25` | 2025-08-14 |
+| 71 | `-25-ACROM-20` | `PE-0167-25` | 2025-09-02 |
+| 72 | `-25-ACROM-20` | `PE-0168-25` | 2025-09-15 |
+| 73 | `PE-26-25-ACROM-20` | `PE-0169-25` | 2025-10-05 |
+| 74 | `PE-67-25-ACROM-20` | `PE-0170-25` | 2025-11-21 |
+| 75 | `-25-ACROM-20` | `PE-0171-25` | 2025-11-24 |
+| 76 | `-25-ACROM-20` | `PE-0172-25` | 2025-12-19 |
+| 77 | `PE-04-26-ACROM-20` | `PE-0163-26` | 2026-01-08 |
+| 78 | `PE-120-26` | `PE-0164-26` | 2026-04-14 |
+| 79 | `PE-16-26` | `PE-0165-26` | 2026-04-20 |
+| 80 | `PE-32-26` | `PE-0166-26` | 2026-04-23 |
+| 81 | `PE-24-26` | `PE-0167-26` | 2026-04-29 |
+| 82 | `PE-56-26` | `PE-0168-26` | 2026-05-16 |
+| 83 | `ACROM-4-26` | `PE-0169-26` | 2026-06-19 |
+| 84 | `PE-52-26` | `PE-0170-26` | 2026-07-03 |
+| 85 | `ACROM-4-26` | `PE-0171-26` | 2026-07-03 |
+| 86 | `PE-69-26` | `PE-0172-26` | 2026-07-16 |
+| 87 | `PE-64-26` | `PE-0173-26` | 2026-07-24 |
+| 88 | `PE-38-26` | `PE-0174-26` | 2026-07-28 |
+| 89 | `PE-49-26` | `PE-0175-26` | 2026-07-31 |
+| 90 | `PE-45-26` | `PE-0176-26` | 2026-08-04 |
+| 91 | `PE-21-26` | `PE-0177-26` | 2026-08-05 |
+| 92 | `PE-26-26` | `PE-0178-26` | 2026-08-06 |
+| 93 | `PE-66-26` | `PE-0179-26` | 2026-08-07 |
+| 94 | `PE-21-26` | `PE-0180-26` | 2026-08-12 |
+| 95 | `PE-49-26` | `PE-0181-26` | 2026-08-13 |
+| 96 | `PE-49-26` | `PE-0182-26` | 2026-08-13 |
+| 97 | `PE-126-26` | `PE-0183-26` | 2026-09-09 |
+| 98 | `PE-49-26` | `PE-0184-26` | 2026-09-24 |
+
+### 10.5 Daños o capturas en un aerogenerador de otro parque (ops_11, paso 109)
+
+ops_11 no agrega esos aerogeneradores al proyecto y avisa. 73 aerogeneradores en 25 proyectos; «Daños en ellos» cuenta los
+daños registrados de ese proyecto en esos aerogeneradores (0 = solo capturas o fotos). Revisar si el daño está en el parque
+equivocado o si el proyecto abarca otro parque.
+
+| Proyecto | Aerogeneradores de otro parque | Daños en ellos |
+|---|---|---|
+| `PE-155-26` | 13 | 87 |
+| `PE-38-27` | 9 | 32 |
+| `PE-153-26-2` | 10 | 17 |
+| `PE-0164-26` | 1 | 14 |
+| `PE-157-26-3` | 4 | 12 |
+| `PE-16-26` | 1 | 12 |
+| `PE-59-26` | 8 | 10 |
+| `PE-68-26` | 4 | 6 |
+| `PE-153-26` | 4 | 4 |
+| `PE-0174-26` | 1 | 3 |
+| `PE-157-26-4` | 2 | 3 |
+| `PE-34-26` | 1 | 3 |
+| `PE-60-26` | 1 | 3 |
+| `PE-0184-26` | 1 | 2 |
+| `PE-05-26` | 1 | 2 |
+| `PE-133-26-1` | 2 | 2 |
+| `PE-133-26-2` | 1 | 2 |
+| `PE-133-26-3` | 2 | 2 |
+| `PE-57-26` | 1 | 2 |
+| `PE-0164-25` | 1 | 1 |
+| `PE-0171-26` | 1 | 1 |
+| `PE-133-26` | 1 | 1 |
+| `PE-38-26` | 1 | 1 |
+| `PE-127-26` | 1 | 0 |
+| `PE-66-26` | 1 | 0 |
+| **Total (25 proyectos)** | **73** | **222** |
+
+## 11. Limpieza final (`nube_99_limpieza_de_datos.sql`, paso 113)
+
+Decisión del usuario (29-dic): la nube de pruebas se queda solo con colaboradores, puestos, materiales, herramientas, daños
+**con todo su detalle** (fotos, procesos y consumos; corrección del mismo día) y los proyectos a los que pertenecen,
+catálogos de daños, parques y máquinas, servicios, componentes, clientes, inspección con drones y la configuración; lo demás
+se borra, incluidas las 5 cuentas. El archivo trae al principio la lista completa de lo que se conserva, se conserva en parte
+y se borra; corre en una transacción, avisa con NOTICE las filas borradas por tabla y aborta si hay una tabla de `public` sin
+clasificar, si una tabla conservada pierde una sola fila, si una tabla clave queda vacía o si queda algo en lo que se borra.
+
+Ensayo: sobre el resultado de la segunda corrida (pasos 110 y 112 incluidos). **Pasó a la primera** (40 s) y una segunda
+corrida sobre la base ya limpia también pasa (es repetible).
+
+### 11.1 Antes y después
+
+| Tabla | Antes | Después | Por qué |
+|---|---|---|---|
+| `audit_logs` | 142,365 | 0 | Bitácora (al final borra también los 38,832 renglones que escribe la propia limpieza: 181,197 en total) |
+| `auth.users` / `auth.identities` | 5 / 5 | 0 / 0 | Las 5 cuentas |
+| `staff_members`, `user_roles`, `user_profiles`, `user_modules` | 3, 5, 2, 25 | 0 | En cascada de las cuentas |
+| `projects_backoffice` | 823 | 79 | Se quedan los proyectos de los daños y su detalle (744 borrados) |
+| `project_teams` | 110 | 31 | Se quedan los equipos a los que apunta un daño (`repair_damages.team_id`) |
+| `project_turbines` | 35,561 | 115 | Se quedan solo los aerogeneradores bloqueados por tener daños o capturas (2,822 borrados de proyectos conservados; el resto en cascada de los proyectos borrados) |
+| `project_wind_farms` | 871 | 0 | Detalle del proyecto |
+| `project_technicians` | 1,162 | 0 | Personal en proyectos |
+| `project_role_events` / `project_role_event_members` | 274 / 217 | 0 / 0 | Roles de proyecto |
+| `project_members` | 4 | 0 | Miembros de la plataforma vieja |
+| `legacy_archive` (56 tablas con datos) | 97,224 | 147 | Copias de respaldo; se conserva `value_map` (147), que usan los disparadores de la normalización |
+| Las otras 72 tablas de registros (reportes, HSE, tickets, avisos, KPI, vacaciones, almacén, informes…) | 0 | 0 | Ya estaban vacías en la nube |
+
+Al final quedan 81 tablas de `public` con datos; las conservadas no pierden ninguna fila, entre ellas: `collaborators` 75, `collaborator_identity` 72,
+`collaborator_health` 60, `job_positions` 37, `job_position_roles` 17, `materials` 71, `tools` 39, `field_tool_kits` 3,
+`field_tool_kit_items` 79, `repair_damages` 1,208, `repair_photos` 46,907, `repair_damage_photos` 33,638,
+`repair_blade_photos` 13,269, `repair_process_runs` 4,988 (y sus 3,092 materiales, 2,417 lotes, 11,346 mediciones, 260
+lados), `repair_material_usage` 8,433, `repair_material_usage_lots` 385, `repair_damage_sections` 6,040,
+`repair_damage_signoffs` 1,011, `repair_damage_types` 55, `wind_farms` 79, `wind_turbines` 3,445, `wind_turbine_blades` 636,
+`services` 117, `service_profiles` 117, `components` 16, `companies` 43, `wind_farm_clients` 113, `company_contacts` 184,
+`projects` 1 (DEMO, tipo DRONE), `captures` 212, `blades` 3, `turbine_stitched_images` 12, `role_permissions` 306, y
+`storage.objects` (866) y `storage.buckets` (17) sin tocar. `collaborators.user_id` y `company_contacts.user_id` quedan en
+NULL.
+
+### 11.2 Lo que obliga a conservar algo más
+
+- **Daños → proyectos:** `repair_damages`, `repair_photos` y `repair_blade_photos` apuntan a `projects_backoffice`
+  (79 proyectos). Se conserva solo la fila del proyecto.
+- **Daños → equipos:** `repair_damages.team_id` apunta a `project_teams` (31 equipos). Sin ellos el daño perdería el equipo.
+- **Regla de ops_11:** un aerogenerador con daños o capturas no se puede quitar de su proyecto (el disparador
+  `project_turbines_guard` lo impide). Por eso quedan 115 filas de `project_turbines`.
+- **Fotos y avances → reportes diarios:** `photos.report_id` y `damage_day_progress.report_id` apuntan a `daily_reports`.
+  Hoy no hay ninguno en la nube; si la app escribe antes de la corrida, la limpieza conserva esos reportes (sin su
+  tripulación, segmentos ni hitos).
+- **Expediente → archivos:** `collaborator_consents/documents/trainings.file_id` y `equipment.certificate_file_id` apuntan a
+  `stored_files`; esos archivos se conservan (hoy 0).
+
+### 11.3 Dudas para el usuario (conservar o borrar)
+
+| Tabla | Qué se hizo | Por qué hay duda |
+|---|---|---|
+| `company_contacts` (184) | Se conserva | Es parte del listado de clientes, pero son nombres y correos de personas de los clientes |
+| `collaborator_health` (60) | Se conserva | Es el expediente de salud de los colaboradores (datos sensibles) |
+| `material_usage_merge_log` (604) | Se conserva | Es la bitácora de las telas fusionadas por la normalización (detalle de consumos, pero es una bitácora) |
+| `wind_turbine_blade_legacy_refs` (650) | Se conserva | Liga de los IDs de pala del sistema anterior con las palas; no es dato de negocio nuevo |
+| `legacy_archive.value_map` (147) | Se conserva | Lo usan los disparadores de la normalización; en Docker está vacío |
+| `project_wind_farms` (871) | Se borra | Los proyectos conservados se quedan con su `wind_farm_id`, pero sin la lista de parques del proyecto |
+| `project_members` (4) | Se borra | Personas asignadas al proyecto DEMO de la plataforma vieja |
+| Datos maestros vacíos: `vehicles`, `equipment`, `facilities`, `hse_assets`, `courses`, `uniform_items`, `client_access_requirements` | Se conservan (0 filas) | Son catálogos o inventario, no registros; hoy vacíos |
+| `vacation_entitlements` (11), `client_platforms` (3) | Se conservan | Son tablas de reglas (días por antigüedad, plataformas de cliente) |
+
+Consecuencias que conviene saber: sin cuentas nadie entra a la nube de pruebas hasta que se creen de nuevo (Edge Function de
+alta); `process_runs.quality_reviewed_by` y `repair_damage_signoffs.signed_by` quedarían en NULL (hoy ya lo están).

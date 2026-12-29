@@ -67,10 +67,15 @@ del archivo o lo que usa; en todo caso, basta respetar el orden de la lista.
 
 | # | Archivo | Qué hace | Depende de | ¿En Docker? (evidencia) | Notas y riesgos para la nube |
 |---|---|---|---|---|---|
+| **0** | **Pasos previos solo de la nube** (ensayo del 29-dic, `docs/ENSAYO_MIGRACION_NUBE.md`): la nube de pruebas no es igual a la capa de producción con la que se reconstruyó Docker (`prod_baseline`); sin estos pasos abortan per_09, rol_04, per_10 y per_12. No cambian lo que hacen los archivos de Docker | | | | |
+| 0a | `supabase/proposals/nube_00_storage_buckets_del_plan.sql` | Bucket `certificates` privado; `storage_staff_all` solo para los buckets que únicamente tiene la nube (`images`, `lps`, `pc-releases`, `pc_releases`, `app-releases`); borra `storage_client_read_certs`; crea las 4 políticas `wtgmFile admin *` de `storage.objects` que Docker tiene | — | No aplica (en Docker ya está así) | Decisión del 29-dic: certificates cerrado como en Docker. Sin esto rol_04 aborta (`ALTER POLICY` sobre políticas que no existen) y las constancias de rh_09 quedarían en un bucket público abierto a todo el personal |
+| 0b | `supabase/proposals/nube_01_wtgmfile_sin_is_admin.sql` | Borra la política vieja `wtgm_admin_all` (`is_admin`) de `wtgmFile` | — | No aplica (Docker nunca la tuvo) | Sin esto per_09 aborta («quedó una política con is_admin») |
+| 0c | `supabase/proposals/nube_02_collaborators_select.sql` | Crea `collaborators_select` (`USING private.is_staff()`), como en Docker | — | No aplica | Decisión del 29-dic: el personal lee colaboradores como en Docker. Sin esto per_10 aborta en su seguro |
 | **A** | **Separación de personal** (en Docker, sobre `avances-local-db`, 2/3-dic) | | | | |
 | 1 | `supabase/proposals/staff_01_split_staff_members.sql` | `staff_members` y `staff_invitations`; `user_profiles` queda solo para clientes; RLS y funciones leen `staff_members` | migraciones del repo (ya en la nube) | Sí (`staff_members` existe) | **Mueve datos:** copia al personal de `user_profiles` y lo borra de ahí. Aborta si hay perfiles `admin`/`service_ai`. Revisar antes `projects.staff_list` (PENDIENTES_BACKEND §6: un `user_id` inexistente en «DEMO» y un cliente en «OAXACA 4» bloquean editar esos equipos). `CREATE TABLE` sin `IF NOT EXISTS`: una sola vez |
 | 2 | `supabase/proposals/staff_02_fix_single_identity.sql` | Corrige `private.guard_single_identity` (sin esto toda cuenta nueva queda sin perfil) | staff_01 | Sí (función vigente; sin prueba propia) | Aplicar justo después de staff_01 |
 | 3 | `supabase/proposals/staff_04_delete_user_account.sql` | `admin_delete_user_precheck` (la usará la Edge Function `admin-delete-user`) y `delete_user_account` | staff_01 | Sí (`admin_delete_user_precheck`, `delete_user_account`) | `delete_user_account` borra en `auth.users` por SQL: es la RPC del gateway local. En la nube se revoca al final (paso 110) |
+| 3a | `supabase/proposals/nube_03_politicas_plataforma_vieja.sql` | Reescribe las 18 políticas de lectura y escritura de la plataforma vieja (`projects`, `turbines`, `blades`, `captures`, `findings`) con el texto de Docker (`IN (SELECT private.readable/writable_project_ids())`) | staff_01 (crea esas dos funciones) | No aplica (Docker ya las tiene así) | Solo nube. Deciden lo mismo que las de la nube (`can_read_project`/`can_write_project`); sin esto la verificación previa de per_12 aborta |
 | **B** | **Normalización** (`docker/local-db/normalizacion/`, Fases A y B, 8-dic) | | | | |
 | 4 | `normalizacion/10_legacy_archive.sql` | Esquema `legacy_archive` con copia íntegra de las 22 tablas que cambian | Paso 0 (ya en la nube) | Sí (`legacy_archive.*`) | Crea un esquema nuevo con datos reales (respaldo); queda sin permisos para anon/authenticated |
 | 5 | `normalizacion/20_catalogos.sql` | Catálogos de la Hoja 5 y mapas «valor capturado → canónico» | 10 | Sí (`access_methods`, `brands`, `departments`…) | Aditivo |
@@ -82,7 +87,7 @@ del archivo o lo que usa; en todo caso, basta respetar el orden de la lista.
 | 11 | `normalizacion/42_backfill_proyectos_app.sql` | Rellena proyectos y app | 35 | Sí | Escribe sobre datos reales |
 | 12 | `normalizacion/50_sync_triggers.sql` | Disparadores que mantienen la estructura nueva mientras se escriban columnas viejas | 40–42 | Sí (disparadores `norm_*`) | Afecta a cualquier cliente que hoy escriba en la nube |
 | 13 | `normalizacion/60_funciones.sql` | Las 7 funciones de H24 (3 pasan a `project_members` / `wind_farm_id`) | 50 | Sí | — |
-| 14 | `normalizacion/80_verificar.sql` | Conciliación, solo lectura; aborta si hay FALLA | 60 | Sí (corrida 8-dic) | Sus conteos fijos (1,208 daños, 46,907 fotos, 4,988 corridas, 636 palas…) deben salir iguales en la nube; si no, parar |
+| 14 | `normalizacion/80_verificar_nube.sql` (variante de `80_verificar.sql`) | Conciliación, solo lectura; aborta si hay FALLA | 60 | Sí (`80_verificar.sql`, corrida 8-dic) | En la nube se usa la variante: igual salvo 6 conteos de la plataforma vieja de inspección, que en la nube son otros (35→4, 16→0, 4,180→12, 375→0, 90→25, 9→0; medidos el 29-dic). Los demás (1,208 daños, 46,907 fotos, 4,988 corridas, 636 palas…) deben salir iguales; si no, parar |
 | 15 | `normalizacion/81_prueba_sync.sql` | Prueba de que los disparadores dan lo mismo que el relleno (solo lectura) | 60 | Sí | — |
 | **C** | **Propuestas** (`supabase/proposals/`, orden de Docker) | | | | |
 | 16 | `tickets_01_tickets_y_comentarios.sql` | Tickets de TI y comentarios, `ticket_stats()` | staff_01 | Sí (prueba 05; `tickets`) | Aditivo |
@@ -100,13 +105,13 @@ del archivo o lo que usa; en todo caso, basta respetar el orden de la lista.
 | 28 | `rh_05_limpiar_columnas_legadas_colaboradores.sql` | `collaborators` queda con 14 columnas; borra 28 columnas, 6 tablas hijas y 7 catálogos | rh_01–04 | Sí (prueba 17; sin `curp`) | **Borra datos personales reales** (CURP, NSS, RFC, domicilio…); respaldo en `legacy_archive.collaborators_pre_rh05`, del que rh_07 rescata solo lo válido |
 | 29 | `rh_06_roles_tecnicos.sql` | Catálogo de roles técnicos y roles por persona; quita `technician_role` | rh_05 | Sí (prueba 18) | Convierte texto libre a catálogo |
 | 30 | `base_01_roles_permisos_archivos.sql` | Roles, permisos, `stored_files`, módulos, parámetros de negocio | roles_02 | Sí (prueba 19) | ASSERT de 14 roles y 177 permisos (catálogo, no datos de la nube) |
-| 31 | `base_02_liga_colaborador_y_buckets.sql` | Liga cuenta ↔ persona en `collaborators.user_id`; buckets `field-photos` y `signatures` | base_01 | Sí (prueba 20; buckets) | Liga por correo (única coincidencia). Crea buckets por SQL en `storage.buckets` |
+| 31 | `base_02_liga_colaborador_y_buckets_nube.sql` (variante de `base_02_liga_colaborador_y_buckets.sql`; igual salvo el seguro «8 ligas» → 0 ligas, lo que hay en la nube el 29-dic) | Liga cuenta ↔ persona en `collaborators.user_id`; buckets `field-photos` y `signatures` | base_01 | Sí (prueba 20; buckets) | Liga por correo (única coincidencia). Crea buckets por SQL en `storage.buckets` |
 | 32 | `app_01_tablas_existentes_y_configuracion.sql` | Unidades, perfiles de servicio, días no laborables; columnas nuevas en proyectos, materiales y daños | base_02 | Sí (prueba 21) | Rellena `service_line`, `time_zone`… desde datos reales |
 | 33 | `app_02_tablas_que_escribe_la_app.sql` | Las 9 tablas que escribe la app de campo y sus permisos; reglas de los buckets | app_01 | Sí (prueba 22) | Choca si el equipo de la app ya creó alguna de esas tablas en la nube (consulta 4.2) |
 | 34 | `rh_07_expediente.sql` | Expediente (identidad, salud, consentimientos, documentos); bucket `hr-documents` | rh_05, base_01 | Sí (prueba 23) | Rescata CURP/RFC/NSS válidos del respaldo de rh_05 |
 | 35 | `rh_08_alta_requisicion.sql` | Requisiciones de personal | base_01 | Sí (prueba 24) | Aditivo |
 | 36 | `base_03_roles_nuevos.sql` | Roles `direccion`, `almacen`, `hse_aux` | base_01 | Sí (prueba 25) | — |
-| 37 | `rh_09_capacitaciones.sql` | Cursos, constancias, plan anual; bucket `certificates` | base_03 | Sí (prueba 26) | **Choque de bucket:** la nube ya tiene un bucket `certificates` (público en producción; revisar en pruebas). `ON CONFLICT DO NOTHING` lo deja como está; ver 4.5 |
+| 37 | `rh_09_capacitaciones.sql` | Cursos, constancias, plan anual; bucket `certificates` | base_03 | Sí (prueba 26) | **Choque de bucket:** la nube ya tiene un bucket `certificates` (público en producción; revisar en pruebas). `ON CONFLICT DO NOTHING` lo deja como está; ver 4.5. **Resuelto por el paso 0a** (privado y sin `storage_staff_all`) |
 | 38 | `rh_10_vacaciones.sql` | Vacaciones y permisos; extensión `btree_gist` en `extensions` | base_03 | Sí (prueba 27; `btree_gist`) | `CREATE EXTENSION` en Supabase: normalmente permitido |
 | 39 | `rh_11_equipo_y_uniforme.sql` | Equipo de trabajo y uniforme | base_03 | Sí (prueba 28) | Aditivo |
 | 40 | `cal_01_informes.sql` | Informes, versiones, observaciones, calificaciones; `company_contacts.user_id`; bucket `service-reports` | base_03 | Sí (prueba 29) | No volver a correr tras cal_05/cal_07 |
@@ -183,8 +188,12 @@ del archivo o lo que usa; en todo caso, basta respetar el orden de la lista.
 | 110 | SQL puntual (no existe archivo) | `REVOKE EXECUTE` (o `DROP`) de `public.register_staff_with_key(text,text,text,text)` y `public.delete_user_account(uuid)` para `authenticated` | 109 | — (en Docker se quedan: los usa el gateway) | En la nube las altas y bajas van por Edge Functions (sección 3); estas RPC escriben `auth.users` sin GoTrue |
 | 111 | SQL puntual | Activar `pg_cron` y `SELECT cron.schedule('avisos-diarios', '0 13 * * *', $$SELECT private.run_daily_alerts()$$);` | 70 | — (Docker no tiene `pg_cron`) | Ver PLAN_PRODUCCION §8 (también el correo de avisos con `pg_net` y Vault) |
 | 112 | SQL puntual | `NOTIFY pgrst, 'reload schema';` y repetir la comparación del paso 0.3 contra Docker | todo | — | Primero la base, después el front |
+| **E** | **Limpieza final** (decisión del usuario, 29-dic) | | | | |
+| 113 | `supabase/proposals/nube_99_limpieza_de_datos.sql` | Deja en la nube solo colaboradores, puestos, materiales, herramientas, daños con todo su detalle (fotos, procesos, consumos) y los proyectos a los que pertenecen, catálogos de daños, parques y máquinas, servicios, componentes, clientes, inspección con drones y la configuración. Borra la bitácora, personal y roles de proyecto, registros de reportes/HSE/tickets/avisos, las 5 cuentas de `auth.users` y las copias de `legacy_archive` | 112 | No aplica (solo nube) | **Borra datos reales** (vuelta atrás: respaldo `nube_pruebas_antes_migracion_20261229.dump`). Una transacción; aborta si hay una tabla sin clasificar o si una tabla conservada pierde filas. Después: `NOTIFY pgrst, 'reload schema';` |
 
-**Total: 109 archivos SQL en orden + 3 pasos puntuales.** No se ha corrido ninguno en la nube.
+**Total: 109 archivos SQL en orden (dos en su variante de nube) + 4 pasos previos de la nube + 3 pasos puntuales + la
+limpieza final.** No se ha corrido ninguno en la nube; la cadena completa pasó sin fallas en el ensayo local del 29-dic
+(`docs/ENSAYO_MIGRACION_NUBE.md`, «Segunda corrida» y «Limpieza final»).
 
 ---
 
@@ -278,8 +287,9 @@ los técnicos, `collaborators.user_id` y `project_technicians.team_id`. Docker t
 
 **4.5 Storage.**
 - El bucket `certificates` ya existe en la nube (en producción es público y es de la plataforma vieja). rh_09 lo reutiliza
-  con `ON CONFLICT DO NOTHING`: las constancias de RH quedarían en un bucket público. Decidir: hacerlo privado (revisar quién
-  lo usa) o cambiar el nombre del bucket de RH en rh_09 y en el front.
+  con `ON CONFLICT DO NOTHING`: las constancias de RH quedarían en un bucket público. **Decidido el 29-dic:** se cierra como
+  en Docker con el paso 0a (`nube_00_storage_buckets_del_plan.sql`: privado y fuera de `storage_staff_all`). En pruebas el
+  bucket no tenía archivos el 29-dic.
 - Si la nube tiene una política amplia en `storage.objects` (en producción hay «permitir acceso S3 … SELECT true»), los
   buckets privados nuevos quedarían legibles. Revisar `SELECT policyname, cmd, roles, qual FROM pg_policies WHERE schemaname = 'storage';`.
 - Las propuestas crean unas 30 políticas en `storage.objects` (Docker tiene 34; 4 son de `wtgmFile`, que ya están en la
