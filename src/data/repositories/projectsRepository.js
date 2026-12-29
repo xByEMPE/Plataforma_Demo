@@ -36,7 +36,12 @@ const DETAIL_SELECT = `
 const DRAFT_SELECT = `
   id, code, name, client_id, status, service_id, wind_farm_id, start_date, end_date, turbines_planned, turbines_planned_norm,
   turbines_involved, supervisor_id, planner_id, coordinator_id, workflow_state, return_reason,
+  field_app, daily_work_minutes, work_weekdays,
   technicians:project_technicians(collaborator_id, is_active, team_id)`;
+// Jornada de un proyecto que aún no la tiene (la misma inicial del asistente): 576 minutos, de lunes a viernes.
+const DEFAULT_DAILY_MINUTES = 576;
+const DEFAULT_WEEKDAYS = [1, 2, 3, 4, 5];
+const FIELD_APP_ON = 'NUEVA';
 const NOT_FOUND = 'No encontramos este proyecto.';
 
 // Códigos con los que la base avisa que una función aún no existe (PGRST202 en PostgREST v12; 42883 en Postgres).
@@ -85,6 +90,13 @@ const editableColumns = (draft) => ({
   end_date: draft.endDate ?? null,
   // La base guarda los WTG planeados como texto (`turbines_planned`) y un trigger calcula `turbines_planned_norm`.
   ...(draft.turbines !== undefined && { turbines_planned: draft.turbines != null ? String(draft.turbines) : null }),
+  // Lo que pide la app de campo: jornada (con sus totales por semana), zona horaria y la casilla de la app.
+  ...(draft.dailyWorkMinutes !== undefined && { daily_work_minutes: draft.dailyWorkMinutes }),
+  ...(draft.workWeekdays !== undefined && { work_weekdays: draft.workWeekdays }),
+  ...(draft.workDaysPerWeek !== undefined && { work_days_per_week: draft.workDaysPerWeek }),
+  ...(draft.workHoursPerWeek !== undefined && { work_hours_per_week: draft.workHoursPerWeek }),
+  ...(draft.timeZone !== undefined && { time_zone: draft.timeZone }),
+  ...(draft.fieldApp !== undefined && { field_app: draft.fieldApp }),
 });
 
 const failOn = ({ error }, fallback) => {
@@ -169,6 +181,50 @@ const damagesByTeam = async (teamIds) => {
     );
     (data ?? []).forEach((d) => counts.set(d.team_id, (counts.get(d.team_id) ?? 0) + 1));
     if ((data ?? []).length < PAGE) return counts;
+  }
+};
+
+/**
+ * Aerogeneradores del proyecto (de `turbineIds`) que tienen daños no archivados: la pantalla los muestra bloqueados.
+ * Paginada de 1000 en 1000. Solo es informativa: la base rechaza quitar uno con daños o capturas.
+ */
+const turbinesWithDamages = async (projectId, turbineIds) => {
+  const locked = new Set();
+  if (turbineIds.length === 0) return locked;
+  for (let from = 0; ; from += PAGE) {
+    const { data } = unwrap(
+      await supabase
+        .from('repair_damages')
+        .select('turbine_id')
+        .eq('project_id', projectId)
+        .eq('is_archived', false)
+        .in('turbine_id', turbineIds)
+        .order('id')
+        .range(from, from + PAGE - 1),
+    );
+    (data ?? []).forEach((d) => d.turbine_id && locked.add(d.turbine_id));
+    if ((data ?? []).length < PAGE) return locked;
+  }
+};
+
+/**
+ * Deja `project_turbines` como `turbineIds`: inserta los nuevos y después borra los quitados (sin diferencias no escribe).
+ * Va antes que los equipos: el reparto del paso 4 solo acepta aerogeneradores del proyecto, y quitar uno borra (en la
+ * base) su reparto. Uno con daños o capturas no se puede quitar: el mensaje de la base llega tal cual
+ * («No se puede quitar: tiene daños o capturas»). `current` = filas ya leídas ([] en el alta: no hace falta leer).
+ */
+const syncProjectTurbines = async (projectId, turbineIds, current = null) => {
+  const rows = current ?? unwrap(await supabase.from('project_turbines').select('turbine_id').eq('project_id', projectId)).data ?? [];
+  const have = new Set(rows.map((r) => r.turbine_id));
+  const want = new Set(turbineIds);
+  const added = [...want].filter((id) => !have.has(id));
+  const removed = [...have].filter((id) => !want.has(id));
+  const msg = 'No se pudo guardar los aerogeneradores del proyecto';
+  if (added.length > 0) {
+    failOn(await supabase.from('project_turbines').insert(added.map((turbineId) => ({ project_id: projectId, turbine_id: turbineId }))), msg);
+  }
+  if (removed.length > 0) {
+    failOn(await supabase.from('project_turbines').delete().eq('project_id', projectId).in('turbine_id', removed), msg);
   }
 };
 
@@ -483,7 +539,7 @@ const repository = {
     return (data ?? []).map((r) => r.code).filter(Boolean);
   },
 
-  /** Parques con su cliente y modelo, para el paso 2 del asistente. */
+  /** Parques con su cliente, modelo y estado (el estado fija la zona horaria del proyecto), para el paso 2 del asistente. */
   async listParks() {
     const { data } = unwrap(
       await supabase
@@ -495,6 +551,7 @@ const repository = {
       id: f.id,
       name: f.name,
       location: joinPlace(f.city, f.state),
+      state: f.state ?? null,
       turbineCount: f.turbine_count ?? null,
       model: f.wtg_model ?? DASH,
       lat: f.lat ?? null,
@@ -539,23 +596,25 @@ const repository = {
   },
 
   /**
-   * Crea el proyecto en Planeación con sus técnicos. Si fallan los técnicos, borra el proyecto recién creado
-   * para no dejar un proyecto a medias.
-   * @returns {Promise<string>} id del proyecto
+   * Crea el proyecto en Planeación con sus aerogeneradores, equipos y técnicos. El código no se manda: lo asigna la base
+   * al insertar (sin repetidos) y se devuelve. Si falla algo después de crearlo, borra el proyecto recién creado para no
+   * dejar un proyecto a medias.
+   * @returns {Promise<{ id: string, code: string|null }>}
    */
   async createProject(draft) {
     if (Array.isArray(draft.teams)) assertTurbinesNotShared(draft.teams);
     const { data } = unwrap(
       await supabase
         .from('projects_backoffice')
-        .insert({ code: draft.code, ...editableColumns(draft), status: 'planificacion', workflow_state: 'EN_PLANEACION' })
-        .select('id')
+        .insert({ ...editableColumns(draft), status: 'planificacion', workflow_state: 'EN_PLANEACION' })
+        .select('id, code')
         .single(),
     );
     const projectId = data.id;
     const technicianIds = draft.technicianIds ?? [];
     try {
-      // Los equipos van antes que los técnicos: cada técnico se guarda con el id de su equipo.
+      // Orden que pide la base: aerogeneradores del proyecto → equipos → su reparto → técnicos (con el id de su equipo).
+      if (Array.isArray(draft.turbineIds)) await syncProjectTurbines(projectId, draft.turbineIds, []);
       const { ids } = Array.isArray(draft.teams) ? await syncTeams(projectId, draft.teams) : { ids: null };
       if (ids) await syncTeamTurbines(projectId, draft.teams, ids, new Set(), []);
       const teamOf = teamsByTechnician(draft.technicianTeams, ids);
@@ -573,7 +632,7 @@ const repository = {
       }
       throw err;
     }
-    return projectId;
+    return { id: projectId, code: data.code ?? null };
   },
 
   /**
@@ -584,7 +643,9 @@ const repository = {
     if (!UUID.test(String(id ?? ''))) return null;
     const { data } = unwrap(await supabase.from('projects_backoffice').select(DRAFT_SELECT).eq('id', id).maybeSingle());
     if (!data) return null;
-    const turbines = data.turbines_planned_norm ?? data.turbines_involved;
+    const { data: projectTurbines } = unwrap(await supabase.from('project_turbines').select('turbine_id').eq('project_id', id));
+    const turbineIds = [...new Set((projectTurbines ?? []).map((r) => r.turbine_id).filter(Boolean))];
+    const locked = await turbinesWithDamages(id, turbineIds);
     const activeTechnicians = (data.technicians ?? []).filter((t) => t?.is_active !== false && t?.collaborator_id);
     const { data: teamRows } = unwrap(
       await supabase.from('project_teams').select('id, name').eq('project_id', id).eq('is_active', true).order('sort_order').order('created_at'),
@@ -602,7 +663,11 @@ const repository = {
       parkId: data.wind_farm_id ?? '',
       startDate: data.start_date ?? '',
       endDate: data.end_date ?? '',
-      turbines: turbines != null ? String(turbines) : '',
+      // Aerogeneradores del proyecto (el # de WTG se calcula de ellos) y la jornada (la inicial si aún no tiene).
+      turbineIds,
+      dailyWorkMinutes: data.daily_work_minutes ?? DEFAULT_DAILY_MINUTES,
+      workWeekdays: Array.isArray(data.work_weekdays) ? [...data.work_weekdays].sort((a, b) => a - b) : [...DEFAULT_WEEKDAYS],
+      fieldApp: data.field_app === FIELD_APP_ON,
       supervisorId: data.supervisor_id ?? '',
       plannerId: data.planner_id ?? '',
       coordinatorId: data.coordinator_id ?? '',
@@ -620,6 +685,8 @@ const repository = {
       // Devuelto por comercial: el asistente muestra el motivo (no forma parte del borrador que se guarda).
       returnReason: data.return_reason ?? null,
       workflowState: data.workflow_state ?? null,
+      // Aerogeneradores del proyecto con daños no archivados: el paso 3 los muestra sin poder quitarlos (no se guarda).
+      lockedTurbineIds: turbineIds.filter((t) => locked.has(t)),
     };
   },
 
@@ -667,6 +734,8 @@ const repository = {
     const { data: saved } = unwrap(await update.select('id'));
     // Sin filas guardadas: la RLS no lo permitió o el proyecto se concluyó mientras se editaba.
     if (!saved?.length) throw new Error('No se pudo guardar el proyecto: sin permiso o ya está concluido.');
+    // Aerogeneradores del proyecto antes que los equipos (su reparto solo acepta aerogeneradores del proyecto).
+    if (Array.isArray(draft.turbineIds)) await syncProjectTurbines(id, draft.turbineIds);
     // También en ejecución: editar cambia técnicos y su equipo sin pasar por el reemplazo de personal.
     const { ids, dropped } = teamPlan ? await applyTeams(teamPlan) : { ids: null, dropped: new Set() };
     if (ids) await syncTeamTurbines(id, draft.teams, ids, dropped);

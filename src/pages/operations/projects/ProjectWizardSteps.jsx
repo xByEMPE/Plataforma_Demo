@@ -2,9 +2,11 @@ import React, { useMemo } from 'react';
 import { Wrench, Zap } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { tx } from '@/i18n/tx';
-import { INPUT } from '@/lib/classes';
+import { BTN_SECONDARY, INPUT } from '@/lib/classes';
 import { cn } from '@/lib/utils';
-import { avanceUnit, clearTeamTurbines, validateStep } from './projectWizardLogic';
+import {
+  NO_PARK_TURBINES, WEEKDAYS, avanceUnit, clearTeamTurbines, keepProjectTurbines, minutesLabel, timeZoneForState, validateStep, workWeek,
+} from './projectWizardLogic';
 import TeamBoard from './TeamBoard';
 
 const Field = ({ id, label, children, hint }) => (
@@ -93,14 +95,11 @@ export const LocationStep = ({ draft, set, parks, park }) => {
     ['Modelo de máquina', park?.model],
     ['Encargado del parque', null],
   ];
-  // Solo se llena el # de WTG si está vacío: nunca pisa lo que el usuario ya escribió.
+  // Otro parque: sus aerogeneradores son otros, así que se vacían los del proyecto y los de cada equipo.
   const onPark = (id) => {
-    const picked = parks.find((p) => p.id === id);
-    const empty = draft.turbines === '' || draft.turbines == null;
     set((prev) => ({
       parkId: id,
-      ...(empty && picked?.turbineCount && { turbines: String(picked.turbineCount) }),
-      ...(id !== prev.parkId && { teams: clearTeamTurbines(prev.teams) }),
+      ...(id !== prev.parkId && { turbineIds: [], teams: clearTeamTurbines(prev.teams) }),
     }));
   };
   return (
@@ -129,8 +128,121 @@ export const LocationStep = ({ draft, set, parks, park }) => {
   );
 };
 
-/** Paso 3: fechas, # de WTG asignados y la unidad con la que se mide el avance. */
-export const DatesStep = ({ draft, set, park, service, invalid }) => {
+const FIELDSET = 'flex flex-col gap-3 rounded-lg border border-line-subtle p-3';
+const LEGEND = 'px-1 text-sm font-medium text-ink';
+const LOCKED_NOTE_ID = 'wz-turbines-locked';
+
+/**
+ * Aerogeneradores del proyecto: casillas con los del parque y «Todos». Quitar uno también lo saca del reparto del paso 4.
+ * Los de `lockedIds` (con daños o capturas, leídos de la base al editar) quedan marcados y bloqueados.
+ */
+const TurbinePicker = ({ draft, set, turbines, status, lockedIds = [] }) => {
+  const chosen = draft.turbineIds ?? [];
+  const locked = new Set(lockedIds);
+  const toggle = (id, on) =>
+    set((prev) => {
+      const current = prev.turbineIds ?? [];
+      const next = on ? [...current.filter((x) => x !== id), id] : current.filter((x) => x !== id);
+      return { turbineIds: next, teams: keepProjectTurbines(prev.teams ?? [], next) };
+    });
+  const all = () => set({ turbineIds: turbines.map((t) => t.id) });
+  const lockedShown = turbines.some((t) => locked.has(t.id));
+  return (
+    <fieldset className={FIELDSET}>
+      <legend className={LEGEND}>{tx('Aerogeneradores del proyecto')}</legend>
+      {status === 'loading' ? <p className="text-xs text-ink-muted">{tx('Cargando aerogeneradores…')}</p> : null}
+      {status === 'failed' ? <p className="text-xs text-ink-muted">{tx('No se pudieron cargar los aerogeneradores del parque.')}</p> : null}
+      {status === 'ready' && turbines.length === 0 ? (
+        <p className="rounded-lg border border-status-alert/40 bg-status-alert/10 px-3 py-2 text-sm text-status-alert">{tx(NO_PARK_TURBINES)}</p>
+      ) : null}
+      {turbines.length > 0 ? (
+        <>
+          <div className="flex flex-wrap items-center gap-3">
+            <button type="button" onClick={all} className={BTN_SECONDARY}>
+              {tx('Todos')}
+            </button>
+            <p className="text-xs text-ink-muted">{tx('{{n}} de {{total}} elegidos', { n: chosen.length, total: turbines.length })}</p>
+          </div>
+          <div className="grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-4">
+            {turbines.map((t) => {
+              const isLocked = locked.has(t.id);
+              return (
+                <label key={t.id} className={cn('flex items-center gap-1.5 text-sm text-ink', isLocked && 'text-ink-muted')}>
+                  <input
+                    type="checkbox"
+                    checked={isLocked || chosen.includes(t.id)}
+                    disabled={isLocked}
+                    aria-describedby={isLocked ? LOCKED_NOTE_ID : undefined}
+                    onChange={(e) => toggle(t.id, e.target.checked)}
+                  />
+                  {t.name}
+                </label>
+              );
+            })}
+          </div>
+          {lockedShown ? (
+            <p id={LOCKED_NOTE_ID} className="text-xs text-ink-muted">
+              {tx('No se puede quitar: tiene daños o capturas')}
+            </p>
+          ) : null}
+        </>
+      ) : null}
+    </fieldset>
+  );
+};
+
+/** Jornada: minutos por día y días de trabajo (1 = lunes … 7 = domingo), con los totales por semana. */
+const WorkdayFields = ({ draft, set }) => {
+  const days = draft.workWeekdays ?? [];
+  const { workDaysPerWeek, workHoursPerWeek } = workWeek(draft.dailyWorkMinutes, days);
+  const toggle = (day, on) =>
+    set((prev) => {
+      const current = prev.workWeekdays ?? [];
+      return { workWeekdays: (on ? [...current, day] : current.filter((d) => d !== day)).filter((d, i, a) => a.indexOf(d) === i).sort((a, b) => a - b) };
+    });
+  const onMinutes = (value) => set({ dailyWorkMinutes: value === '' ? '' : Number(value) });
+  const length = minutesLabel(draft.dailyWorkMinutes);
+  return (
+    <fieldset className={FIELDSET}>
+      <legend className={LEGEND}>{tx('Jornada')}</legend>
+      <div className="max-w-xs">
+        <Field id="wz-minutes" label={tx('Minutos por día')} hint={length || undefined}>
+          <input
+            id="wz-minutes"
+            type="number"
+            min={1}
+            max={1440}
+            inputMode="numeric"
+            value={draft.dailyWorkMinutes ?? ''}
+            onChange={(e) => onMinutes(e.target.value)}
+            aria-describedby={length ? 'wz-minutes-hint' : undefined}
+            className={INPUT}
+          />
+        </Field>
+      </div>
+      <fieldset className="flex flex-col gap-2">
+        <legend className="mb-1 text-sm font-medium text-ink">{tx('Días de trabajo')}</legend>
+        <div className="flex flex-wrap gap-x-4 gap-y-1">
+          {WEEKDAYS.map(([day, label]) => (
+            <label key={day} className="flex items-center gap-1.5 text-sm text-ink">
+              <input type="checkbox" checked={days.includes(day)} onChange={(e) => toggle(day, e.target.checked)} />
+              {tx(label)}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      <p className="text-xs text-ink-muted">
+        {tx('{{dias}} días · {{horas}} h por semana', { dias: workDaysPerWeek, horas: workHoursPerWeek })}
+      </p>
+    </fieldset>
+  );
+};
+
+/**
+ * Paso 3: fechas, aerogeneradores del proyecto (el # de WTG se calcula de los elegidos), jornada, zona horaria (por el
+ * estado del parque), la casilla de la app de campo y la unidad con la que se mide el avance.
+ */
+export const DatesStep = ({ draft, set, park, service, invalid, turbines = [], turbinesStatus = 'ready', lockedTurbineIds = [] }) => {
   useTranslation();
   return (
     <div className="flex flex-col gap-5">
@@ -142,22 +254,13 @@ export const DatesStep = ({ draft, set, park, service, invalid }) => {
           <input id="wz-end" type="date" value={draft.endDate} onChange={(e) => set({ endDate: e.target.value })} className={INPUT} />
         </Field>
       </div>
-      <Field
-        id="wz-wtg"
-        label={tx('Aerogeneradores asignados')}
-        hint={park?.turbineCount != null ? tx('El parque tiene {{n}} aerogeneradores.', { n: park.turbineCount }) : undefined}
-      >
-        <input
-          id="wz-wtg"
-          type="number"
-          min={1}
-          max={park?.turbineCount ?? undefined}
-          inputMode="numeric"
-          value={draft.turbines}
-          onChange={(e) => set({ turbines: e.target.value })}
-          className={INPUT}
-        />
-      </Field>
+      <TurbinePicker draft={draft} set={set} turbines={turbines} status={turbinesStatus} lockedIds={lockedTurbineIds} />
+      <WorkdayFields draft={draft} set={set} />
+      <p className="text-sm text-ink-muted">{tx('Zona horaria: {{zona}}', { zona: timeZoneForState(park?.state) })}</p>
+      <label className="flex items-center gap-2 text-sm font-medium text-ink">
+        <input type="checkbox" checked={Boolean(draft.fieldApp)} onChange={(e) => set({ fieldApp: e.target.checked })} />
+        {tx('Usar en la app de campo')}
+      </label>
       <p className="text-sm text-ink-muted">{tx('El avance se mide por {{unidad}}.', { unidad: tx(avanceUnit(service)) })}</p>
       {invalid.length > 0 ? (
         <ul role="alert" className="rounded-lg border border-error-border bg-error-bg px-4 py-3 text-sm text-error-text">

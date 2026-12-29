@@ -48,8 +48,9 @@ const BackLink = ({ to, children }) => (
 
 /**
  * Asistente de 4 pasos con autoguardado local (alta o edición). Los catálogos (servicios, parques, personal) salen de
- * la base. Sin `project` crea el proyecto en Planeación; con `project` ({ id, code }) guarda los cambios de ese
- * proyecto sin tocar su código ni sus aprobaciones. Recargar a mitad no pierde lo capturado.
+ * la base. Sin `project` crea el proyecto en Planeación (el código lo asigna la base); con `project`
+ * ({ id, code, lockedTurbineIds }) guarda los cambios de ese proyecto sin tocar su código ni sus aprobaciones (los
+ * aerogeneradores de `lockedTurbineIds` tienen daños y no se pueden quitar). Recargar a mitad no pierde lo capturado.
  * En la línea Palas hay un paso 5 «Daños» que trabaja sobre el proyecto ya guardado: el paso 4 ofrece «Guardar y seguir
  * con daños» (en alta crea el proyecto y abre su edición en el paso 5; en edición guarda y `onSavedToDamages` recarga
  * el proyecto ya en el paso 5). Solo se abre en edición y sin cambios sin guardar.
@@ -97,8 +98,7 @@ const WizardScreen = ({ storageKey, initialDraft, project, onSavedToDamages }) =
   const set = (patch) => setValue((prev) => ({ ...prev, ...(typeof patch === 'function' ? patch(prev) : patch) }));
   const service = catalog.services.find((s) => s.id === draft.serviceId);
   const park = catalog.parks.find((p) => p.id === draft.parkId);
-  const ctx = { service, park };
-  // Aerogeneradores del parque elegido, para repartirlos entre los equipos (paso 4).
+  // Aerogeneradores del parque elegido: el paso 3 elige los del proyecto y el paso 4 los reparte entre los equipos.
   const [turbines, setTurbines] = useState({ parkId: '', list: [] });
   useEffect(() => {
     if (!draft.parkId) return undefined;
@@ -111,8 +111,11 @@ const WizardScreen = ({ storageKey, initialDraft, project, onSavedToDamages }) =
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draft.parkId]);
-  const parkTurbines = turbines.parkId === draft.parkId ? turbines.list : [];
-  const turbinesFailed = turbines.parkId === draft.parkId && Boolean(turbines.failed);
+  const turbinesLoaded = turbines.parkId === draft.parkId;
+  const parkTurbines = turbinesLoaded ? turbines.list : [];
+  const turbinesFailed = turbinesLoaded && Boolean(turbines.failed);
+  const turbinesStatus = !turbinesLoaded ? 'loading' : turbinesFailed ? 'failed' : 'ready';
+  const ctx = { service, park, turbines: { status: turbinesStatus, list: parkTurbines } };
   // El paso 5 solo se ofrece a quien gestiona daños (planner y coordinador de palas); en edición la base lo confirma.
   const roleKey = useOptionalPermissions()?.realRoleKey;
   const mayCaptureDamages = DAMAGE_ROLES.includes(roleKey) && damagesAllowed !== false;
@@ -147,7 +150,7 @@ const WizardScreen = ({ storageKey, initialDraft, project, onSavedToDamages }) =
   const requestedIndex = Math.max(0, steps.indexOf(draft.step));
   const stepIndex = steps[requestedIndex] === 'damages' && !canOpenDamages ? steps.indexOf('team') : requestedIndex;
   const step = steps[stepIndex];
-  const errors = useMemo(() => stepErrors(step, draft, ctx), [step, draft, service, park]); // eslint-disable-line react-hooks/exhaustive-deps
+  const errors = useMemo(() => stepErrors(step, draft, ctx), [step, draft, service, park, turbinesStatus, parkTurbines]); // eslint-disable-line react-hooks/exhaustive-deps
   const blocked = errors.missing.length + errors.invalid.length > 0;
   const code = editing ? project.code : nextProjectCode(catalog.codes, year);
   // Daños por equipo tal como se leyeron de la base (no del borrador local, que puede ser viejo): bloquean «Quitar».
@@ -187,8 +190,8 @@ const WizardScreen = ({ storageKey, initialDraft, project, onSavedToDamages }) =
       if (editing) {
         await repo.updateProject(id, fields);
       } else {
-        const freshCodes = await repo.listCodesForYear(year);
-        id = await repo.createProject({ code: nextProjectCode(freshCodes, year), ...fields });
+        // El código lo asigna la base al insertar (no se manda): el de la tarjeta 1 solo es una vista previa.
+        ({ id } = await repo.createProject(fields));
       }
       clear();
       if (next !== 'damages') navigate(`/operaciones/proyectos/${id}`);
@@ -227,6 +230,9 @@ const WizardScreen = ({ storageKey, initialDraft, project, onSavedToDamages }) =
   const teamKeys = new Set((draft.teams ?? []).map((t) => t.key));
   const teamCount = teamKeys.size;
   const techCount = (draft.technicianIds ?? []).filter((id) => teamKeys.has((draft.technicianTeams ?? {})[id])).length;
+  // WTG elegidos y, si se sabe, el total del parque (los cargados; mientras no cargan, el número del catálogo).
+  const chosenTurbines = (draft.turbineIds ?? []).length;
+  const parkTotal = turbinesStatus === 'ready' && parkTurbines.length > 0 ? parkTurbines.length : park?.turbineCount;
   const stepDetails = {
     service: joinParts([
       code,
@@ -237,7 +243,7 @@ const WizardScreen = ({ storageKey, initialDraft, project, onSavedToDamages }) =
     location: park ? joinParts([tx('Parque {{parque}}', { parque: park.name }), tx('Cliente: {{cliente}}', { cliente: park.clientName || '—' })]) : '',
     dates: joinParts([
       draft.startDate && draft.endDate ? `${draft.startDate} → ${draft.endDate}` : '',
-      draft.turbines ? tx('{{n}} WTG', { n: `${draft.turbines}${park?.turbineCount ? ` / ${park.turbineCount}` : ''}` }) : '',
+      chosenTurbines ? tx('{{n}} WTG', { n: `${chosenTurbines}${parkTotal ? ` / ${parkTotal}` : ''}` }) : '',
       park?.model,
     ]),
     team:
@@ -254,7 +260,18 @@ const WizardScreen = ({ storageKey, initialDraft, project, onSavedToDamages }) =
   const body = {
     service: <ServiceStep draft={draft} set={set} services={catalog.services} service={service} />,
     location: <LocationStep draft={draft} set={set} parks={catalog.parks} park={park} />,
-    dates: <DatesStep draft={draft} set={set} park={park} service={service} invalid={errors.invalid} />,
+    dates: (
+      <DatesStep
+        draft={draft}
+        set={set}
+        park={park}
+        service={service}
+        invalid={errors.invalid}
+        turbines={parkTurbines}
+        turbinesStatus={turbinesStatus}
+        lockedTurbineIds={project?.lockedTurbineIds}
+      />
+    ),
     team: (
       <>
         <TeamStep draft={draft} set={set} people={catalog.people} line={service?.line} damageCounts={damageCounts} turbines={parkTurbines} />
@@ -383,7 +400,8 @@ const EditProjectWizard = () => {
   const wizard = useMemo(() => {
     if (status !== 'ready') return null;
     // El motivo de devolución y el flujo no son parte del borrador (no se guardan ni cuentan en su huella).
-    const { status: projectStatus, code, returnReason, workflowState, ...draft } = project;
+    // Los aerogeneradores con daños o capturas tampoco: solo bloquean su casilla en el paso 3.
+    const { status: projectStatus, code, returnReason, workflowState, lockedTurbineIds = [], ...draft } = project;
     // `return_reason` también guarda motivos de pausa, cancelación o rechazo: solo es devolución comercial en
     // EN_PLANEACION (la misma condición con la que updateProject lo limpia).
     const commercialReturn = workflowState === 'EN_PLANEACION' && returnReason ? returnReason : null;
@@ -392,6 +410,7 @@ const EditProjectWizard = () => {
       draft: startOnDamages ? { ...draft, step: 'damages' } : draft,
       code,
       commercialReturn,
+      lockedTurbineIds,
     };
   }, [status, project, startOnDamages]);
 
@@ -401,7 +420,7 @@ const EditProjectWizard = () => {
         key={`${id}:${revision}`}
         storageKey={`project-wizard-edit:${id}`}
         initialDraft={wizard.draft}
-        project={{ id, code: wizard.code, commercialReturn: wizard.commercialReturn }}
+        project={{ id, code: wizard.code, commercialReturn: wizard.commercialReturn, lockedTurbineIds: wizard.lockedTurbineIds }}
         onSavedToDamages={savedToDamages}
       />
     );

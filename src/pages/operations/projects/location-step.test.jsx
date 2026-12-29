@@ -12,7 +12,7 @@ const latest = { draft: null };
 const Harness = () => {
   const [draft, setDraft] = useState({
     parkId: 'pk1',
-    turbines: '3',
+    turbineIds: ['w1', 'w2', 'w3'],
     teams: [{ key: 't-1', name: 'Equipo 1', turbineIds: ['w1'] }, { key: 't-2', name: 'Equipo 2', turbineIds: ['w2', 'w3'] }],
   });
   latest.draft = draft;
@@ -21,16 +21,18 @@ const Harness = () => {
 };
 
 describe('paso 2: cambio de parque', () => {
-  it('elegir otro parque vacía los aerogeneradores de todos los equipos', () => {
+  it('elegir otro parque vacía los aerogeneradores del proyecto y los de todos los equipos', () => {
     render(<Harness />);
     fireEvent.change(screen.getByLabelText('Parque'), { target: { value: 'pk2' } });
     expect(latest.draft.parkId).toBe('pk2');
+    expect(latest.draft.turbineIds).toEqual([]);
     expect(latest.draft.teams.map((t) => t.turbineIds)).toEqual([[], []]);
   });
 
   it('volver a elegir el mismo parque no los vacía', () => {
     render(<Harness />);
     fireEvent.change(screen.getByLabelText('Parque'), { target: { value: 'pk1' } });
+    expect(latest.draft.turbineIds).toEqual(['w1', 'w2', 'w3']);
     expect(latest.draft.teams.map((t) => t.turbineIds)).toEqual([['w1'], ['w2', 'w3']]);
   });
 });

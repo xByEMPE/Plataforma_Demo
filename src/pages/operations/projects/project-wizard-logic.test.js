@@ -6,13 +6,98 @@ import {
   WIZARD_VERSION,
   clearTeamTurbines,
   draftFingerprint,
+  keepProjectTurbines,
+  minutesLabel,
   newTeamKey,
   nextTeamName,
   projectFields,
+  stepErrors,
+  timeZoneForState,
   validateStep,
   WIZARD_STEPS,
   wizardSteps,
+  workWeek,
 } from './projectWizardLogic';
+
+const SERVICE = { id: 'sv', name: 'S', line: 'Palas' };
+const PARK = { id: 'pk', name: 'P', clientId: 'c' };
+
+describe('paso 3: aerogeneradores, jornada, zona horaria y app de campo', () => {
+  const dates = (over = {}) => ({ ...INITIAL_DRAFT, startDate: '2026-12-01', endDate: '2027-01-15', turbineIds: ['w1'], ...over });
+  const ready = (list) => ({ status: 'ready', list });
+  const NO_TURBINES = 'Este parque no tiene aerogeneradores cargados. Dalos de alta en Parques Eólicos.';
+
+  it('la jornada inicia en 576 minutos, de lunes a viernes, y la casilla de la app apagada; sin aerogeneradores', () => {
+    expect(INITIAL_DRAFT).toMatchObject({ dailyWorkMinutes: 576, workWeekdays: [1, 2, 3, 4, 5], fieldApp: false, turbineIds: [] });
+    expect(INITIAL_DRAFT).not.toHaveProperty('turbines');
+  });
+
+  it('un borrador correcto del paso 3 no tiene errores', () => {
+    expect(validateStep('dates', dates(), { park: PARK, turbines: ready([{ id: 'w1', name: 'WTG 01' }]) })).toEqual([]);
+  });
+
+  it('sin aerogeneradores elegidos no avanza; un parque sin aerogeneradores cargados lo avisa con el texto exacto', () => {
+    const list = [{ id: 'w1', name: 'WTG 01' }];
+    expect(stepErrors('dates', dates({ turbineIds: [] }), { turbines: ready(list) }).missing).toEqual(['Elige los aerogeneradores del proyecto.']);
+    expect(stepErrors('dates', dates({ turbineIds: [] }), { turbines: { status: 'loading', list: [] } }).missing).toEqual(['Elige los aerogeneradores del proyecto.']);
+    expect(stepErrors('dates', dates({ turbineIds: [] }), { turbines: ready([]) }).missing).toEqual([NO_TURBINES]);
+  });
+
+  it('minutos por día de 1 a 1440 y al menos un día de trabajo', () => {
+    const ctx = { turbines: ready([{ id: 'w1' }]) };
+    expect(validateStep('dates', dates({ dailyWorkMinutes: '' }), ctx)).toEqual(['Indica los minutos por día.']);
+    [0, 1441, 9.5].forEach((m) =>
+      expect(stepErrors('dates', dates({ dailyWorkMinutes: m }), ctx).invalid).toEqual(['Los minutos por día deben ser un número entero de 1 a 1440.']),
+    );
+    expect(validateStep('dates', dates({ dailyWorkMinutes: 1440 }), ctx)).toEqual([]);
+    expect(validateStep('dates', dates({ workWeekdays: [] }), ctx)).toEqual(['Elige al menos un día de trabajo.']);
+  });
+
+  it('workWeek: con sábado son 6 días y 57.6 h; ordena y quita repetidos', () => {
+    expect(workWeek(576, [6, 1, 2, 3, 4, 5])).toEqual({ workWeekdays: [1, 2, 3, 4, 5, 6], workDaysPerWeek: 6, workHoursPerWeek: 57.6 });
+    expect(workWeek(576, [1, 2, 3, 4, 5])).toEqual({ workWeekdays: [1, 2, 3, 4, 5], workDaysPerWeek: 5, workHoursPerWeek: 48 });
+    expect(workWeek(500, [3, 3, 1])).toEqual({ workWeekdays: [1, 3], workDaysPerWeek: 2, workHoursPerWeek: 16.67 });
+  });
+
+  it('minutesLabel: 576 → «9 h 36 min»', () => {
+    expect(minutesLabel(576)).toBe('9 h 36 min');
+    expect(minutesLabel(480)).toBe('8 h');
+    expect(minutesLabel(45)).toBe('45 min');
+    expect(minutesLabel('')).toBe('');
+  });
+
+  it.each([
+    ['Quintana Roo', 'America/Cancun'], ['Baja California', 'America/Tijuana'], ['Sonora', 'America/Hermosillo'],
+    ['Baja California Sur', 'America/Mazatlan'], ['Sinaloa', 'America/Mazatlan'], ['Nayarit', 'America/Mazatlan'],
+    ['Chihuahua', 'America/Chihuahua'], ['Oaxaca', 'America/Mexico_City'], [null, 'America/Mexico_City'], [' quintana  roo ', 'America/Cancun'],
+  ])('zona horaria del estado %s = %s', (state, zone) => {
+    expect(timeZoneForState(state)).toBe(zone);
+  });
+
+  it('el guardado manda aerogeneradores, su número, la jornada con sus totales, la zona horaria y field_app', () => {
+    const d = dates({ turbineIds: ['w1', 'w2'], workWeekdays: [1, 2, 3, 4, 5, 6], fieldApp: false });
+    const fields = projectFields(d, { service: SERVICE, park: { ...PARK, state: 'Quintana Roo' } });
+    expect(fields).toMatchObject({
+      turbineIds: ['w1', 'w2'], turbines: 2, dailyWorkMinutes: 576, workWeekdays: [1, 2, 3, 4, 5, 6], workDaysPerWeek: 6,
+      workHoursPerWeek: 57.6, timeZone: 'America/Cancun', fieldApp: null,
+    });
+    expect(projectFields({ ...d, fieldApp: true }, { service: SERVICE, park: PARK })).toMatchObject({ fieldApp: 'NUEVA', timeZone: 'America/Mexico_City' });
+  });
+
+  it('en edición el número de WTG solo se manda si cambiaron los aerogeneradores elegidos', () => {
+    const baseline = dates({ turbineIds: ['w1', 'w2'] });
+    expect(projectFields(dates({ turbineIds: ['w2', 'w1'] }), { service: SERVICE, park: PARK }, baseline)).not.toHaveProperty('turbines');
+    expect(projectFields(dates({ turbineIds: ['w2'] }), { service: SERVICE, park: PARK }, baseline)).toMatchObject({ turbines: 1, turbineIds: ['w2'] });
+  });
+
+  it('la huella cambia con los aerogeneradores, la jornada o la casilla de la app (sin importar el orden)', () => {
+    const base = dates({ turbineIds: ['w1', 'w2'] });
+    expect(draftFingerprint({ ...base, turbineIds: ['w2', 'w1'] })).toBe(draftFingerprint(base));
+    [{ turbineIds: ['w1'] }, { dailyWorkMinutes: 480 }, { workWeekdays: [1, 2, 3, 4, 5, 6] }, { fieldApp: true }].forEach((over) =>
+      expect(draftFingerprint({ ...base, ...over })).not.toBe(draftFingerprint(base)),
+    );
+  });
+});
 
 describe('pasos según la línea', () => {
   it('Palas agrega «damages» al final; las demás líneas (o sin servicio) se quedan con los 4', () => {
@@ -41,7 +126,7 @@ const errs = (d) => validateStep('team', d, {});
 
 describe('borrador del asistente: versión y forma', () => {
   it('sube la versión y arranca sin equipos', () => {
-    expect(WIZARD_VERSION).toBe(2);
+    expect(WIZARD_VERSION).toBe(3);
     expect(INITIAL_DRAFT.teams).toEqual([]);
   });
 
@@ -78,9 +163,15 @@ describe('aerogeneradores por equipo', () => {
     );
   });
 
-  it('el guardado manda turbineIds de cada equipo', () => {
+  it('el guardado manda turbineIds de cada equipo, solo los del proyecto', () => {
     const ctx = { service: { id: 'sv', name: 'S', line: 'Palas' }, park: { id: 'pk', name: 'P', clientId: 'c' } };
-    expect(projectFields(draft({ teams: [team('new-1', 'E', { turbineIds: ['w1'] })] }), ctx).teams).toEqual([team('new-1', 'E', { turbineIds: ['w1'] })]);
+    const d = draft({ turbineIds: ['w1'], teams: [team('new-1', 'E', { turbineIds: ['w1', 'w9'] }), team('new-2', 'F')] });
+    expect(projectFields(d, ctx).teams).toEqual([team('new-1', 'E', { turbineIds: ['w1'] }), team('new-2', 'F')]);
+  });
+
+  it('keepProjectTurbines quita de cada equipo los que no son del proyecto', () => {
+    const teams = [team('a', 'A', { turbineIds: ['w1', 'w2'] }), team('b', 'B')];
+    expect(keepProjectTurbines(teams, ['w2'])).toEqual([team('a', 'A', { turbineIds: ['w2'] }), team('b', 'B')]);
   });
 
   it('clearTeamTurbines vacía los de todos los equipos y conserva lo demás', () => {
