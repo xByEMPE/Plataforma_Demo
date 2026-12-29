@@ -11,7 +11,7 @@ import { nextProjectCode } from '@/data/repositories/projectCode';
 const mocks = vi.hoisted(() => ({
   repo: {
     listServices: vi.fn(), listParks: vi.fn(), listCollaborators: vi.fn(), listCodesForYear: vi.fn(), createProject: vi.fn(),
-    getProjectDraft: vi.fn(), updateProject: vi.fn(),
+    getProjectDraft: vi.fn(), updateProject: vi.fn(), listParkTurbines: vi.fn(),
   },
   // Pantalla de daños del paso 5 (la misma de la pestaña «Daños»).
   damages: { getPermissions: vi.fn(), listDamages: vi.fn(), getCatalogs: vi.fn(), listPhotos: vi.fn() },
@@ -44,6 +44,10 @@ const PEOPLE = [
   { id: 'c5', name: 'Laura Soto', isTechnician: false, roles: ['coord_palas'] },
   { id: 'c6', name: 'Pedro Lara', isTechnician: false, roles: ['planner_mtto'] },
 ];
+// Aerogeneradores cargados de cada parque: f1 con 32 (w1…w32, «WTG 01»…), f2 con 18 (v1…v18).
+const turbinesOf = (prefix, n) => Array.from({ length: n }, (_, i) => ({ id: `${prefix}${i + 1}`, name: `WTG ${String(i + 1).padStart(2, '0')}` }));
+const PARK_TURBINES = { f1: turbinesOf('w', 32), f2: turbinesOf('v', 18) };
+const WORKDAY = { dailyWorkMinutes: 576, workWeekdays: [1, 2, 3, 4, 5], fieldApp: false };
 
 const renderWizard = () =>
   render(
@@ -58,6 +62,11 @@ const renderWizard = () =>
 const choose = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const next = () => fireEvent.click(screen.getByRole('button', { name: 'Siguiente' }));
 const waitReady = () => screen.findByLabelText('Servicio');
+// Paso 3: marca aerogeneradores del parque (esperan a que carguen).
+const pickTurbines = async (...names) => {
+  for (const name of names) fireEvent.click(await screen.findByRole('checkbox', { name }));
+};
+const turbinesBox = () => screen.getByRole('group', { name: 'Aerogeneradores del proyecto' });
 
 const addTeam = () => fireEvent.click(screen.getByRole('button', { name: '+ Nuevo equipo' }));
 const card = (name) => screen.getByRole('group', { name });
@@ -93,7 +102,7 @@ const fillToTeam = async () => {
   next();
   choose('Fecha de inicio', '2026-12-01');
   choose('Fecha de fin', '2027-01-15');
-  choose('Aerogeneradores asignados', '12');
+  await pickTurbines('WTG 01', 'WTG 02');
   next();
   choose('Supervisor', 'c1');
   choose('Planner de palas', 'c2');
@@ -113,7 +122,8 @@ beforeEach(() => {
   mocks.repo.listParks.mockResolvedValue(PARKS);
   mocks.repo.listCollaborators.mockResolvedValue(PEOPLE);
   mocks.repo.listCodesForYear.mockResolvedValue([`PE-162-${YY}`, `PE-160-${YY}`]);
-  mocks.repo.createProject.mockResolvedValue('new-id');
+  mocks.repo.createProject.mockResolvedValue({ id: 'new-id', code: `PE-0163-${YY}` });
+  mocks.repo.listParkTurbines.mockImplementation(async (parkId) => PARK_TURBINES[parkId] ?? []);
   Object.values(mocks.damages).forEach((f) => f.mockReset());
   mocks.damages.getPermissions.mockResolvedValue({ canManage: true, canRead: true });
   mocks.damages.listDamages.mockResolvedValue([]);
@@ -135,13 +145,11 @@ describe('lógica del asistente', () => {
     expect(validateStep('location', draft({ parkId: 'f1' }), ctx)).toEqual([]);
   });
 
-  it('paso 3: fin anterior al inicio y # WTG fuera de rango son errores', () => {
-    const ok = draft({ startDate: '2026-12-01', endDate: '2027-01-15', turbines: '12' });
+  it('paso 3: fin anterior al inicio y sin aerogeneradores elegidos son errores', () => {
+    const ok = draft({ startDate: '2026-12-01', endDate: '2027-01-15', turbineIds: ['w1'] });
     expect(validateStep('dates', ok, ctx)).toEqual([]);
     expect(validateStep('dates', { ...ok, endDate: '2026-11-01' }, ctx)).toContain('La fecha de fin no puede ser anterior a la de inicio.');
-    expect(validateStep('dates', { ...ok, turbines: '33' }, ctx).join(' ')).toMatch(/32/);
-    expect(validateStep('dates', { ...ok, turbines: '0' }, ctx)).not.toEqual([]);
-    expect(validateStep('dates', { ...ok, turbines: 'abc' }, ctx)).not.toEqual([]);
+    expect(validateStep('dates', { ...ok, turbineIds: [] }, ctx)).toEqual(['Elige los aerogeneradores del proyecto.']);
   });
 
   it('paso 4 exige supervisor y planner', () => {
@@ -221,46 +229,185 @@ describe('ProjectWizardPage', () => {
     expect(within(info).getByText('Sin coordenadas en el catálogo')).toBeInTheDocument();
   });
 
-  it('al elegir el parque se llena el número de WTG sin pisar lo que el usuario escribió', async () => {
+  // Lleva el alta al paso 3 con el parque dado (sin fechas).
+  const toDates = async (parkId = 'f1') => {
     renderWizard();
     await waitReady();
     choose('Servicio', 's-rep');
     next();
-    choose('Parque', 'f1');
+    choose('Parque', parkId);
     next();
-    expect(screen.getByLabelText('Aerogeneradores asignados')).toHaveValue(32);
-    choose('Aerogeneradores asignados', '12');
+  };
+  const fillDates = () => {
+    choose('Fecha de inicio', '2026-12-01');
+    choose('Fecha de fin', '2027-01-15');
+  };
+
+  it('el paso 3 lista los aerogeneradores del parque con casillas y «Todos»; el número sale de los elegidos', async () => {
+    await toDates('f2');
+    fillDates();
+    expect(screen.queryByLabelText('Aerogeneradores asignados')).toBeNull();
+    const box = await screen.findByRole('group', { name: 'Aerogeneradores del proyecto' });
+    expect(within(box).getAllByRole('checkbox')).toHaveLength(18);
+    expect(mocks.repo.listParkTurbines).toHaveBeenCalledWith('f2');
+    // Sin elegir ninguno no avanza.
+    expect(screen.getByRole('button', { name: 'Siguiente' })).toBeDisabled();
+    await pickTurbines('WTG 03');
+    expect(within(box).getByText('1 de 18 elegidos')).toBeInTheDocument();
+    expect(within(screen.getByRole('list', { name: 'Pasos' })).getAllByRole('listitem')[2]).toHaveTextContent('1 / 18 WTG');
+    fireEvent.click(within(box).getByRole('button', { name: 'Todos' }));
+    expect(within(box).getAllByRole('checkbox').every((c) => c.checked)).toBe(true);
+    expect(within(box).getByText('18 de 18 elegidos')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Siguiente' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'WTG 18' }));
+    expect(within(box).getByText('17 de 18 elegidos')).toBeInTheDocument();
+  });
+
+  it('cambiar de parque vacía los aerogeneradores elegidos', async () => {
+    await toDates('f1');
+    await pickTurbines('WTG 01');
     fireEvent.click(screen.getByRole('button', { name: 'Atrás' }));
     choose('Parque', 'f2');
     next();
-    expect(screen.getByLabelText('Aerogeneradores asignados')).toHaveValue(12);
+    const box = await screen.findByRole('group', { name: 'Aerogeneradores del proyecto' });
+    await waitFor(() => expect(within(box).getAllByRole('checkbox')).toHaveLength(18));
+    expect(within(box).getAllByRole('checkbox').some((c) => c.checked)).toBe(false);
   });
 
-  it('fin anterior al inicio bloquea Siguiente con un error visible', async () => {
-    renderWizard();
-    await waitReady();
-    choose('Servicio', 's-rep');
-    next();
-    choose('Parque', 'f1');
-    next();
-    choose('Fecha de inicio', '2026-12-10');
-    choose('Fecha de fin', '2026-12-01');
-    choose('Aerogeneradores asignados', '5');
-    expect(screen.getByRole('alert')).toHaveTextContent(/fecha de fin no puede ser anterior/);
+  it('el paso 3 dice qué falta: elegir aerogeneradores y al menos un día de trabajo', async () => {
+    await toDates('f1');
+    fillDates();
+    expect(await screen.findByText('Elige los aerogeneradores del proyecto.')).toBeInTheDocument();
+    await pickTurbines('WTG 01');
+    expect(screen.queryByText('Elige los aerogeneradores del proyecto.')).toBeNull();
+    expect(screen.queryByText('Elige al menos un día de trabajo.')).toBeNull();
+    ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes'].forEach((d) => fireEvent.click(screen.getByRole('checkbox', { name: d })));
+    expect(screen.getByText('Elige al menos un día de trabajo.')).toBeInTheDocument();
+    choose('Minutos por día', '');
+    expect(screen.getByText('Indica los minutos por día.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Siguiente' })).toBeDisabled();
   });
 
-  it('# WTG mayor que los del parque se rechaza', async () => {
+  it('si fallan los aerogeneradores del parque, «Reintentar» los vuelve a pedir', async () => {
+    mocks.repo.listParkTurbines.mockRejectedValueOnce(new Error('sin red'));
+    await toDates('f1');
+    expect(await screen.findByText('No se pudieron cargar los aerogeneradores del parque.')).toBeInTheDocument();
+    fireEvent.click(within(turbinesBox()).getByRole('button', { name: 'Reintentar' }));
+    expect(await screen.findByRole('checkbox', { name: 'WTG 01' })).toBeInTheDocument();
+    expect(mocks.repo.listParkTurbines).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText('No se pudieron cargar los aerogeneradores del parque.')).toBeNull();
+  });
+
+  it('parque sin aerogeneradores cargados: aviso exacto y no deja avanzar', async () => {
+    mocks.repo.listParkTurbines.mockResolvedValue([]);
+    await toDates('f1');
+    fillDates();
+    expect(await screen.findByText('Este parque no tiene aerogeneradores cargados. Dalos de alta en Parques Eólicos.')).toBeInTheDocument();
+    expect(within(turbinesBox()).queryByRole('checkbox')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Siguiente' })).toBeDisabled();
+  });
+
+  it('jornada: inicia en 576 minutos de lunes a viernes; con sábado guarda {1..6}, 6 días y 57.6 h', async () => {
+    await toDates('f1');
+    fillDates();
+    expect(screen.getByRole('group', { name: 'Jornada' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Minutos por día')).toHaveValue(576);
+    expect(screen.getByLabelText('Minutos por día')).toHaveAccessibleDescription('9 h 36 min');
+    const days = within(screen.getByRole('group', { name: 'Días de trabajo' })).getAllByRole('checkbox');
+    expect(days.map((d) => d.checked)).toEqual([true, true, true, true, true, false, false]);
+    expect(screen.getByText('5 días · 48 h por semana')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Sábado' }));
+    expect(screen.getByText('6 días · 57.6 h por semana')).toBeInTheDocument();
+    await pickTurbines('WTG 01');
+    next();
+    choose('Supervisor', 'c1');
+    choose('Planner de palas', 'c2');
+    addTeam();
+    assignTo('Daniel Cruz', 'Equipo 1');
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar a planeación' }));
+    await screen.findByText('detalle creado');
+    expect(mocks.repo.createProject.mock.calls[0][0]).toMatchObject({
+      dailyWorkMinutes: 576, workWeekdays: [1, 2, 3, 4, 5, 6], workDaysPerWeek: 6, workHoursPerWeek: 57.6,
+    });
+  });
+
+  it('jornada: minutos fuera de rango o sin días de trabajo bloquean Siguiente', async () => {
+    await toDates('f1');
+    fillDates();
+    await pickTurbines('WTG 01');
+    expect(screen.getByRole('button', { name: 'Siguiente' })).toBeEnabled();
+    choose('Minutos por día', '1500');
+    expect(screen.getByRole('alert')).toHaveTextContent('Los minutos por día deben ser un número entero de 1 a 1440.');
+    expect(screen.getByRole('button', { name: 'Siguiente' })).toBeDisabled();
+    choose('Minutos por día', '480');
+    ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes'].forEach((d) => fireEvent.click(screen.getByRole('checkbox', { name: d })));
+    expect(screen.getByRole('button', { name: 'Siguiente' })).toBeDisabled();
+  });
+
+  it('zona horaria por el estado del parque: Quintana Roo → America/Cancun (se guarda)', async () => {
+    mocks.repo.listParks.mockResolvedValue([{ ...PARKS[0], state: 'Quintana Roo' }, PARKS[1]]);
     renderWizard();
-    await waitReady();
-    choose('Servicio', 's-rep');
-    next();
-    choose('Parque', 'f2');
-    next();
-    choose('Fecha de inicio', '2026-12-01');
-    choose('Fecha de fin', '2026-12-30');
-    choose('Aerogeneradores asignados', '19');
-    expect(screen.getByRole('alert')).toHaveTextContent(/18/);
+    await fillAll();
+    fireEvent.click(screen.getByRole('button', { name: 'Editar Fechas y alcance' }));
+    expect(screen.getByText('Zona horaria: America/Cancun')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '4. Equipo' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar a planeación' }));
+    await screen.findByText('detalle creado');
+    expect(mocks.repo.createProject.mock.calls[0][0].timeZone).toBe('America/Cancun');
+  });
+
+  it('casilla «Usar en la app de campo»: apagada al inicio → field_app nulo; encendida → «NUEVA»', async () => {
+    renderWizard();
+    await fillAll();
+    fireEvent.click(screen.getByRole('button', { name: 'Editar Fechas y alcance' }));
+    const app = screen.getByRole('checkbox', { name: 'Usar en la app de campo' });
+    expect(app).not.toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: '4. Equipo' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar a planeación' }));
+    await screen.findByText('detalle creado');
+    expect(mocks.repo.createProject.mock.calls[0][0].fieldApp).toBeNull();
+  });
+
+  it('casilla «Usar en la app de campo» encendida guarda «NUEVA»', async () => {
+    renderWizard();
+    await fillAll();
+    fireEvent.click(screen.getByRole('button', { name: 'Editar Fechas y alcance' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Usar en la app de campo' }));
+    fireEvent.click(screen.getByRole('button', { name: '4. Equipo' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar a planeación' }));
+    await screen.findByText('detalle creado');
+    expect(mocks.repo.createProject.mock.calls[0][0].fieldApp).toBe('NUEVA');
+  });
+
+  it('el paso 4 solo ofrece los aerogeneradores del proyecto', async () => {
+    renderWizard();
+    await fillAll();
+    fireEvent.click(screen.getByRole('button', { name: 'Elegir aerogeneradores de Equipo 1' }));
+    const picker = screen.getByRole('group', { name: 'Aerogeneradores de Equipo 1' });
+    expect(within(picker).getAllByRole('checkbox').map((c) => c.closest('label').textContent)).toEqual(['WTG 01', 'WTG 02']);
+  });
+
+  it('quitar un aerogenerador del proyecto lo saca del reparto de los equipos', async () => {
+    renderWizard();
+    await fillAll();
+    fireEvent.click(screen.getByRole('button', { name: 'Elegir aerogeneradores de Equipo 1' }));
+    fireEvent.click(within(screen.getByRole('group', { name: 'Aerogeneradores de Equipo 1' })).getByRole('checkbox', { name: 'WTG 02' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Editar Fechas y alcance' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'WTG 02' }));
+    fireEvent.click(screen.getByRole('button', { name: '4. Equipo' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar a planeación' }));
+    await screen.findByText('detalle creado');
+    const sent = mocks.repo.createProject.mock.calls[0][0];
+    expect(sent.turbineIds).toEqual(['w1']);
+    expect(sent.teams).toEqual([{ key: 'new-1', name: 'Equipo 1', turbineIds: [] }]);
+  });
+
+  it('fin anterior al inicio bloquea Siguiente con un error visible', async () => {
+    await toDates('f1');
+    choose('Fecha de inicio', '2026-12-10');
+    choose('Fecha de fin', '2026-12-01');
+    await pickTurbines('WTG 01');
+    expect(screen.getByRole('alert')).toHaveTextContent(/fecha de fin no puede ser anterior/);
     expect(screen.getByRole('button', { name: 'Siguiente' })).toBeDisabled();
   });
 
@@ -306,7 +453,7 @@ describe('ProjectWizardPage', () => {
       expect(one).toHaveTextContent(`PE-0163-${YY} • Reparación de palas • Palas • por reparación`);
       expect(within(one).getByText('Completado')).toBeInTheDocument();
       expect(two).toHaveTextContent('Parque ARRIAGA • Cliente: —');
-      expect(three).toHaveTextContent('2026-12-01 → 2027-01-15 • 12 / 32 WTG • Vestas V136');
+      expect(three).toHaveTextContent('2026-12-01 → 2027-01-15 • 2 / 32 WTG • Vestas V136');
       expect(four).toHaveTextContent('4. Equipo');
       expect(four).toHaveTextContent('Paso activo');
       expect(four).toHaveTextContent('Asignando personal y equipos • ');
@@ -332,7 +479,7 @@ describe('ProjectWizardPage', () => {
       expect(within(cards()[2]).getByText('Pendiente')).toBeInTheDocument();
     });
 
-    it('paso 3 sin total del parque («12 WTG») y sin fechas, sin « • » sueltos', async () => {
+    it('paso 3 sin fechas: «n / total WTG» de los elegidos, sin « • » sueltos', async () => {
       mocks.repo.listParks.mockResolvedValue([{ ...PARKS[0], turbineCount: null, model: '' }, PARKS[1]]);
       renderWizard();
       await waitReady();
@@ -340,15 +487,35 @@ describe('ProjectWizardPage', () => {
       next();
       choose('Parque', 'f1');
       next();
-      choose('Aerogeneradores asignados', '12');
-      expect(cards()[2].querySelector('p').textContent).toMatch(/^12 WTG( • .*)?$/);
+      await pickTurbines('WTG 01', 'WTG 02', 'WTG 03');
+      expect(cards()[2].querySelector('p').textContent).toMatch(/^3 \/ 32 WTG( • .*)?$/);
       fireEvent.click(screen.getByRole('button', { name: 'Editar Ubicación' }));
-      expect(cards()[2].querySelector('p').textContent).toBe('12 WTG');
+      expect(cards()[2].querySelector('p').textContent).toBe('3 / 32 WTG');
+    });
+
+    it('paso 3 sin el total del parque (no cargaron y el catálogo no lo tiene): «n WTG»', async () => {
+      mocks.repo.listParks.mockResolvedValue([{ ...PARKS[0], turbineCount: null, model: '' }, PARKS[1]]);
+      mocks.repo.listParkTurbines.mockRejectedValue(new Error('sin red'));
+      mocks.repo.getProjectDraft.mockResolvedValue({
+        step: 'service', serviceId: 's-rep', parkId: 'f1', startDate: '', endDate: '', turbineIds: ['w1', 'w2'], ...WORKDAY,
+        supervisorId: 'c1', plannerId: 'c2', coordinatorId: '', technicianIds: [], teams: [], technicianTeams: {},
+      });
+      render(
+        <MemoryRouter initialEntries={['/operaciones/proyectos/p1/editar']}>
+          <Routes><Route path="/operaciones/proyectos/:id/editar" element={<ProjectWizardPage mode="edit" />} /></Routes>
+        </MemoryRouter>,
+      );
+      await screen.findByLabelText('Servicio');
+      await waitFor(() => expect(mocks.repo.listParkTurbines).toHaveBeenCalled());
+      expect(cards()[2].querySelector('p').textContent).toBe('2 WTG');
+      next();
+      next();
+      expect(await screen.findByText('No se pudieron cargar los aerogeneradores del parque.')).toBeInTheDocument();
     });
 
     it('paso 4: los técnicos con un equipo que ya no existe no se cuentan', async () => {
       mocks.repo.getProjectDraft.mockResolvedValue({
-        step: 'service', serviceId: 's-rep', parkId: 'f1', startDate: '2026-12-01', endDate: '2027-01-15', turbines: '12',
+        step: 'service', serviceId: 's-rep', parkId: 'f1', startDate: '2026-12-01', endDate: '2027-01-15', turbineIds: ['w1'], ...WORKDAY,
         supervisorId: 'c1', plannerId: 'c2', coordinatorId: '', technicianIds: ['c3', 'c4'],
         teams: [{ key: 't-1', id: 't-1', name: 'Equipo demo' }], technicianTeams: { c3: 't-1', c4: 't-viejo' },
       });
@@ -425,7 +592,7 @@ describe('ProjectWizardPage', () => {
       next();
       choose('Fecha de inicio', '2026-12-01');
       choose('Fecha de fin', '2027-01-15');
-      choose('Aerogeneradores asignados', '12');
+      await pickTurbines('WTG 01');
       next();
       expect(optionsOf('Planner de mantenimiento')).toEqual(['Elige una persona', 'Ana Vega', 'Pedro Lara']);
     });
@@ -525,7 +692,7 @@ describe('ProjectWizardPage', () => {
         next();
         choose('Fecha de inicio', '2026-12-01');
         choose('Fecha de fin', '2027-01-15');
-        choose('Aerogeneradores asignados', '12');
+        await pickTurbines('WTG 01');
         next();
         expect(screen.getByText('Nadie tiene el puesto de planner de mantenimiento. Asígnalo en Colaboradores.')).toBeInTheDocument();
         expect(screen.getByLabelText('Supervisor')).toHaveAccessibleDescription('Nadie tiene el puesto de supervisor. Asígnalo en Colaboradores.');
@@ -544,23 +711,33 @@ describe('ProjectWizardPage', () => {
   });
 
   describe('enviar', () => {
-    it('llama createProject con los datos del asistente, limpia el borrador y abre el detalle', async () => {
-      renderWizard();
+    it('llama createProject con los datos del asistente (sin código), limpia el borrador y abre el detalle del devuelto', async () => {
+      mocks.repo.createProject.mockResolvedValue({ id: 'otro-id', code: `PE-0170-${YY}` });
+      render(
+        <MemoryRouter initialEntries={['/operaciones/proyectos/nuevo']}>
+          <Routes>
+            <Route path="/operaciones/proyectos/nuevo" element={<ProjectWizardPage />} />
+            <Route path="/operaciones/proyectos/otro-id" element={<p>detalle del devuelto</p>} />
+          </Routes>
+        </MemoryRouter>,
+      );
       await fillAll();
       fireEvent.click(screen.getByRole('button', { name: 'Enviar a planeación' }));
-      expect(await screen.findByText('detalle creado')).toBeInTheDocument();
-      expect(mocks.repo.createProject).toHaveBeenCalledWith(
-        expect.objectContaining({
-          code: `PE-0163-${YY}`, name: 'Reparación de palas · P.E. Sierra Norte', clientId: 'cl1', windFarmId: 'f1', serviceId: 's-rep',
-          supervisorId: 'c1', plannerId: 'c2', coordinatorId: null, startDate: '2026-12-01', endDate: '2027-01-15', turbines: 12,
-          serviceLine: 'Palas', technicianIds: ['c3'], teams: [{ key: 'new-1', name: 'Equipo 1' }], technicianTeams: { c3: 'new-1' },
-        }),
-      );
+      expect(await screen.findByText('detalle del devuelto')).toBeInTheDocument();
+      expect(mocks.repo.createProject).toHaveBeenCalledWith({
+        name: 'Reparación de palas · P.E. Sierra Norte', clientId: 'cl1', windFarmId: 'f1', serviceId: 's-rep',
+        supervisorId: 'c1', plannerId: 'c2', coordinatorId: null, startDate: '2026-12-01', endDate: '2027-01-15', turbines: 2,
+        turbineIds: ['w1', 'w2'], dailyWorkMinutes: 576, workWeekdays: [1, 2, 3, 4, 5], workDaysPerWeek: 5, workHoursPerWeek: 48,
+        fieldApp: null, timeZone: 'America/Mexico_City',
+        serviceLine: 'Palas', technicianIds: ['c3'], teams: [{ key: 'new-1', name: 'Equipo 1' }], technicianTeams: { c3: 'new-1' },
+      });
+      // El código lo asigna la base: ya no se piden los códigos del año para mandarlo.
+      expect(mocks.repo.listCodesForYear).toHaveBeenCalledTimes(1);
       expect(localStorage.getItem('vnd-draft:project-wizard')).toBeNull();
     });
 
     it('error de createProject muestra el banner con Reintentar y conserva el borrador', async () => {
-      mocks.repo.createProject.mockRejectedValueOnce(new Error('permission denied')).mockResolvedValueOnce('new-id');
+      mocks.repo.createProject.mockRejectedValueOnce(new Error('permission denied')).mockResolvedValueOnce({ id: 'new-id', code: 'PE-0163-26' });
       renderWizard();
       await fillAll();
       fireEvent.click(screen.getByRole('button', { name: 'Enviar a planeación' }));
@@ -579,7 +756,7 @@ describe('ProjectWizardPage', () => {
       fireEvent.click(btn);
       fireEvent.click(btn);
       await waitFor(() => expect(mocks.repo.createProject).toHaveBeenCalledTimes(1));
-      await act(async () => resolve('new-id'));
+      await act(async () => resolve({ id: 'new-id', code: 'PE-0163-26' }));
       expect(mocks.repo.createProject).toHaveBeenCalledTimes(1);
     });
   });
@@ -588,7 +765,7 @@ describe('ProjectWizardPage', () => {
     const PID = '11111111-1111-4111-8111-111111111111';
     const EDIT_KEY = `vnd-draft:project-wizard-edit:${PID}`;
     const EDIT_DRAFT = {
-      step: 'service', serviceId: 's-rep', parkId: 'f1', startDate: '2026-12-01', endDate: '2027-01-15', turbines: '12',
+      step: 'service', serviceId: 's-rep', parkId: 'f1', startDate: '2026-12-01', endDate: '2027-01-15', turbineIds: ['w1', 'w2'], ...WORKDAY,
       supervisorId: 'c1', plannerId: 'c2', coordinatorId: '', technicianIds: ['c3'], status: 'programado', code: 'PE-0150-26',
       // Nombre propio y cliente distinto al dueño del parque (proyecto legado): editar otra cosa no debe tocarlos.
       name: 'Supervisión Salvacon 2021', clientId: 'cl-legado', turbinesPlanned: '12',
@@ -629,7 +806,9 @@ describe('ProjectWizardPage', () => {
       expect(screen.getByLabelText('Parque')).toHaveValue('f1');
       next();
       expect(screen.getByLabelText('Fecha de inicio')).toHaveValue('2026-12-01');
-      expect(screen.getByLabelText('Aerogeneradores asignados')).toHaveValue(12);
+      expect(await screen.findByRole('checkbox', { name: 'WTG 01' })).toBeChecked();
+      expect(screen.getByRole('checkbox', { name: 'WTG 02' })).toBeChecked();
+      expect(screen.getByRole('checkbox', { name: 'WTG 03' })).not.toBeChecked();
       next();
       expect(screen.getByLabelText('Supervisor')).toHaveValue('c1');
       expect(within(card('Equipo demo')).getByText('Daniel Cruz')).toBeInTheDocument();
@@ -638,10 +817,12 @@ describe('ProjectWizardPage', () => {
       expect(screen.queryByRole('button', { name: 'Enviar a planeación' })).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
       expect(await screen.findByText('detalle del proyecto')).toBeInTheDocument();
-      // Sin cambio de servicio, parque ni WTG: nombre, cliente y WTG no se mandan (la base conserva los suyos).
+      // Sin cambio de servicio, parque ni aerogeneradores: nombre, cliente y WTG no se mandan (la base conserva los suyos).
       expect(mocks.repo.updateProject).toHaveBeenCalledWith(PID, {
         windFarmId: 'f1', serviceId: 's-rep', serviceLine: 'Palas', supervisorId: 'c1',
         plannerId: 'c2', coordinatorId: null, startDate: '2026-12-01', endDate: '2027-01-15', technicianIds: ['c4'],
+        turbineIds: ['w1', 'w2'], dailyWorkMinutes: 576, workWeekdays: [1, 2, 3, 4, 5], workDaysPerWeek: 5, workHoursPerWeek: 48,
+        fieldApp: null, timeZone: 'America/Mexico_City',
         teams: [{ key: 't-1', id: 't-1', name: 'Equipo demo' }], technicianTeams: { c4: 't-1' },
       });
       expect(mocks.repo.createProject).not.toHaveBeenCalled();
@@ -746,7 +927,7 @@ describe('ProjectWizardPage', () => {
       const { status: _s2, code: _c2, ...baseDraft } = { ...EDIT_DRAFT, teams };
       localStorage.setItem(
         EDIT_KEY,
-        JSON.stringify({ version: 2, value: localDraft, savedAt: new Date().toISOString(), fingerprint: draftFingerprint(baseDraft) }),
+        JSON.stringify({ version: 3, value: localDraft, savedAt: new Date().toISOString(), fingerprint: draftFingerprint(baseDraft) }),
       );
       renderEdit();
       expect(await screen.findByRole('button', { name: 'Quitar Equipo demo' })).toBeDisabled();
@@ -773,7 +954,7 @@ describe('ProjectWizardPage', () => {
     });
 
     it('editar solo fechas no renombra, no cambia el cliente ni reescribe el texto de WTG', async () => {
-      mocks.repo.getProjectDraft.mockResolvedValue({ ...EDIT_DRAFT, turbines: '3', turbinesPlanned: 'WTG 03, 07 y 12' });
+      mocks.repo.getProjectDraft.mockResolvedValue({ ...EDIT_DRAFT, turbinesPlanned: 'WTG 03, 07 y 12' });
       renderEdit();
       await screen.findByLabelText('Servicio');
       next();
@@ -783,22 +964,88 @@ describe('ProjectWizardPage', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
       await screen.findByText('detalle del proyecto');
       const fields = mocks.repo.updateProject.mock.calls[0][1];
-      expect(fields).toMatchObject({ endDate: '2027-02-28', windFarmId: 'f1', serviceId: 's-rep' });
+      expect(fields).toMatchObject({ endDate: '2027-02-28', windFarmId: 'f1', serviceId: 's-rep', turbineIds: ['w1', 'w2'] });
       ['name', 'clientId', 'turbines'].forEach((k) => expect(fields).not.toHaveProperty(k));
     });
 
-    it('cambiar el número de WTG sí lo manda', async () => {
+    it('cambiar los aerogeneradores elegidos sí manda el número', async () => {
       renderEdit();
       await screen.findByLabelText('Servicio');
       next();
       next();
-      choose('Aerogeneradores asignados', '10');
+      await pickTurbines('WTG 02', 'WTG 05', 'WTG 06');
       next();
       fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
       await screen.findByText('detalle del proyecto');
       const fields = mocks.repo.updateProject.mock.calls[0][1];
-      expect(fields.turbines).toBe(10);
+      expect(fields).toMatchObject({ turbines: 3, turbineIds: ['w1', 'w5', 'w6'] });
       ['name', 'clientId'].forEach((k) => expect(fields).not.toHaveProperty(k));
+    });
+
+    it('un aerogenerador con daños aparece bloqueado con su aviso; el error de la base al quitar se muestra', async () => {
+      mocks.repo.getProjectDraft.mockResolvedValue({ ...EDIT_DRAFT, lockedTurbineIds: ['w2'] });
+      mocks.repo.updateProject.mockRejectedValueOnce(new Error('No se puede quitar: tiene daños o capturas'));
+      renderEdit();
+      await screen.findByLabelText('Servicio');
+      next();
+      next();
+      const locked = await screen.findByRole('checkbox', { name: 'WTG 02' });
+      expect(locked).toBeChecked();
+      expect(locked).toBeDisabled();
+      expect(locked).toHaveAccessibleDescription('No se puede quitar: tiene daños o capturas');
+      expect(screen.getByRole('checkbox', { name: 'WTG 01' })).toBeEnabled();
+      // La base sigue siendo la que impide quitarlo: su mensaje llega a la alerta.
+      next();
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('No se puede quitar: tiene daños o capturas');
+      // lockedTurbineIds solo se muestra: no se guarda.
+      expect(mocks.repo.updateProject.mock.calls[0][1]).not.toHaveProperty('lockedTurbineIds');
+    });
+
+    it('con aerogeneradores bloqueados el parque no se puede cambiar (y lo dice)', async () => {
+      mocks.repo.getProjectDraft.mockResolvedValue({ ...EDIT_DRAFT, lockedTurbineIds: ['w2'] });
+      renderEdit();
+      await screen.findByLabelText('Servicio');
+      next();
+      const parkSelect = screen.getByLabelText('Parque');
+      expect(parkSelect).toBeDisabled();
+      expect(parkSelect).toHaveAccessibleDescription('No se puede cambiar el parque: hay aerogeneradores con daños o capturas');
+    });
+
+    it('sin aerogeneradores bloqueados el parque se puede cambiar', async () => {
+      renderEdit();
+      await screen.findByLabelText('Servicio');
+      next();
+      expect(screen.getByLabelText('Parque')).toBeEnabled();
+      expect(screen.queryByText('No se puede cambiar el parque: hay aerogeneradores con daños o capturas')).toBeNull();
+    });
+
+    it('un bloqueado que faltara en los elegidos se marca según los elegidos y al guardar se agrega igual', async () => {
+      mocks.repo.getProjectDraft.mockResolvedValue({ ...EDIT_DRAFT, turbineIds: ['w1'], lockedTurbineIds: ['w2'] });
+      renderEdit();
+      await screen.findByLabelText('Servicio');
+      next();
+      next();
+      const locked = await screen.findByRole('checkbox', { name: 'WTG 02' });
+      expect(locked).not.toBeChecked();
+      expect(locked).toBeDisabled();
+      expect(screen.getByText('1 de 32 elegidos')).toBeInTheDocument();
+      next();
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+      await screen.findByText('detalle del proyecto');
+      expect(mocks.repo.updateProject.mock.calls[0][1].turbineIds).toEqual(['w1', 'w2']);
+    });
+
+    it('proyecto sin aerogeneradores del proyecto (legado): no preselecciona y pide elegirlos', async () => {
+      mocks.repo.getProjectDraft.mockResolvedValue({ ...EDIT_DRAFT, turbineIds: [] });
+      renderEdit();
+      await screen.findByLabelText('Servicio');
+      next();
+      next();
+      const box = await screen.findByRole('group', { name: 'Aerogeneradores del proyecto' });
+      await waitFor(() => expect(within(box).getAllByRole('checkbox')).toHaveLength(32));
+      expect(within(box).getAllByRole('checkbox').some((c) => c.checked)).toBe(false);
+      expect(screen.getByRole('button', { name: 'Siguiente' })).toBeDisabled();
     });
 
     it('cambiar el parque genera nombre nuevo y toma el cliente del parque', async () => {
@@ -806,7 +1053,9 @@ describe('ProjectWizardPage', () => {
       await screen.findByLabelText('Servicio');
       next();
       choose('Parque', 'f2');
-      goToTeamFromLocation();
+      next();
+      await pickTurbines('WTG 01');
+      next();
       fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
       await screen.findByText('detalle del proyecto');
       expect(mocks.repo.updateProject.mock.calls[0][1]).toMatchObject({
@@ -926,10 +1175,10 @@ describe('ProjectWizardPage', () => {
         expect(screen.getByLabelText('Parque')).toHaveValue('f1');
         next();
         expect(screen.getByLabelText('Fecha de fin')).toHaveValue('2027-02-01');
-        choose('Aerogeneradores asignados', '10');
+        fireEvent.click(screen.getByRole('checkbox', { name: 'Sábado' }));
         await act(async () => { await vi.advanceTimersByTimeAsync(600); });
         const stored = JSON.parse(localStorage.getItem(EDIT_KEY)); // se reemplaza con la huella nueva
-        expect(stored.value).toMatchObject({ parkId: 'f1', endDate: '2027-02-01', turbines: '10' });
+        expect(stored.value).toMatchObject({ parkId: 'f1', endDate: '2027-02-01', workWeekdays: [1, 2, 3, 4, 5, 6] });
         expect(screen.queryByText('Se recuperaron tus cambios sin guardar.')).toBeNull();
       });
 
@@ -969,7 +1218,7 @@ describe('ProjectWizardPage', () => {
     const PID = '22222222-2222-4222-8222-222222222222';
     const EDIT_KEY = `vnd-draft:project-wizard-edit:${PID}`;
     const SAVED = {
-      step: 'service', serviceId: 's-rep', parkId: 'f1', startDate: '2026-12-01', endDate: '2027-01-15', turbines: '12',
+      step: 'service', serviceId: 's-rep', parkId: 'f1', startDate: '2026-12-01', endDate: '2027-01-15', turbineIds: ['w1', 'w2'], ...WORKDAY,
       supervisorId: 'c1', plannerId: 'c2', coordinatorId: '', technicianIds: ['c3'], status: 'programado', code: 'PE-0170-26',
       name: 'Reparación de palas · P.E. Sierra Norte', clientId: 'cl1', turbinesPlanned: '12',
       teams: [{ key: 't-1', id: 't-1', name: 'Equipo demo' }], technicianTeams: { c3: 't-1' },
@@ -1027,7 +1276,7 @@ describe('ProjectWizardPage', () => {
       next();
       choose('Fecha de inicio', '2026-12-01');
       choose('Fecha de fin', '2027-01-15');
-      choose('Aerogeneradores asignados', '12');
+      await pickTurbines('WTG 01');
       next();
       expect(screen.getByRole('button', { name: 'Enviar a planeación' })).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Guardar y seguir con daños' })).toBeNull();
@@ -1043,7 +1292,7 @@ describe('ProjectWizardPage', () => {
     });
 
     it('alta: «Guardar y seguir con daños» crea una vez, limpia el borrador y abre el paso 5 del proyecto creado', async () => {
-      mocks.repo.createProject.mockResolvedValue(PID);
+      mocks.repo.createProject.mockResolvedValue({ id: PID, code: 'PE-0170-26' });
       renderAt('/operaciones/proyectos/nuevo');
       await fillAll();
       const secondary = screen.getByRole('button', { name: 'Enviar a planeación' });
@@ -1051,7 +1300,8 @@ describe('ProjectWizardPage', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Guardar y seguir con daños' }));
       expect(await damagesStep()).toBeInTheDocument();
       expect(mocks.repo.createProject).toHaveBeenCalledTimes(1);
-      expect(mocks.repo.createProject).toHaveBeenCalledWith(expect.objectContaining({ code: `PE-0163-${YY}`, serviceLine: 'Palas' }));
+      expect(mocks.repo.createProject).toHaveBeenCalledWith(expect.objectContaining({ serviceLine: 'Palas' }));
+      expect(mocks.repo.createProject.mock.calls[0][0]).not.toHaveProperty('code');
       expect(where()).toBe(`/operaciones/proyectos/${PID}/editar?paso=danos`);
       expect(localStorage.getItem('vnd-draft:project-wizard')).toBeNull();
       expect(mocks.repo.getProjectDraft).toHaveBeenCalledWith(PID);
@@ -1061,7 +1311,7 @@ describe('ProjectWizardPage', () => {
     });
 
     it('alta: error al crear muestra la alerta, conserva el borrador y «Reintentar» crea una sola vez y sigue al paso 5', async () => {
-      mocks.repo.createProject.mockRejectedValueOnce(new Error('permission denied')).mockResolvedValueOnce(PID);
+      mocks.repo.createProject.mockRejectedValueOnce(new Error('permission denied')).mockResolvedValueOnce({ id: PID, code: 'PE-0170-26' });
       renderAt('/operaciones/proyectos/nuevo');
       await fillAll();
       fireEvent.click(screen.getByRole('button', { name: 'Guardar y seguir con daños' }));
@@ -1085,13 +1335,13 @@ describe('ProjectWizardPage', () => {
       fireEvent.click(btn);
       fireEvent.click(btn);
       await waitFor(() => expect(mocks.repo.createProject).toHaveBeenCalledTimes(1));
-      await act(async () => resolve(PID));
+      await act(async () => resolve({ id: PID, code: 'PE-0170-26' }));
       expect(await damagesStep()).toBeInTheDocument();
       expect(mocks.repo.createProject).toHaveBeenCalledTimes(1);
     });
 
     it('alta: «Enviar a planeación» (secundario) sigue creando y yendo al detalle', async () => {
-      mocks.repo.createProject.mockResolvedValue(PID);
+      mocks.repo.createProject.mockResolvedValue({ id: PID, code: 'PE-0170-26' });
       renderAt('/operaciones/proyectos/nuevo');
       await fillAll();
       fireEvent.click(screen.getByRole('button', { name: 'Enviar a planeación' }));
@@ -1276,7 +1526,7 @@ describe('ProjectWizardPage', () => {
       const { status: _s, code: _c, ...base } = SAVED;
       localStorage.setItem(
         EDIT_KEY,
-        JSON.stringify({ version: 2, value: { ...base, endDate: '2027-03-01', step: 'damages' }, savedAt: new Date().toISOString(), fingerprint: draftFingerprint(base) }),
+        JSON.stringify({ version: 3, value: { ...base, endDate: '2027-03-01', step: 'damages' }, savedAt: new Date().toISOString(), fingerprint: draftFingerprint(base) }),
       );
       renderAt(`/operaciones/proyectos/${PID}/editar?paso=danos`);
       expect(await screen.findByLabelText('Supervisor')).toBeInTheDocument();

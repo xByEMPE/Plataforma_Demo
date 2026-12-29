@@ -295,6 +295,21 @@ describe('equivalencias faltantes', () => {
   });
 });
 
+describe('aerogeneradores del proyecto', () => {
+  it('un hallazgo de un aerogenerador fuera del proyecto pide elegir uno del proyecto y no se importa hasta entonces', async () => {
+    const OUT = finding('f9', { inspectionTurbine: { id: 'i9', name: '09', windTurbineId: 'fuera', bladeLengthM: 45 } });
+    mocks.repo.listFindings.mockResolvedValue([OUT]);
+    renderDialog();
+    const label = 'Erosión leve · 09 pala A · LE · Cat 2';
+    fireEvent.click(await screen.findByRole('checkbox', { name: `Importar hallazgo ${label}` }));
+    expect(importBtn()).toBeDisabled();
+    const select = screen.getByLabelText(`Aerogenerador del hallazgo ${label}`);
+    expect(within(select).getAllByRole('option').map((o) => o.textContent)).toEqual(['Aerogenerador…', 'WTG 01', 'WTG 02']);
+    fireEvent.change(select, { target: { value: 't2' } });
+    expect(importBtn()).toBeEnabled();
+  });
+});
+
 describe('importar', () => {
   const selectAndResolve = async () => {
     renderDialog();

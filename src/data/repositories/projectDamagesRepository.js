@@ -154,10 +154,13 @@ export const getProjectDamagesRepository = () => ({
   async getCatalogs(projectId) {
     const [backoffice] = unwrap(await supabase.from('projects_backoffice').select('wind_farm_id').eq('id', projectId)) ?? [];
     const farmId = backoffice?.wind_farm_id ?? null;
-    const [turbines, teams, links, locations, families, types, aliases] = await Promise.all([
+    const [parkTurbines, projectRows, teams, links, locations, families, types, aliases] = await Promise.all([
       farmId
         ? fetchAll((from, to) => supabase.from('wind_turbines').select('id, name').eq('farm_id', farmId).order('name').range(from, to))
         : Promise.resolve([]),
+      // Aerogeneradores elegidos en el paso 3 del asistente (ops_10: los daños solo pueden ser de estos).
+      fetchAll((from, to) => supabase.from('project_turbines').select('turbine_id, turbine:wind_turbines(id, name)')
+        .eq('project_id', projectId).order('turbine_id').range(from, to)),
       fetchAll((from, to) => supabase.from('project_teams').select('id, name, sort_order').eq('project_id', projectId).eq('is_active', true)
         .order('sort_order').order('name').range(from, to)),
       fetchAll((from, to) => supabase.from('project_team_turbines').select('team_id, turbine_id').eq('project_id', projectId).order('turbine_id').range(from, to)),
@@ -167,9 +170,14 @@ export const getProjectDamagesRepository = () => ({
       fetchAll((from, to) => supabase.from('repair_damage_type_aliases').select('alias, damage_type_id').order('alias').range(from, to)),
     ]);
     const natural = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+    // Sin aerogeneradores en el proyecto (proyectos viejos) se ofrecen los del parque, como antes.
+    const chosen = projectRows.filter((r) => r.turbine?.id).map((r) => ({ id: r.turbine.id, name: r.turbine.name }));
+    const fromProject = chosen.length > 0;
+    const turbines = fromProject ? chosen : parkTurbines;
     return {
       parkId: farmId, // parque del proyecto: lo usa la importación para listar sus inspecciones
       turbines: turbines.map((t) => ({ id: t.id, name: t.name })).sort(natural),
+      turbinesSource: fromProject ? 'proyecto' : 'parque',
       teams: teams.map((t) => ({
         id: t.id,
         name: t.name,

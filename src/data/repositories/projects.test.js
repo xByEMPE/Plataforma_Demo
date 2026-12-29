@@ -256,7 +256,29 @@ describe('getProject', () => {
       code: 'PE-162-26', parkLocation: 'San Fernando, Tamaulipas', model: 'Vestas V136', actualStartDate: '2026-10-27',
       team: { supervisor: { name: 'Ricardo Méndez' }, planner: null, coordinator: { name: 'Marco Torres' } },
     });
-    expect(p.technicians).toEqual([{ id: 'c1', name: 'Daniel Cruz' }]);
+    expect(p.technicians).toEqual([{ id: 'c1', name: 'Daniel Cruz', team: null }]);
+  });
+
+  it('el detalle pide el equipo de cada técnico y lo mapea (inactivo o ausente → null)', async () => {
+    const t = (id, team, is_active = true) => ({ is_active, team, collaborator: { id, full_name: id } });
+    state.responses.projects_backoffice = {
+      data: row({
+        technicians: [
+          t('a', { id: 'e1', name: 'Equipo 1', sort_order: 1, is_active: true }),
+          t('b', { id: 'e2', name: 'Equipo viejo', sort_order: 2, is_active: false }),
+          t('c', null),
+          t('d', { id: 'e1', name: 'Equipo 1', sort_order: 1, is_active: true }, false),
+        ],
+      }),
+      error: null,
+    };
+    const p = await repo.getProject('11111111-1111-4111-8111-111111111111');
+    expect(opsOf(callsOf('projects_backoffice')[0], 'select')[0][1]).toMatch(/project_teams\(id, name, sort_order, is_active\)/);
+    expect(p.technicians).toEqual([
+      { id: 'a', name: 'a', team: { id: 'e1', name: 'Equipo 1', sortOrder: 1 } },
+      { id: 'b', name: 'b', team: null },
+      { id: 'c', name: 'c', team: null },
+    ]);
   });
 
   it('el detalle pide service_line: un proyecto de palas sin servicio legible (cliente) sale como Palas', async () => {
@@ -328,7 +350,7 @@ describe('catálogos del asistente', () => {
       error: null,
     };
     expect(await repo.listParks()).toEqual([
-      { id: 'f1', name: 'P.E. Sierra Norte', location: 'San Fernando, Tamaulipas', turbineCount: 32, model: 'Vestas V136', clientId: 'cl1', clientName: 'Eólica del Golfo', lat: null, lon: null },
+      { id: 'f1', name: 'P.E. Sierra Norte', location: 'San Fernando, Tamaulipas', state: 'Tamaulipas', turbineCount: 32, model: 'Vestas V136', clientId: 'cl1', clientName: 'Eólica del Golfo', lat: null, lon: null },
     ]);
   });
 
@@ -486,14 +508,15 @@ describe('createProject', () => {
     technicianIds: ['t1', 't2'],
   };
 
-  it('inserta el proyecto en Planeación y sus técnicos; devuelve el id', async () => {
-    state.responses.projects_backoffice = { data: { id: 'new-id' }, error: null };
+  it('inserta el proyecto en Planeación (sin código: lo asigna la base) y sus técnicos; devuelve id y código', async () => {
+    state.responses.projects_backoffice = { data: { id: 'new-id', code: 'PE-0171-26' }, error: null };
     state.responses.project_technicians = { data: null, error: null };
-    const id = await repo.createProject(draft);
-    expect(id).toBe('new-id');
+    expect(await repo.createProject(draft)).toEqual({ id: 'new-id', code: 'PE-0171-26' });
     const insert = opsOf(callsOf('projects_backoffice')[0], 'insert')[0][1];
+    expect(insert).not.toHaveProperty('code');
+    expect(opsOf(callsOf('projects_backoffice')[0], 'select')[0][1]).toBe('id, code');
     expect(insert).toMatchObject({
-      code: 'PE-0163-26', status: 'planificacion', workflow_state: 'EN_PLANEACION', client_id: 'cl1', wind_farm_id: 'f1',
+      status: 'planificacion', workflow_state: 'EN_PLANEACION', client_id: 'cl1', wind_farm_id: 'f1',
       service_id: 's1', supervisor_id: 'sup', planner_id: 'pl', coordinator_id: null, turbines_planned: '12',
     });
     const techs = opsOf(callsOf('project_technicians')[0], 'insert')[0][1];
@@ -552,6 +575,8 @@ describe('isProjectLocked', () => {
 
 describe('getProjectDraft', () => {
   const ID = '11111111-1111-4111-8111-111111111111';
+  // Sin aerogeneradores bloqueados (project_locked_turbines vacía) salvo que la prueba diga otra cosa.
+  beforeEach(() => state.rpc.mockResolvedValue({ data: [], error: null }));
 
   it('id no UUID → null sin consultar', async () => {
     expect(await repo.getProjectDraft('no-uuid')).toBeNull();
@@ -579,7 +604,8 @@ describe('getProjectDraft', () => {
     };
     state.responses.project_teams = { data: [{ id: 'team-1', name: 'Equipo A' }, { id: 'team-9', name: 'Equipo B' }], error: null };
     expect(await repo.getProjectDraft(ID)).toEqual({
-      step: 'service', serviceId: 's1', parkId: 'f1', startDate: '2026-12-01', endDate: '2027-01-15', turbines: '12',
+      step: 'service', serviceId: 's1', parkId: 'f1', startDate: '2026-12-01', endDate: '2027-01-15',
+      turbineIds: [], dailyWorkMinutes: 576, workWeekdays: [1, 2, 3, 4, 5], fieldApp: false, lockedTurbineIds: [],
       supervisorId: 'sup', plannerId: 'pl', coordinatorId: '', technicianIds: ['t1', 't3'], technicianTeams: { t1: 'team-1', t3: null },
       teams: [{ key: 'team-1', id: 'team-1', name: 'Equipo A', damageCount: 0, turbineIds: [] }, { key: 'team-9', id: 'team-9', name: 'Equipo B', damageCount: 0, turbineIds: [] }],
       status: 'programado', code: 'PE-0163-26',
@@ -641,13 +667,15 @@ describe('getProjectDraft', () => {
       data: { id: ID, code: 'PE-0001-21', status: 'programado', turbines_planned: 'WTG 03, 07 y 12', turbines_planned_norm: null, turbines_involved: 3 },
       error: null,
     };
-    expect(await repo.getProjectDraft(ID)).toMatchObject({ turbines: '3', turbinesPlanned: 'WTG 03, 07 y 12' });
+    const out = await repo.getProjectDraft(ID);
+    expect(out).toMatchObject({ turbinesPlanned: 'WTG 03, 07 y 12' });
+    expect(out).not.toHaveProperty('turbines');
   });
 
   it('campos nulos quedan vacíos (no "null")', async () => {
     state.responses.projects_backoffice = { data: { id: ID, code: null, status: 'planificacion', technicians: null }, error: null };
     expect(await repo.getProjectDraft(ID)).toMatchObject({
-      serviceId: '', parkId: '', startDate: '', turbines: '', technicianIds: [], technicianTeams: {}, teams: [], code: '—', name: '', clientId: '',
+      serviceId: '', parkId: '', startDate: '', turbineIds: [], dailyWorkMinutes: 576, workWeekdays: [1, 2, 3, 4, 5], fieldApp: false, technicianIds: [], technicianTeams: {}, teams: [], code: '—', name: '', clientId: '',
       turbinesPlanned: '', returnReason: null, workflowState: null,
     });
   });
@@ -1153,5 +1181,182 @@ describe('updateProject', () => {
     state.responses.project_technicians = (call) =>
       opsOf(call, 'insert').length ? { data: null, error: { message: 'violates foreign key' } } : { data: [], error: null };
     await expect(repo.updateProject(ID, draft)).rejects.toThrow(/foreign key/);
+  });
+});
+
+describe('lo que pide la app: aerogeneradores del proyecto, jornada, zona horaria y field_app', () => {
+  const ID = '11111111-1111-4111-8111-111111111111';
+  const base = {
+    name: 'X', clientId: 'cl1', windFarmId: 'f1', serviceId: 's1', supervisorId: 'sup', plannerId: 'pl', coordinatorId: null,
+    startDate: '2026-12-01', endDate: '2027-01-15', technicianIds: [],
+  };
+  const app = {
+    dailyWorkMinutes: 576, workWeekdays: [1, 2, 3, 4, 5, 6], workDaysPerWeek: 6, workHoursPerWeek: 57.6, timeZone: 'America/Cancun', fieldApp: 'NUEVA',
+  };
+  const writes = (table) => callsOf(table).filter((c) => opsOf(c, 'insert').length || opsOf(c, 'delete').length || opsOf(c, 'update').length);
+  const at = (c) => state.calls.indexOf(c);
+
+  it('createProject guarda jornada, totales, zona horaria y field_app en sus columnas', async () => {
+    state.responses.projects_backoffice = { data: { id: 'new-id', code: 'PE-0001-26' }, error: null };
+    await repo.createProject({ ...base, ...app });
+    expect(opsOf(callsOf('projects_backoffice')[0], 'insert')[0][1]).toMatchObject({
+      daily_work_minutes: 576, work_weekdays: [1, 2, 3, 4, 5, 6], work_days_per_week: 6, work_hours_per_week: 57.6,
+      time_zone: 'America/Cancun', field_app: 'NUEVA',
+    });
+    state.calls.length = 0;
+    await repo.createProject({ ...base, ...app, fieldApp: null });
+    expect(opsOf(callsOf('projects_backoffice')[0], 'insert')[0][1].field_app).toBeNull();
+  });
+
+  it('createProject inserta project_turbines (sin leer) antes de los equipos, su reparto y los técnicos', async () => {
+    state.responses.projects_backoffice = { data: { id: 'new-id', code: 'PE-0001-26' }, error: null };
+    let n = 0;
+    state.responses.project_teams = (call) => (opsOf(call, 'insert').length ? { data: { id: `team-${++n}` }, error: null } : { data: [], error: null });
+    await repo.createProject({
+      ...base, technicianIds: ['t1'], technicianTeams: { t1: 'new-1' }, turbineIds: ['w1', 'w2'],
+      teams: [{ key: 'new-1', name: 'A', turbineIds: ['w1'] }],
+    });
+    const pt = callsOf('project_turbines');
+    expect(pt).toHaveLength(1);
+    expect(opsOf(pt[0], 'insert')[0][1]).toEqual([{ project_id: 'new-id', turbine_id: 'w1' }, { project_id: 'new-id', turbine_id: 'w2' }]);
+    expect(at(pt[0])).toBeLessThan(at(callsOf('project_teams')[0]));
+    expect(at(pt[0])).toBeLessThan(at(writes('project_team_turbines')[0]));
+    expect(at(pt[0])).toBeLessThan(at(callsOf('project_technicians')[0]));
+  });
+
+  it('createProject sin turbineIds no toca project_turbines; si fallan, borra el proyecto', async () => {
+    state.responses.projects_backoffice = { data: { id: 'new-id', code: 'PE-0001-26' }, error: null };
+    await repo.createProject(base);
+    expect(callsOf('project_turbines')).toHaveLength(0);
+    state.calls.length = 0;
+    state.responses.projects_backoffice = (call) =>
+      opsOf(call, 'delete').length ? { data: [{ id: 'new-id' }], error: null } : { data: { id: 'new-id', code: 'PE-0001-26' }, error: null };
+    state.responses.project_turbines = { data: null, error: { message: 'El aerogenerador no es del parque del proyecto' } };
+    await expect(repo.createProject({ ...base, turbineIds: ['w9'] })).rejects.toThrow('El aerogenerador no es del parque del proyecto');
+    expect(callsOf('projects_backoffice').filter((c) => opsOf(c, 'delete').length)).toHaveLength(1);
+  });
+
+  describe('updateProject', () => {
+    const setup = (current = [{ turbine_id: 'w1' }, { turbine_id: 'w2' }]) => {
+      state.responses.projects_backoffice = (call) =>
+        opsOf(call, 'update').length ? { data: [{ id: ID }], error: null } : { data: { id: ID, status: 'programado' }, error: null };
+      state.responses.project_technicians = { data: [], error: null };
+      state.responses.project_teams = { data: [], error: null };
+      state.responses.project_turbines = (call) =>
+        opsOf(call, 'insert').length || opsOf(call, 'delete').length ? { data: null, error: null } : { data: current, error: null };
+    };
+
+    it('orden: quitar (primera escritura, una sentencia) → proyecto → agregar → equipos → reparto → técnicos', async () => {
+      setup();
+      state.responses.project_teams = (call) => (opsOf(call, 'insert').length ? { data: { id: 'team-1' }, error: null } : { data: [], error: null });
+      await repo.updateProject(ID, {
+        ...base, ...app, turbineIds: ['w2', 'w3'], technicianIds: ['t1'], technicianTeams: { t1: 'new-1' },
+        teams: [{ key: 'new-1', name: 'A', turbineIds: ['w3'] }],
+      });
+      const [del, ins] = writes('project_turbines');
+      expect(writes('project_turbines')).toHaveLength(2);
+      expect(opsOf(del, 'delete')).toHaveLength(1);
+      expect(opsOf(del, 'eq')).toContainEqual(['eq', 'project_id', ID]);
+      expect(opsOf(del, 'in')).toContainEqual(['in', 'turbine_id', ['w1']]);
+      expect(opsOf(ins, 'insert')[0][1]).toEqual([{ project_id: ID, turbine_id: 'w3' }]);
+      const update = callsOf('projects_backoffice').find((c) => opsOf(c, 'update').length);
+      expect(opsOf(update, 'update')[0][1]).toMatchObject({ work_weekdays: [1, 2, 3, 4, 5, 6], time_zone: 'America/Cancun', field_app: 'NUEVA' });
+      const allWrites = state.calls.filter((c) => ['insert', 'update', 'delete'].some((op) => opsOf(c, op).length));
+      expect(allWrites[0]).toBe(del);
+      expect(at(del)).toBeLessThan(at(update));
+      expect(at(update)).toBeLessThan(at(ins));
+      expect(at(ins)).toBeLessThan(at(writes('project_teams')[0]));
+      expect(at(writes('project_teams')[0])).toBeLessThan(at(writes('project_team_turbines')[0]));
+      expect(at(writes('project_team_turbines')[0])).toBeLessThan(at(writes('project_technicians')[0]));
+    });
+
+    it('sin diferencias no escribe en project_turbines; sin turbineIds ni lo lee', async () => {
+      setup();
+      await repo.updateProject(ID, { ...base, turbineIds: ['w1', 'w2'] });
+      expect(writes('project_turbines')).toHaveLength(0);
+      state.calls.length = 0;
+      await repo.updateProject(ID, base);
+      expect(callsOf('project_turbines')).toHaveLength(0);
+    });
+
+    it('quitar uno con daños o capturas: la base lo rechaza, su mensaje llega tal cual y no se escribió nada más', async () => {
+      setup();
+      state.responses.project_turbines = (call) =>
+        opsOf(call, 'delete').length
+          ? { data: null, error: { code: 'P0001', message: 'No se puede quitar: tiene daños o capturas' } }
+          : { data: [{ turbine_id: 'w1' }, { turbine_id: 'w2' }], error: null };
+      // Cambio de parque: se quitarían los del parque viejo y se agregarían los del nuevo.
+      await expect(
+        repo.updateProject(ID, {
+          ...base, windFarmId: 'f2', turbineIds: ['v1'], technicianIds: ['t1'], technicianTeams: { t1: 'new-1' },
+          teams: [{ key: 'new-1', name: 'A', turbineIds: ['v1'] }],
+        }),
+      ).rejects.toThrow('No se puede quitar: tiene daños o capturas');
+      expect(callsOf('projects_backoffice').filter((c) => opsOf(c, 'update').length)).toHaveLength(0);
+      expect(callsOf('project_turbines').filter((c) => opsOf(c, 'insert').length)).toHaveLength(0);
+      const otherWrites = state.calls.filter(
+        (c) => c.table !== 'project_turbines' && ['insert', 'update', 'delete'].some((op) => opsOf(c, op).length),
+      );
+      expect(otherWrites).toEqual([]);
+    });
+  });
+
+  describe('getProjectDraft', () => {
+    beforeEach(() => state.rpc.mockResolvedValue({ data: [], error: null }));
+
+    it('trae los aerogeneradores del proyecto, los bloqueados por daños o capturas (de la base), la jornada y field_app', async () => {
+      state.responses.projects_backoffice = {
+        data: { id: ID, code: 'X', status: 'programado', technicians: [], field_app: 'NUEVA', daily_work_minutes: 480, work_weekdays: [6, 1, 2] },
+        error: null,
+      };
+      state.responses.project_turbines = { data: [{ turbine_id: 'w1' }, { turbine_id: 'w2' }, { turbine_id: 'w3' }], error: null };
+      state.rpc.mockResolvedValue({ data: ['w2'], error: null });
+      expect(await repo.getProjectDraft(ID)).toMatchObject({
+        turbineIds: ['w1', 'w2', 'w3'], lockedTurbineIds: ['w2'], dailyWorkMinutes: 480, workWeekdays: [1, 2, 6], fieldApp: true,
+      });
+      const select = opsOf(callsOf('projects_backoffice')[0], 'select')[0][1];
+      ['field_app', 'daily_work_minutes', 'work_weekdays'].forEach((col) => expect(select).toContain(col));
+      expect(opsOf(callsOf('project_turbines')[0], 'eq')).toEqual([['eq', 'project_id', ID]]);
+      expect(state.rpc).toHaveBeenCalledWith('project_locked_turbines', { p_project: ID });
+      expect(callsOf('repair_damages')).toHaveLength(0);
+    });
+
+    it('proyecto viejo sin aerogeneradores del proyecto: los que tienen daños o capturas vienen elegidos y bloqueados', async () => {
+      state.responses.projects_backoffice = { data: { id: ID, code: 'X', status: 'programado', technicians: [], field_app: null }, error: null };
+      state.rpc.mockResolvedValue({ data: ['w4', 'w7'], error: null });
+      expect(await repo.getProjectDraft(ID)).toMatchObject({ turbineIds: ['w4', 'w7'], lockedTurbineIds: ['w4', 'w7'] });
+    });
+
+    it('bloqueados fuera de project_turbines se suman a los del proyecto, sin repetir', async () => {
+      state.responses.projects_backoffice = { data: { id: ID, code: 'X', status: 'programado', technicians: [] }, error: null };
+      state.responses.project_turbines = { data: [{ turbine_id: 'w1' }, { turbine_id: 'w2' }], error: null };
+      state.rpc.mockResolvedValue({ data: ['w2', 'w5'], error: null });
+      expect(await repo.getProjectDraft(ID)).toMatchObject({ turbineIds: ['w1', 'w2', 'w5'], lockedTurbineIds: ['w2', 'w5'] });
+    });
+
+    it('sin aerogeneradores ni bloqueados: nada elegido; sin jornada usa 576 de lunes a viernes; field_app nulo = apagada', async () => {
+      state.responses.projects_backoffice = { data: { id: ID, code: 'X', status: 'programado', technicians: [], field_app: null }, error: null };
+      expect(await repo.getProjectDraft(ID)).toMatchObject({
+        turbineIds: [], lockedTurbineIds: [], dailyWorkMinutes: 576, workWeekdays: [1, 2, 3, 4, 5], fieldApp: false,
+      });
+      expect(callsOf('repair_damages')).toHaveLength(0);
+    });
+
+    it('si la base no tiene project_locked_turbines, bloquea los daños no quitados de todo el proyecto (paginado)', async () => {
+      state.responses.projects_backoffice = { data: { id: ID, code: 'X', status: 'programado', technicians: [] }, error: null };
+      state.rpc.mockResolvedValue({ data: null, error: { code: 'PGRST202', message: 'Could not find the function' } });
+      state.responses.repair_damages = { data: [{ turbine_id: 'w2' }, { turbine_id: 'w2' }, { turbine_id: null }], error: null };
+      expect(await repo.getProjectDraft(ID)).toMatchObject({ turbineIds: ['w2'], lockedTurbineIds: ['w2'] });
+      const damages = callsOf('repair_damages')[0];
+      expect(opsOf(damages, 'eq')).toEqual([['eq', 'project_id', ID], ['eq', 'is_archived', false]]);
+      expect(opsOf(damages, 'in')).toEqual([]);
+      expect(opsOf(damages, 'range')[0]).toEqual(['range', 0, 999]);
+    });
+
+    it('otro error de project_locked_turbines se propaga con su mensaje', async () => {
+      state.responses.projects_backoffice = { data: { id: ID, code: 'X', status: 'programado', technicians: [] }, error: null };
+      state.rpc.mockResolvedValue({ data: null, error: { code: '42501', message: 'Sin permiso para ver este proyecto' } });
+      await expect(repo.getProjectDraft(ID)).rejects.toThrow('Sin permiso para ver este proyecto');
+    });
   });
 });

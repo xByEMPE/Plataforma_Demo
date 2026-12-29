@@ -20,9 +20,10 @@ const SELECT = `${INPUT} min-w-[10rem]`;
  * en lote) y «Quitar». Escribe solo quien `getPermissions` marca con `canManage`; el resto la ve en solo lectura
  * (`canRead`; la página oculta la pestaña sin él y, si aun así se monta, muestra un error en vez de la lista vacía).
  * `toolbar` es el área donde las tareas de captura e importación añaden sus botones (solo con `canManage`).
+ * `readOnly` (el detalle del proyecto, salvo el coordinador de palas) oculta toda escritura aunque `canManage` sea true.
  * `onCountChange(n)` (opcional) recibe cuántos daños tiene el proyecto tras cada carga (sin contar los filtros).
  */
-const ProjectDamagesTab = ({ project, toolbar = null, onCountChange }) => {
+const ProjectDamagesTab = ({ project, toolbar = null, onCountChange, readOnly = false }) => {
   useTranslation();
   const projectId = project.id;
   // En una ref para que un callback nuevo en cada render del padre no vuelva a cargar la lista.
@@ -72,7 +73,8 @@ const ProjectDamagesTab = ({ project, toolbar = null, onCountChange }) => {
     load().then(() => setState({ status: 'ready', error: '' })).catch((e) => setState({ status: 'error', error: e?.message || '' }));
   };
 
-  const { canManage, damages, teams, photos, catalogs } = data;
+  const { damages, teams, photos, catalogs } = data;
+  const canManage = data.canManage && !readOnly;
 
   const changeTeamFilter = (value) => {
     setTeamFilter(value);
@@ -152,6 +154,10 @@ const ProjectDamagesTab = ({ project, toolbar = null, onCountChange }) => {
           ) : null}
           {canManage ? toolbar : null}
         </div>
+
+        {readOnly && data.canManage ? (
+          <p className="text-sm text-ink-muted">{tx('Los daños se capturan en el paso 5 del asistente (Editar).')}</p>
+        ) : null}
 
         {canManage && selected.size > 0 ? (
           <div className="flex flex-wrap items-center gap-3 rounded-lg border border-line-subtle bg-surface-card p-3">

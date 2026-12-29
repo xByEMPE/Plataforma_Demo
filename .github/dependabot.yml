@@ -5,6 +5,8 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    # React 19 requiere migrar juntos react, react-dom y las librerias que solo admiten React 18.
+    ignore:
     # Vite: @vitejs/plugin-react 4 solo admite hasta Vite 7; hay que subirlos juntos.
     # React 19 requiere migrar juntos react, react-dom y las librerias que solo admiten React 18.
     ignore:

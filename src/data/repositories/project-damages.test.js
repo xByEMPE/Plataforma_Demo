@@ -209,6 +209,30 @@ describe('getCatalogs', () => {
   });
 });
 
+describe('getCatalogs: aerogeneradores del proyecto', () => {
+  it('con aerogeneradores en project_turbines ofrece solo esos, con su nombre y orden natural', async () => {
+    state.responses.projects_backoffice = ok([{ wind_farm_id: 'farm' }]);
+    state.responses.wind_turbines = ok([{ id: 'w1', name: 'WTG 1' }, { id: 'w2', name: 'WTG 2' }, { id: 'w10', name: 'WTG 10' }]);
+    state.responses.project_turbines = ok([
+      { turbine_id: 'w10', turbine: { id: 'w10', name: 'WTG 10' } },
+      { turbine_id: 'w2', turbine: { id: 'w2', name: 'WTG 2' } },
+    ]);
+    const c = await repo.getCatalogs('p1');
+    expect(c.turbines).toEqual([{ id: 'w2', name: 'WTG 2' }, { id: 'w10', name: 'WTG 10' }]);
+    expect(c.turbinesSource).toBe('proyecto');
+    expect(state.calls.find((x) => x.table === 'project_turbines').ops).toContainEqual(['eq', 'project_id', 'p1']);
+  });
+
+  it('sin ninguno en project_turbines (proyecto viejo) ofrece los del parque', async () => {
+    state.responses.projects_backoffice = ok([{ wind_farm_id: 'farm' }]);
+    state.responses.wind_turbines = ok([{ id: 'w2', name: 'WTG 2' }, { id: 'w1', name: 'WTG 1' }]);
+    state.responses.project_turbines = ok([]);
+    const c = await repo.getCatalogs('p1');
+    expect(c.turbines.map((t) => t.id)).toEqual(['w1', 'w2']);
+    expect(c.turbinesSource).toBe('parque');
+  });
+});
+
 describe('listFindings', () => {
   it('marca los ya importados y arma la forma del hallazgo', async () => {
     state.responses.findings = ok([{

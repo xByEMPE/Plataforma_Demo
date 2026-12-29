@@ -2,6 +2,8 @@ import { supabase } from '@/lib/supabase';
 import {
   DB_LINE, GROUP_STATUSES, PALAS_CATEGORY, escapeSearch, isLegacyCode, isProjectLocked, lifecycleOf, projectLine, serviceLine,
 } from './projectLifecycle';
+// Jornada de un proyecto que aún no la tiene (la misma inicial del asistente) y el valor de field_app encendida.
+import { DEFAULT_DAILY_MINUTES, DEFAULT_WEEKDAYS, FIELD_APP_ON } from './projectWorkday';
 
 // Repositorio de Proyectos sobre `projects_backoffice` (en Docker: el gateway local, no la nube).
 // Las pantallas solo conocen estas funciones; cambiar de fuente no las toca.
@@ -30,12 +32,13 @@ const DETAIL_SELECT = `
   supervisor:collaborators!projects_backoffice_supervisor_id_fkey(${PERSON}),
   planner:collaborators!projects_backoffice_planner_id_fkey(${PERSON}),
   coordinator:collaborators!projects_backoffice_coordinator_id_fkey(${PERSON}),
-  technicians:project_technicians(is_active, collaborator:collaborators(${PERSON}))`;
+  technicians:project_technicians(is_active, team:project_teams(id, name, sort_order, is_active), collaborator:collaborators(${PERSON}))`;
 // Proyecto como borrador del asistente (modo edición): ids, más el nombre, el cliente y el texto de WTG guardados
 // (se conservan al guardar si no cambia lo que los origina).
 const DRAFT_SELECT = `
   id, code, name, client_id, status, service_id, wind_farm_id, start_date, end_date, turbines_planned, turbines_planned_norm,
   turbines_involved, supervisor_id, planner_id, coordinator_id, workflow_state, return_reason,
+  field_app, daily_work_minutes, work_weekdays,
   technicians:project_technicians(collaborator_id, is_active, team_id)`;
 const NOT_FOUND = 'No encontramos este proyecto.';
 
@@ -85,6 +88,13 @@ const editableColumns = (draft) => ({
   end_date: draft.endDate ?? null,
   // La base guarda los WTG planeados como texto (`turbines_planned`) y un trigger calcula `turbines_planned_norm`.
   ...(draft.turbines !== undefined && { turbines_planned: draft.turbines != null ? String(draft.turbines) : null }),
+  // Lo que pide la app de campo: jornada (con sus totales por semana), zona horaria y la casilla de la app.
+  ...(draft.dailyWorkMinutes !== undefined && { daily_work_minutes: draft.dailyWorkMinutes }),
+  ...(draft.workWeekdays !== undefined && { work_weekdays: draft.workWeekdays }),
+  ...(draft.workDaysPerWeek !== undefined && { work_days_per_week: draft.workDaysPerWeek }),
+  ...(draft.workHoursPerWeek !== undefined && { work_hours_per_week: draft.workHoursPerWeek }),
+  ...(draft.timeZone !== undefined && { time_zone: draft.timeZone }),
+  ...(draft.fieldApp !== undefined && { field_app: draft.fieldApp }),
 });
 
 const failOn = ({ error }, fallback) => {
@@ -170,6 +180,64 @@ const damagesByTeam = async (teamIds) => {
     (data ?? []).forEach((d) => counts.set(d.team_id, (counts.get(d.team_id) ?? 0) + 1));
     if ((data ?? []).length < PAGE) return counts;
   }
+};
+
+/**
+ * Aerogeneradores del parque del proyecto con daños no quitados o capturas de campo, estén o no en `project_turbines`
+ * (RPC project_locked_turbines, ops_11: las mismas tablas que revisa la base al quitar uno). La pantalla los muestra
+ * elegidos y sin poder quitarlos. En bases sin ops_11, solo los daños no quitados del proyecto (paginada de 1000 en 1000).
+ * Solo es informativa: la base rechaza quitar uno con daños o capturas, o dejarlos fuera del proyecto.
+ */
+const lockedTurbinesOf = async (projectId) => {
+  const rpc = await supabase.rpc('project_locked_turbines', { p_project: projectId });
+  if (!rpc.error) return new Set((rpc.data ?? []).filter(Boolean));
+  if (!MISSING_FUNCTION.includes(rpc.error.code)) throw new Error(rpc.error.message || 'Error al consultar la base de datos');
+  const locked = new Set();
+  for (let from = 0; ; from += PAGE) {
+    const { data } = unwrap(
+      await supabase
+        .from('repair_damages')
+        .select('turbine_id')
+        .eq('project_id', projectId)
+        .eq('is_archived', false)
+        .order('id')
+        .range(from, from + PAGE - 1),
+    );
+    (data ?? []).forEach((d) => d.turbine_id && locked.add(d.turbine_id));
+    if ((data ?? []).length < PAGE) return locked;
+  }
+};
+
+const PROJECT_TURBINES_MSG = 'No se pudo guardar los aerogeneradores del proyecto';
+
+/**
+ * Diferencia entre `project_turbines` y `turbineIds`, sin escribir: { added, removed }. `current` = filas ya leídas
+ * ([] en el alta: no hace falta leer).
+ */
+const planProjectTurbines = async (projectId, turbineIds, current = null) => {
+  const rows = current ?? unwrap(await supabase.from('project_turbines').select('turbine_id').eq('project_id', projectId)).data ?? [];
+  const have = new Set(rows.map((r) => r.turbine_id));
+  const want = new Set(turbineIds);
+  return { added: [...want].filter((id) => !have.has(id)), removed: [...have].filter((id) => !want.has(id)) };
+};
+
+/**
+ * Quita de `project_turbines` los aerogeneradores `removed` en UNA sentencia (la base borra también su reparto del
+ * paso 4). Si uno tiene daños o capturas la base rechaza toda la sentencia con «No se puede quitar: tiene daños o
+ * capturas» (P0001), que llega tal cual. Al editar va antes que cualquier otra escritura: un rechazo no deja nada a medias.
+ */
+const removeProjectTurbines = async (projectId, removed) => {
+  if (removed.length === 0) return;
+  failOn(await supabase.from('project_turbines').delete().eq('project_id', projectId).in('turbine_id', removed), PROJECT_TURBINES_MSG);
+};
+
+/**
+ * Agrega a `project_turbines` los `added`. Va después de guardar el proyecto (la base exige que sean de su parque, ya el
+ * nuevo si cambió) y antes que los equipos (el reparto del paso 4 solo acepta aerogeneradores del proyecto).
+ */
+const addProjectTurbines = async (projectId, added) => {
+  if (added.length === 0) return;
+  failOn(await supabase.from('project_turbines').insert(added.map((turbineId) => ({ project_id: projectId, turbine_id: turbineId }))), PROJECT_TURBINES_MSG);
 };
 
 /**
@@ -419,8 +487,13 @@ const repository = {
     if (!UUID.test(String(id ?? ''))) return null;
     const { data } = unwrap(await supabase.from('projects_backoffice').select(DETAIL_SELECT).eq('id', id).maybeSingle());
     if (!data) return null;
+    const row = toRow(data);
+    // Equipo de cada técnico activo (null si no tiene o su equipo está inactivo), en el mismo orden que `row.technicians`.
+    const teamOf = (t) => (t?.team?.id && t.team.is_active !== false ? { id: t.team.id, name: t.team.name ?? DASH, sortOrder: t.team.sort_order ?? 0 } : null);
+    const activeRows = (data.technicians ?? []).filter((t) => t?.is_active !== false && t?.collaborator?.id);
     return {
-      ...toRow(data),
+      ...row,
+      technicians: row.technicians.map((t, i) => ({ ...t, team: teamOf(activeRows[i]) })),
       status: data.status ?? null,
       parkLocation: joinPlace(data.farm?.city, data.farm?.state),
       model: data.farm?.wtg_model ?? DASH,
@@ -483,7 +556,7 @@ const repository = {
     return (data ?? []).map((r) => r.code).filter(Boolean);
   },
 
-  /** Parques con su cliente y modelo, para el paso 2 del asistente. */
+  /** Parques con su cliente, modelo y estado (el estado fija la zona horaria del proyecto), para el paso 2 del asistente. */
   async listParks() {
     const { data } = unwrap(
       await supabase
@@ -495,6 +568,7 @@ const repository = {
       id: f.id,
       name: f.name,
       location: joinPlace(f.city, f.state),
+      state: f.state ?? null,
       turbineCount: f.turbine_count ?? null,
       model: f.wtg_model ?? DASH,
       lat: f.lat ?? null,
@@ -539,23 +613,25 @@ const repository = {
   },
 
   /**
-   * Crea el proyecto en Planeación con sus técnicos. Si fallan los técnicos, borra el proyecto recién creado
-   * para no dejar un proyecto a medias.
-   * @returns {Promise<string>} id del proyecto
+   * Crea el proyecto en Planeación con sus aerogeneradores, equipos y técnicos. El código no se manda: lo asigna la base
+   * al insertar (sin repetidos) y se devuelve. Si falla algo después de crearlo, borra el proyecto recién creado para no
+   * dejar un proyecto a medias.
+   * @returns {Promise<{ id: string, code: string|null }>}
    */
   async createProject(draft) {
     if (Array.isArray(draft.teams)) assertTurbinesNotShared(draft.teams);
     const { data } = unwrap(
       await supabase
         .from('projects_backoffice')
-        .insert({ code: draft.code, ...editableColumns(draft), status: 'planificacion', workflow_state: 'EN_PLANEACION' })
-        .select('id')
+        .insert({ ...editableColumns(draft), status: 'planificacion', workflow_state: 'EN_PLANEACION' })
+        .select('id, code')
         .single(),
     );
     const projectId = data.id;
     const technicianIds = draft.technicianIds ?? [];
     try {
-      // Los equipos van antes que los técnicos: cada técnico se guarda con el id de su equipo.
+      // Orden que pide la base: aerogeneradores del proyecto → equipos → su reparto → técnicos (con el id de su equipo).
+      if (Array.isArray(draft.turbineIds)) await addProjectTurbines(projectId, (await planProjectTurbines(projectId, draft.turbineIds, [])).added);
       const { ids } = Array.isArray(draft.teams) ? await syncTeams(projectId, draft.teams) : { ids: null };
       if (ids) await syncTeamTurbines(projectId, draft.teams, ids, new Set(), []);
       const teamOf = teamsByTechnician(draft.technicianTeams, ids);
@@ -573,7 +649,7 @@ const repository = {
       }
       throw err;
     }
-    return projectId;
+    return { id: projectId, code: data.code ?? null };
   },
 
   /**
@@ -584,7 +660,10 @@ const repository = {
     if (!UUID.test(String(id ?? ''))) return null;
     const { data } = unwrap(await supabase.from('projects_backoffice').select(DRAFT_SELECT).eq('id', id).maybeSingle());
     if (!data) return null;
-    const turbines = data.turbines_planned_norm ?? data.turbines_involved;
+    const { data: projectTurbines } = unwrap(await supabase.from('project_turbines').select('turbine_id').eq('project_id', id));
+    const locked = await lockedTurbinesOf(id);
+    // Los bloqueados van siempre entre los del proyecto: un proyecto viejo sin `project_turbines` los trae elegidos.
+    const turbineIds = [...new Set([...(projectTurbines ?? []).map((r) => r.turbine_id).filter(Boolean), ...locked])];
     const activeTechnicians = (data.technicians ?? []).filter((t) => t?.is_active !== false && t?.collaborator_id);
     const { data: teamRows } = unwrap(
       await supabase.from('project_teams').select('id, name').eq('project_id', id).eq('is_active', true).order('sort_order').order('created_at'),
@@ -602,7 +681,11 @@ const repository = {
       parkId: data.wind_farm_id ?? '',
       startDate: data.start_date ?? '',
       endDate: data.end_date ?? '',
-      turbines: turbines != null ? String(turbines) : '',
+      // Aerogeneradores del proyecto (el # de WTG se calcula de ellos) y la jornada (la inicial si aún no tiene).
+      turbineIds,
+      dailyWorkMinutes: data.daily_work_minutes ?? DEFAULT_DAILY_MINUTES,
+      workWeekdays: Array.isArray(data.work_weekdays) ? [...data.work_weekdays].sort((a, b) => a - b) : [...DEFAULT_WEEKDAYS],
+      fieldApp: data.field_app === FIELD_APP_ON,
       supervisorId: data.supervisor_id ?? '',
       plannerId: data.planner_id ?? '',
       coordinatorId: data.coordinator_id ?? '',
@@ -620,6 +703,9 @@ const repository = {
       // Devuelto por comercial: el asistente muestra el motivo (no forma parte del borrador que se guarda).
       returnReason: data.return_reason ?? null,
       workflowState: data.workflow_state ?? null,
+      // Aerogeneradores con daños no quitados o capturas de campo (todos están en `turbineIds`): el paso 3 los muestra
+      // elegidos y sin poder quitarlos, y el parque no se puede cambiar (no se guarda).
+      lockedTurbineIds: turbineIds.filter((t) => locked.has(t)),
     };
   },
 
@@ -640,6 +726,7 @@ const repository = {
   /**
    * Guarda los cambios del asistente en un proyecto existente. Conserva código, estado y aprobaciones (no se envían).
    * Un proyecto concluido no se edita: se rechaza antes de escribir y el update además exige que siga sin concluir.
+   * Orden: quitar aerogeneradores del proyecto → el proyecto → agregar aerogeneradores → equipos → su reparto → técnicos.
    */
   async updateProject(id, draft) {
     if (!UUID.test(String(id ?? ''))) throw new Error(NOT_FOUND);
@@ -654,6 +741,10 @@ const repository = {
     // Los equipos se revisan antes de escribir nada: quitar uno con daños se rechaza sin dejar el proyecto a medias.
     if (Array.isArray(draft.teams)) assertTurbinesNotShared(draft.teams);
     const teamPlan = Array.isArray(draft.teams) ? await planTeams(id, draft.teams) : null;
+    // Primera escritura: quitar los aerogeneradores que ya no son del proyecto (una sentencia). Si la base lo rechaza
+    // (daños o capturas) no se escribió nada más: ni el proyecto, ni los nuevos, ni equipos, ni técnicos.
+    const turbinePlan = Array.isArray(draft.turbineIds) ? await planProjectTurbines(id, draft.turbineIds) : null;
+    if (turbinePlan) await removeProjectTurbines(id, turbinePlan.removed);
     let update = supabase
       .from('projects_backoffice')
       .update({ ...editableColumns(draft), ...(returned && { return_reason: null }) })
@@ -667,6 +758,8 @@ const repository = {
     const { data: saved } = unwrap(await update.select('id'));
     // Sin filas guardadas: la RLS no lo permitió o el proyecto se concluyó mientras se editaba.
     if (!saved?.length) throw new Error('No se pudo guardar el proyecto: sin permiso o ya está concluido.');
+    // Los nuevos, ya con el parque guardado y antes que los equipos (su reparto solo acepta aerogeneradores del proyecto).
+    if (turbinePlan) await addProjectTurbines(id, turbinePlan.added);
     // También en ejecución: editar cambia técnicos y su equipo sin pasar por el reemplazo de personal.
     const { ids, dropped } = teamPlan ? await applyTeams(teamPlan) : { ids: null, dropped: new Set() };
     if (ids) await syncTeamTurbines(id, draft.teams, ids, dropped);

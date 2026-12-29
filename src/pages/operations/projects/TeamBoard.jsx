@@ -33,9 +33,16 @@ const unassignedNote = (n) =>
  * a la derecha los técnicos (arrastrables). Estar en el proyecto = estar en un equipo:
  * asignar pone al técnico en `technicianIds` y su equipo en `technicianTeams`; quitarlo lo saca de ambos.
  * `damageCounts` (id de equipo → daños, leído de la base) bloquea «Quitar» en esos equipos.
+ * `turbines` son los del parque: «Elegir aerogeneradores» solo ofrece los elegidos para el proyecto (`draft.turbineIds`).
  */
-const TeamBoard = ({ draft, set, people, damageCounts = {}, turbines = [] }) => {
+const TeamBoard = ({ draft, set, people, damageCounts = {}, turbines: parkTurbines = [] }) => {
   useTranslation();
+  // Solo se reparten los aerogeneradores del proyecto (paso 3); sin `turbineIds` en el borrador, todos los del parque.
+  const projectTurbineIds = draft.turbineIds;
+  const turbines = useMemo(
+    () => (Array.isArray(projectTurbineIds) ? parkTurbines.filter((t) => projectTurbineIds.includes(t.id)) : parkTurbines),
+    [parkTurbines, projectTurbineIds],
+  );
   const [announcement, setAnnouncement] = useState({ text: '', n: 0 });
   const addRef = useRef(null);
   const teams = draft.teams ?? [];

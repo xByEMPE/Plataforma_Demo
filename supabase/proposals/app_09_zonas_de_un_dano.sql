@@ -15,7 +15,7 @@
 --   • Una zona con la misma ubicación que el daño se acepta: rechazarla podría dejar capturas sin poder enviarse.
 --
 -- Diseño: docs/superpowers/specs/2026-12-28-danos-en-varias-zonas-design.md
--- Pruebas: docker/local-db/tests/92_app_09_zonas_de_un_dano.sql
+-- Pruebas: docker/local-db/tests/98_app_09_zonas_de_un_dano.sql
 
 BEGIN;
 

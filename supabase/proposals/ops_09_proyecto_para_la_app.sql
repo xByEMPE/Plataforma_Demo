@@ -188,8 +188,8 @@ END $$;
 
 CREATE UNIQUE INDEX IF NOT EXISTS projects_backoffice_code_key ON public.projects_backoffice (code);
 
--- 1c) Asignación al insertar. SECURITY INVOKER a propósito: mira current_user (dentro de SECURITY DEFINER sería siempre
---     postgres); lo que necesita ver de todos los proyectos lo hacen next_project_code y project_code_on_insert.
+-- 1c) Asignación al insertar. project_code_on_insert (SECURITY DEFINER) ve todos los proyectos y calcula el código; el
+--     disparador (assign_project_code, abajo) decide con current_user si se respeta el código mandado.
 CREATE OR REPLACE FUNCTION private.project_code_on_insert(p_id uuid, p_code text, p_keep boolean)
  RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path TO ''
 AS $$
@@ -211,6 +211,8 @@ BEGIN
   RETURN private.next_project_code(to_char(now() AT TIME ZONE 'America/Mexico_City', 'YY'));
 END $$;
 
+-- SECURITY INVOKER a propósito: mira current_user (dentro de SECURITY DEFINER sería siempre postgres); lo que necesita ver
+-- de todos los proyectos lo hacen next_project_code y project_code_on_insert.
 CREATE OR REPLACE FUNCTION private.assign_project_code()
  RETURNS trigger LANGUAGE plpgsql SET search_path TO ''
 AS $$

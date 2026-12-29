@@ -1,4 +1,4 @@
--- app_07_herramientas_usadas.sql  (APLICADO 2026-12-24 en avances-norm-db; prueba 90 en verde)
+-- app_07_herramientas_usadas.sql  (APLICADO 2026-12-24 en avances-norm-db; prueba 96 en verde)
 -- App de campo, parte 7: herramientas que el técnico marcó como usadas en una reparación (decisión del usuario, 2026-12-24:
 -- «el técnico debe mostrar o seleccionar las herramientas que se usaron marcándolas, aquí no se muestran por pasos»).
 -- SOLO Docker (ensayo en avances-norm-db). Nunca se aplica en Supabase nube sin su autorización. Necesita cal_06 (`tools`).
@@ -12,7 +12,7 @@
 --     Calidad lo libera al cliente (private.repair_released). Después, solo quien tiene repair_reviews:reopen. Todo queda auditado.
 --
 -- Diseño: docs/superpowers/specs/2026-12-24-herramientas-consulta-design.md
--- Pruebas: docker/local-db/tests/90_app_07_herramientas_usadas.sql
+-- Pruebas: docker/local-db/tests/96_app_07_herramientas_usadas.sql
 
 BEGIN;
 

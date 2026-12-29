@@ -32,6 +32,16 @@ describe('matchDamageType', () => {
   });
 });
 
+describe('findingToDraft con aerogeneradores del proyecto', () => {
+  it('un aerogenerador del parque que no está en la lista del proyecto queda en missing', () => {
+    const projectOnly = [{ id: 'w1', name: 'WTG 01' }];
+    const f = { id: 'f', attributes: {}, inspectionTurbine: { name: '04', windTurbineId: 'w4' } };
+    const { item, missing } = findingToDraft(f, { aliases: [], types: [], locations: [] }, projectOnly, []);
+    expect(item.turbineId).toBeNull();
+    expect(missing).toContain('aerogenerador');
+  });
+});
+
 describe('matchTurbine', () => {
   it('por el mismo número en el nombre', () => {
     expect(matchTurbine({ name: '04', windTurbineId: null }, park)).toBe('w4');

@@ -136,8 +136,12 @@ const DamageFormDialog = ({ projectId, catalogs, damage = null, photos = [], onC
     () => catalogs.types.filter((t) => t.familyCode === form.familyCode),
     [catalogs.types, form.familyCode],
   );
+  // Al corregir: si el aerogenerador del daño ya no es del proyecto, se muestra deshabilitado para no perder el valor.
+  const outsideTurbine = isEdit && damage.turbineId && !catalogs.turbines.some((t) => t.id === damage.turbineId)
+    ? { id: damage.turbineId, name: damage.turbineName || damage.turbineId }
+    : null;
   const errors = validate(form);
-  const complete = Boolean(form.turbineId && form.bladePosition && locationId && form.damageTypeId && form.severity);
+  const complete = Boolean(form.turbineId && catalogs.turbines.some((t) => t.id === form.turbineId) && form.bladePosition && locationId && form.damageTypeId && form.severity);
   const canSave = complete && Object.keys(errors).length === 0 && !saving && removingId === null && failed === null;
 
   const changeTurbine = (turbineId) => {
@@ -259,6 +263,7 @@ const DamageFormDialog = ({ projectId, catalogs, damage = null, photos = [], onC
             <select id={id('turbine')} className={INPUT} value={form.turbineId} onChange={(e) => changeTurbine(e.target.value)}>
               <option value="">{tx('Elegir…')}</option>
               {catalogs.turbines.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+              {outsideTurbine ? <option value={outsideTurbine.id} disabled>{tx('{{nombre}} (fuera del proyecto)', { nombre: outsideTurbine.name })}</option> : null}
             </select>
           </Field>
 

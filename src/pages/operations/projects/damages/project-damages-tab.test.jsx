@@ -60,6 +60,23 @@ describe('lista', () => {
     expect(screen.queryByRole('button', { name: 'Importar de la inspección' })).toBeNull();
   });
 
+  it('readOnly oculta toda escritura aunque canManage sea true', async () => {
+    renderTab({ readOnly: true });
+    await screen.findByText('3 daños');
+    expect(screen.queryByRole('button', { name: 'Capturar daño' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Importar de la inspección' })).toBeNull();
+    expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
+    expect(screen.queryByRole('button', { name: /Corregir|Quitar/ })).toBeNull();
+    expect(screen.queryByRole('combobox', { name: /Asignar|Equipo para/ })).toBeNull();
+    expect(screen.getByText('Los daños se capturan en el paso 5 del asistente (Editar).')).toBeInTheDocument();
+  });
+
+  it('sin readOnly (asistente) conserva captura y selección', async () => {
+    renderTab();
+    expect(await screen.findByRole('button', { name: 'Capturar daño' })).toBeInTheDocument();
+    expect(screen.getAllByRole('checkbox').length).toBeGreaterThan(0);
+  });
+
   it('avisa en los daños sin equipo', async () => {
     renderTab();
     await screen.findByText('3 daños');
