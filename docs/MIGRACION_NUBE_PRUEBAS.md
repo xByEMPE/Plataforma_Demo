@@ -22,6 +22,12 @@ reparación…). Los datos de Docker (seeds ficticios, proyectos de prueba, insp
 > **Hecho el 29-dic** (`supabase/proposals/nube_04_invitacion_master_dev.sql`): cuenta del Master Dev creada en Auth a las
 > 19:08 UTC; quedó confirmada, con ficha activa en `staff_members`, rol `ti_lead`, invitación aceptada, sin perfil de cliente
 > y reconocida por `actor_is_master`. Es la única cuenta; las demás se dan de alta desde el portal.
+> **Secretos y correo (29-dic):** `ALLOWED_ORIGINS` = `http://localhost:5175` (verificado: las 4 funciones del navegador
+> responden CORS a ese origen); SMTP del buzón `noreply@` de Hostinger verificado (dominio con SPF, DKIM y DMARC; un aviso
+> de inspección llegó a Gmail). `notify-inspection-complete` y `send-notification-emails` aceptan la service_role por el rol
+> del JWT ya verificado por la puerta (la llave legacy no coincide como texto con la que inyecta Supabase). Correo de avisos
+> programado cada 10 min (`supabase/proposals/nube_05_correo_de_avisos_programado.sql`, llave en Vault): un aviso nuevo
+> salió por correo (`sent: 1`).
 >
 > **Regla vigente (docs/ENTREGA.md §7):** «El proyecto `tddtfhmkjlpbcqtahcgf` no se toca; todo se ensaya en Docker».
 > Este documento es el plan para cuando el usuario lo apruebe. Nada de esto se ha aplicado en la nube.
