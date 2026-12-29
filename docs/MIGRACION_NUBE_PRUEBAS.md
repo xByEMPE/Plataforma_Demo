@@ -19,6 +19,9 @@ reparación…). Los datos de Docker (seeds ficticios, proyectos de prueba, insp
 > Faltan los secretos del panel: `ALLOWED_ORIGINS`, `SMTP_USERNAME`, `SMTP_PASSWORD` (y opcionales `SMTP_FROM`,
 > `PORTAL_URL`). Primera cuenta: sin cuentas nadie puede usar el alta; se arranca con una invitación `ti_lead` en
 > `staff_invitations` para el correo del Master Dev y la cuenta creada en Auth (el disparador `handle_new_user` la toma).
+> **Hecho el 29-dic** (`supabase/proposals/nube_04_invitacion_master_dev.sql`): cuenta del Master Dev creada en Auth a las
+> 19:08 UTC; quedó confirmada, con ficha activa en `staff_members`, rol `ti_lead`, invitación aceptada, sin perfil de cliente
+> y reconocida por `actor_is_master`. Es la única cuenta; las demás se dan de alta desde el portal.
 >
 > **Regla vigente (docs/ENTREGA.md §7):** «El proyecto `tddtfhmkjlpbcqtahcgf` no se toca; todo se ensaya en Docker».
 > Este documento es el plan para cuando el usuario lo apruebe. Nada de esto se ha aplicado en la nube.
