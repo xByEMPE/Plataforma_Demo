@@ -5,7 +5,7 @@
 
 # Core Computer Vision & Image Processing
 opencv-python==4.8.1.78
-Pillow==10.3.0
+Pillow==13.0.0
 scikit-image==0.22.0
 
 # Numerical & Data

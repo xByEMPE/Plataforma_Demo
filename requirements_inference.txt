@@ -6,7 +6,7 @@ torch
 torchvision
 
 # Procesamiento de imágenes
-Pillow>=10.0.0  # Incluye PIL.ExifTags
+Pillow>=13.0.0  # Incluye PIL.ExifTags
 opencv-python
 
 # Supabase
