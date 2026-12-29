@@ -89,7 +89,7 @@ describe('lista', () => {
     await screen.findByText('3 daños');
     expect(onCountChange).toHaveBeenLastCalledWith(3);
     fireEvent.change(screen.getByLabelText('Filtrar por equipo'), { target: { value: '__none__' } });
-    expect(screen.getByText('1 daños')).toBeInTheDocument();
+    expect(screen.getByText('1 daño')).toBeInTheDocument();
     expect(onCountChange).toHaveBeenLastCalledWith(3);
   });
 
@@ -113,14 +113,14 @@ describe('filtros', () => {
     renderTab();
     await screen.findByText('3 daños');
     fireEvent.change(screen.getByLabelText('Filtrar por equipo'), { target: { value: 'tm1' } });
-    expect(screen.getByText('1 daños')).toBeInTheDocument();
+    expect(screen.getByText('1 daño')).toBeInTheDocument();
     expect(screen.getByRole('rowheader', { name: 'A-1' })).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Filtrar por equipo'), { target: { value: '__none__' } });
     expect(screen.getByRole('rowheader', { name: 'A-2' })).toBeInTheDocument();
     expect(screen.queryByRole('rowheader', { name: 'A-1' })).toBeNull();
     fireEvent.change(screen.getByLabelText('Filtrar por equipo'), { target: { value: '' } });
     fireEvent.change(screen.getByLabelText('Filtrar por aerogenerador'), { target: { value: 't2' } });
-    expect(screen.getByText('1 daños')).toBeInTheDocument();
+    expect(screen.getByText('1 daño')).toBeInTheDocument();
     expect(screen.getByRole('rowheader', { name: 'A-2' })).toBeInTheDocument();
   });
 });
@@ -137,7 +137,7 @@ describe('equipo y quitar (canManage)', () => {
   it('un equipo ya inactivo sale como opción deshabilitada elegida, igual que la etiqueta', async () => {
     mocks.repo.listDamages.mockResolvedValue([damage({ teamId: 'tm9', teamName: 'Equipo viejo' })]);
     renderTab();
-    await screen.findByText('1 daños');
+    await screen.findByText('1 daño');
     const select = screen.getByLabelText('Asignar equipo a A-1');
     expect(select).toHaveValue('tm9');
     const option = within(select).getByRole('option', { name: 'Equipo viejo' });

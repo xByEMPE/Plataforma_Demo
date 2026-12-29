@@ -268,7 +268,7 @@ const WizardScreen = ({ storageKey, initialDraft, project, onSavedToDamages }) =
           ])
         : '',
     // Antes de abrir el paso 5 no se sabe cuántos hay: queda «Sin capturar».
-    damages: damageCount == null ? '' : damageCount === 0 ? tx('Sin daños') : tx('{{n}} daños', { n: damageCount }),
+    damages: damageCount == null ? '' : damageCount === 0 ? tx('Sin daños') : damageCount === 1 ? tx('1 daño') : tx('{{n}} daños', { n: damageCount }),
   };
 
   const body = {

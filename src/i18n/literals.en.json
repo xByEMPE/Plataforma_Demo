@@ -1825,6 +1825,7 @@
   "No se pudo completar la acción.": "The action could not be completed.",
   "¿Quitar el daño {{n}} del proyecto?": "Remove damage {{n}} from the project?",
   "{{n}} daños": "{{n}} damages",
+  "1 daño": "1 damage",
   "Filtrar por equipo": "Filter by team",
   "Todos los equipos": "All teams",
   "Filtrar por aerogenerador": "Filter by turbine",

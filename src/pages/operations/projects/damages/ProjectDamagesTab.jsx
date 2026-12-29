@@ -136,7 +136,7 @@ const ProjectDamagesTab = ({ project, toolbar = null, onCountChange, readOnly = 
     <PageState status={state.status} error={state.error} onRetry={retry} skeleton={<Skeleton lines={6} />}>
       <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center gap-3" data-testid="damages-toolbar">
-          <p className="mr-auto text-sm font-semibold text-ink" aria-live="polite">{tx('{{n}} daños', { n: visible.length })}</p>
+          <p className="mr-auto text-sm font-semibold text-ink" aria-live="polite">{visible.length === 1 ? tx('1 daño') : tx('{{n}} daños', { n: visible.length })}</p>
           <select className={SELECT} aria-label={tx('Filtrar por equipo')} value={teamFilter} onChange={(e) => changeTeamFilter(e.target.value)}>
             <option value="">{tx('Todos los equipos')}</option>
             <option value={NO_TEAM}>{tx('Sin equipo')}</option>
