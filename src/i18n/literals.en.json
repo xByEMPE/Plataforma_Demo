@@ -1906,5 +1906,6 @@
   "Guardar y seguir con daños": "Save and continue with damages",
   "Terminar": "Finish",
   "Capturando daños": "Capturing damages",
-  "Guarda los cambios para capturar daños": "Save the changes to capture damages"
+  "Guarda los cambios para capturar daños": "Save the changes to capture damages",
+  "{{nombre}} (fuera del proyecto)": "{{nombre}} (not in the project)"
 }

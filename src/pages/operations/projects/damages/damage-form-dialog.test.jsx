@@ -69,6 +69,29 @@ describe('corrección', () => {
   });
 });
 
+describe('aerogeneradores del proyecto', () => {
+  it('la lista solo trae los aerogeneradores del catálogo', () => {
+    renderDialog();
+    const opts = Array.from(screen.getByLabelText(/^Aerogenerador/).querySelectorAll('option')).map((o) => o.textContent);
+    expect(opts).toEqual(['Elegir…', 'WTG 01', 'WTG 02']);
+  });
+
+  it('al corregir un daño de un aerogenerador que ya no es del proyecto lo muestra deshabilitado y no deja guardar', () => {
+    renderDialog({
+      damage: {
+        id: 'd9', turbineId: 'fuera', turbineName: 'WTG 09', bladePosition: 'A', locationId: 'l-root-le', damageTypeId: 'ty1', severity: 2,
+        lengthMm: null, widthMm: null, radiusStartMm: null, radiusEndMm: null, teamId: null,
+      },
+    });
+    const option = screen.getByRole('option', { name: 'WTG 09 (fuera del proyecto)' });
+    expect(option).toBeDisabled();
+    expect(screen.getByLabelText(/^Aerogenerador/)).toHaveValue('fuera');
+    expect(screen.getByRole('button', { name: 'Guardar' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/^Aerogenerador/), { target: { value: 't2' } });
+    expect(screen.getByRole('button', { name: 'Guardar' })).toBeEnabled();
+  });
+});
+
 describe('captura', () => {
   it('muestra los campos y el input de fotos acepta imágenes múltiples', () => {
     renderDialog();
