@@ -162,9 +162,10 @@ describe('ProjectDetailPage', () => {
     await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent(`/operaciones/proyectos/${ID}/semanal`));
   });
 
-  it('Inspecciones solo aparece en la línea Palas', async () => {
+  it('no hay pestaña Inspecciones (ni en Palas ni en otras líneas)', async () => {
     const { unmount } = renderAt(`/operaciones/proyectos/${ID}`);
-    expect(await screen.findByRole('tab', { name: /Inspecciones/ })).toBeInTheDocument();
+    await screen.findByRole('tab', { name: /Información/ });
+    expect(screen.queryByRole('tab', { name: /Inspecciones/ })).toBeNull();
     unmount();
     mocks.repo.getProject.mockResolvedValue(project({ line: 'Mantenimiento' }));
     renderAt(`/operaciones/proyectos/${ID}`);
@@ -228,9 +229,38 @@ describe('ProjectDetailPage', () => {
     expect(await screen.findByText(/se está desarrollando/)).toBeInTheDocument();
   });
 
-  it('Inspecciones enlaza a la pantalla existente de inspecciones de palas', async () => {
+  it('/insp ya no existe: cae en Información', async () => {
     renderAt(`/operaciones/proyectos/${ID}/insp`);
-    expect(await screen.findByRole('link', { name: /Abrir inspecciones de palas/ })).toHaveAttribute('href', '/projects');
+    expect(await screen.findByRole('tab', { name: /Información/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByRole('link', { name: /Abrir inspecciones de palas/ })).toBeNull();
+  });
+
+  describe('Daños en el detalle: solo el coordinador de palas edita', () => {
+    beforeEach(() => {
+      mocks.damages.getPermissions.mockResolvedValue({ canManage: true, canRead: true });
+      mocks.damages.listDamages.mockResolvedValue([{
+        id: 'd1', repairNumber: 1, turbineId: 't1', turbineName: 'WTG 01', bladePosition: 'A', locationCode: 'Root-LE', damageTypeName: 'Erosión',
+        familyCode: 'ER', severity: 3, lengthMm: 1, widthMm: 1, teamId: null, teamName: null, status: 'pendiente', hasFieldWork: false, photoCount: 0,
+      }]);
+    });
+
+    it('planner (canManage true): solo lectura y nota hacia el asistente', async () => {
+      mocks.ctx = { loading: false, realRoleKey: 'planner', can: () => true };
+      renderAt(`/operaciones/proyectos/${ID}/danos`);
+      expect(await screen.findByText('Los daños se capturan en el paso 5 del asistente (Editar).')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Capturar daño' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Importar de la inspección' })).toBeNull();
+      expect(screen.queryByRole('button', { name: /Quitar|Corregir/ })).toBeNull();
+      expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
+    });
+
+    it('coord_palas conserva captura e importación', async () => {
+      mocks.ctx = { loading: false, realRoleKey: 'coord_palas', can: () => true };
+      renderAt(`/operaciones/proyectos/${ID}/danos`);
+      expect(await screen.findByRole('button', { name: 'Capturar daño' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Importar de la inspección' })).toBeInTheDocument();
+      expect(screen.queryByText('Los daños se capturan en el paso 5 del asistente (Editar).')).toBeNull();
+    });
   });
 
   it('id inexistente o no-UUID → "no encontrado", sin skeleton infinito', async () => {

@@ -1907,5 +1907,6 @@
   "Terminar": "Finish",
   "Capturando daños": "Capturing damages",
   "Guarda los cambios para capturar daños": "Save the changes to capture damages",
-  "{{nombre}} (fuera del proyecto)": "{{nombre}} (not in the project)"
+  "{{nombre}} (fuera del proyecto)": "{{nombre}} (not in the project)",
+  "Los daños se capturan en el paso 5 del asistente (Editar).": "Damages are captured in step 5 of the wizard (Edit)."
 }

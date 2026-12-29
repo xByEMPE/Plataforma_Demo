@@ -6,7 +6,7 @@ import { tx } from '@/i18n/tx';
 import BentoCard from '@/components/ui/BentoCard';
 import ProgressBar from '@/components/ui/ProgressBar';
 import InDevelopment from '@/components/feedback/InDevelopment';
-import { BTN_INFO, FOCUS_RING } from '@/lib/classes';
+import { FOCUS_RING } from '@/lib/classes';
 import { cn } from '@/lib/utils';
 import { shortDate } from './projectView';
 import { hasProgress } from './ProgressCell';
@@ -70,19 +70,9 @@ const PENDING = Object.freeze({
   plan: ['Planeación', 'Barras por actividad y aerogenerador, planeado contra real.'],
 });
 
-/** Contenido de las pestañas que no son Información: «En desarrollo», o el enlace a Inspecciones. */
+/** Contenido de las pestañas que no son Información: «En desarrollo». */
 export const ProjectPendingTab = ({ tab }) => {
   useTranslation();
-  if (tab === 'insp') {
-    return (
-      <BentoCard flat className="flex flex-col items-start gap-3 p-5">
-        <p className="text-sm text-ink-muted">{tx('Las inspecciones de palas de este proyecto se gestionan en el módulo de inspecciones.')}</p>
-        <Link to="/projects" className={BTN_INFO}>
-          {tx('Abrir inspecciones de palas')}
-        </Link>
-      </BentoCard>
-    );
-  }
   const [title, description] = PENDING[tab] ?? PENDING.diarios;
   return <InDevelopment title={tx(title)} description={tx(description)} />;
 };

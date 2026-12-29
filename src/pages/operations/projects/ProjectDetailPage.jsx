@@ -29,7 +29,6 @@ const TABS = Object.freeze([
   { id: 'semanal', label: 'Reporte semanal' },
   { id: 'docs', label: 'Documentación' },
   { id: 'plan', label: 'Planeación' },
-  { id: 'insp', label: 'Inspecciones', onlyPalas: true },
   { id: 'danos', label: 'Daños', onlyPalas: true, hideForFieldRoles: true },
 ]);
 
@@ -156,7 +155,7 @@ const StaffProjectDetail = ({ id, tab }) => {
           aside={<ProjectAside project={project} progress={progress} />}
         >
           {active === 'info' ? <ProjectInfoTab project={project} /> : null}
-          {active === 'danos' ? <ProjectDamagesTab project={project} /> : null}
+          {active === 'danos' ? <ProjectDamagesTab project={project} readOnly={realRoleKey !== 'coord_palas'} /> : null}
           {active !== 'info' && active !== 'danos' ? <ProjectPendingTab tab={active} /> : null}
         </DetailTemplate>
       ) : null}
