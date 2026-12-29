@@ -2,6 +2,7 @@
 // Rol fino, permisos y registros del usuario actual: todo lo decide la base (user_roles, role_permissions y la matriz de
 // registros), la misma regla que usa la RLS. El front solo lo lee para decidir qué mostrar.
 import { supabase } from '../lib/supabase'
+import { fetchPerson } from './people'
 
 // Registros del Centro Administrativo que el usuario actual puede ver y editar. Única fuente de verdad: la matriz
 // vive en la base (RPC my_registry_access, la misma regla que usa la RLS). Falla cerrado: ante cualquier error,

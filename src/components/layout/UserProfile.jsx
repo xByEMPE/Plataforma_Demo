@@ -214,6 +214,38 @@ const UserProfile = ({ email, role, isDev = false, canConfigure = false, onLogou
               </button>
             </>
           )}
+
+          {/* Visible SOLO para rol 'dev' */}
+          {isDev && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => handleNavigate('/dev/auditoria')}
+              className={`mt-0.5 ${itemClass(pathname === '/dev/auditoria')}`}
+            >
+              <FileCheck2 className="h-4 w-4" />
+              <span>{tx("Auditoría y Registros")}</span>
+            </button>
+          )}
+
+          {/* Cerrar sesión: separado y en rojo sobrio; abre la confirmación del encabezado */}
+          {onLogout && (
+            <>
+              <div role="separator" className="mx-2 my-1.5 border-t border-line-subtle" />
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setIsOpen(false);
+                  onLogout();
+                }}
+                className={`${ITEM_BASE} border-transparent text-error-text hover:border-error-border hover:bg-error-bg`}
+              >
+                <LogOut className="h-4 w-4" />
+                <span>{t('navigation.logout')}</span>
+              </button>
+            </>
+          )}
         </div>
       )}
     </div>

@@ -150,6 +150,7 @@ const ProfilePage = () => {
                   fullName={fullName}
                   email={email}
                   memberSince={memberSince}
+                  subRole={subRole}
                   showNotice={isClient}
                 />
               </BentoCard>

@@ -1,7 +1,8 @@
 import { tx, dateLocale } from "@/i18n/tx";
 import React from "react";
 import { useTranslation } from "react-i18next";
-import { User, Mail, CalendarDays, Lock, Info } from "lucide-react";
+import { User, Mail, CalendarDays, Lock, Info, Layers } from "lucide-react";
+import { getSubRoleName } from "@/lib/roleLabel";
 
 // Una fila de la ficha: icono, etiqueta y valor (con leyenda "Solo lectura" opcional).
 const Row = ({ icon: Icon, label, children, readOnlyNotice = false }) => (
@@ -32,9 +33,11 @@ const Row = ({ icon: Icon, label, children, readOnlyNotice = false }) => (
  * - Sin `showNotice` (personal, incluido el Master Dev): ficha limpia, sin leyendas ni avisos.
  * El rol se muestra en el resumen de la cuenta (rol fino), no aquí.
  *
- * @param {{ fullName: string, email: string, memberSince?: string, showNotice?: boolean }} props
+ * - `subRole` (solo gerencia): fila de solo lectura con el sub-rol; lo asigna un dev.
+ *
+ * @param {{ fullName: string, email: string, memberSince?: string, subRole?: string | null, showNotice?: boolean }} props
  */
-const ProfileDataView = ({ fullName, email, memberSince, showNotice = false }) => {
+const ProfileDataView = ({ fullName, email, memberSince, subRole = null, showNotice = false }) => {
   useTranslation(); // re-renderiza al cambiar de idioma
   const since = memberSince
     ? new Date(memberSince).toLocaleDateString(dateLocale(), { day: "numeric", month: "long", year: "numeric" })
@@ -51,6 +54,11 @@ const ProfileDataView = ({ fullName, email, memberSince, showNotice = false }) =
         <Row icon={Mail} label={tx("Correo electrónico")} readOnlyNotice={showNotice}>
           <span className="break-all">{email}</span>
         </Row>
+        {subRole && (
+          <Row icon={Layers} label={tx("Sub-rol")}>
+            {getSubRoleName(subRole)}
+          </Row>
+        )}
         {since && (
           <Row icon={CalendarDays} label={tx("Miembro desde")}>
             {since}

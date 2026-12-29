@@ -11,7 +11,6 @@ import UserProfile from '@/components/layout/UserProfile';
 import { ROLE_LABELS, roleCategoryFor, TI_ROLE_KEYS, USERS_PERMISSIONS } from '@/lib/permissions/catalog';
 import { useOptionalPermissions } from '@/contexts/PermissionsContext';
 import { ALERT_DESTRUCTIVE } from '@/lib/classes';
-import { cn } from '@/lib/utils';
 import {
   AlertDialog,
   AlertDialogAction,
