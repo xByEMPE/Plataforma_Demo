@@ -6,6 +6,7 @@ import {
   WIZARD_VERSION,
   clearTeamTurbines,
   draftFingerprint,
+  droppedLockedTurbines,
   keepProjectTurbines,
   minutesLabel,
   newTeamKey,
@@ -88,6 +89,20 @@ describe('paso 3: aerogeneradores, jornada, zona horaria y app de campo', () => 
     const baseline = dates({ turbineIds: ['w1', 'w2'] });
     expect(projectFields(dates({ turbineIds: ['w2', 'w1'] }), { service: SERVICE, park: PARK }, baseline)).not.toHaveProperty('turbines');
     expect(projectFields(dates({ turbineIds: ['w2'] }), { service: SERVICE, park: PARK }, baseline)).toMatchObject({ turbines: 1, turbineIds: ['w2'] });
+  });
+
+  it('los bloqueados se agregan siempre a los elegidos con el parque guardado (no con otro parque)', () => {
+    const baseline = dates({ parkId: 'pk', turbineIds: ['w1', 'w2'] });
+    const ctx = { service: SERVICE, park: PARK, lockedTurbineIds: ['w2'] };
+    expect(projectFields(dates({ parkId: 'pk', turbineIds: ['w1'] }), ctx, baseline).turbineIds).toEqual(['w1', 'w2']);
+    expect(projectFields(dates({ parkId: 'pk', turbineIds: ['w2', 'w1'] }), ctx, baseline)).not.toHaveProperty('turbines');
+    expect(projectFields(dates({ parkId: 'otro', turbineIds: ['v1'] }), ctx, baseline).turbineIds).toEqual(['v1']);
+  });
+
+  it('droppedLockedTurbines: los bloqueados que quedarían fuera', () => {
+    expect(droppedLockedTurbines(['w1'], ['w2', 'w1'])).toEqual(['w2']);
+    expect(droppedLockedTurbines(['w1', 'w2'], ['w2'])).toEqual([]);
+    expect(droppedLockedTurbines(['w1'])).toEqual([]);
   });
 
   it('la huella cambia con los aerogeneradores, la jornada o la casilla de la app (sin importar el orden)', () => {

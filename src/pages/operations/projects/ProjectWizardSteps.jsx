@@ -5,7 +5,7 @@ import { tx } from '@/i18n/tx';
 import { BTN_SECONDARY, INPUT } from '@/lib/classes';
 import { cn } from '@/lib/utils';
 import {
-  NO_PARK_TURBINES, WEEKDAYS, avanceUnit, clearTeamTurbines, keepProjectTurbines, minutesLabel, timeZoneForState, validateStep, workWeek,
+  LOCKED_TURBINE, NO_PARK_TURBINES, PICK_TURBINES, PICK_WORKDAY, WEEKDAYS, avanceUnit, clearTeamTurbines, keepProjectTurbines, minutesLabel, timeZoneForState, validateStep, workWeek,
 } from './projectWizardLogic';
 import TeamBoard from './TeamBoard';
 
@@ -23,8 +23,8 @@ const Field = ({ id, label, children, hint }) => (
   </div>
 );
 
-const Select = ({ id, value, onChange, children, describedBy }) => (
-  <select id={id} value={value} onChange={(e) => onChange(e.target.value)} aria-describedby={describedBy} className={INPUT}>
+const Select = ({ id, value, onChange, children, describedBy, disabled = false }) => (
+  <select id={id} value={value} onChange={(e) => onChange(e.target.value)} aria-describedby={describedBy} disabled={disabled} className={INPUT}>
     {children}
   </select>
 );
@@ -85,9 +85,13 @@ export const ServiceStep = ({ draft, set, services, service }) => {
 const coordsLabel = ({ lat, lon }) =>
   lat == null || lon == null ? tx('Sin coordenadas en el catálogo') : `${Number(lat).toFixed(5)}, ${Number(lon).toFixed(5)}`;
 
-/** Paso 2: el parque autollena ubicación, cliente, modelo y encargado (este último aún no existe en la base). */
-export const LocationStep = ({ draft, set, parks, park }) => {
+/**
+ * Paso 2: el parque autollena ubicación, cliente, modelo y encargado (este último aún no existe en la base).
+ * Con aerogeneradores bloqueados (`lockedTurbineIds`: tienen daños o capturas, al editar) el parque no se puede cambiar.
+ */
+export const LocationStep = ({ draft, set, parks, park, lockedTurbineIds = [] }) => {
   useTranslation();
+  const parkLocked = lockedTurbineIds.length > 0;
   const rows = [
     ['Ubicación', park?.location],
     ['Cliente', park?.clientName],
@@ -104,8 +108,12 @@ export const LocationStep = ({ draft, set, parks, park }) => {
   };
   return (
     <div className="flex flex-col gap-5">
-      <Field id="wz-park" label={tx('Parque')}>
-        <Select id="wz-park" value={draft.parkId} onChange={onPark}>
+      <Field
+        id="wz-park"
+        label={tx('Parque')}
+        hint={parkLocked ? tx('No se puede cambiar el parque: hay aerogeneradores con daños o capturas') : undefined}
+      >
+        <Select id="wz-park" value={draft.parkId} onChange={onPark} disabled={parkLocked} describedBy={parkLocked ? 'wz-park-hint' : undefined}>
           <option value="">{tx('Elige un parque')}</option>
           {parks.map((p) => (
             <option key={p.id} value={p.id}>
@@ -134,9 +142,10 @@ const LOCKED_NOTE_ID = 'wz-turbines-locked';
 
 /**
  * Aerogeneradores del proyecto: casillas con los del parque y «Todos». Quitar uno también lo saca del reparto del paso 4.
- * Los de `lockedIds` (con daños o capturas, leídos de la base al editar) quedan marcados y bloqueados.
+ * Los de `lockedIds` (con daños o capturas, leídos de la base al editar) quedan bloqueados (siempre están entre los
+ * elegidos: el parque no se puede cambiar y al guardar se agregan). `onRetry` vuelve a pedir los del parque si fallaron.
  */
-const TurbinePicker = ({ draft, set, turbines, status, lockedIds = [] }) => {
+const TurbinePicker = ({ draft, set, turbines, status, lockedIds = [], onRetry }) => {
   const chosen = draft.turbineIds ?? [];
   const locked = new Set(lockedIds);
   const toggle = (id, on) =>
@@ -151,7 +160,16 @@ const TurbinePicker = ({ draft, set, turbines, status, lockedIds = [] }) => {
     <fieldset className={FIELDSET}>
       <legend className={LEGEND}>{tx('Aerogeneradores del proyecto')}</legend>
       {status === 'loading' ? <p className="text-xs text-ink-muted">{tx('Cargando aerogeneradores…')}</p> : null}
-      {status === 'failed' ? <p className="text-xs text-ink-muted">{tx('No se pudieron cargar los aerogeneradores del parque.')}</p> : null}
+      {status === 'failed' ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <p className="text-xs text-ink-muted">{tx('No se pudieron cargar los aerogeneradores del parque.')}</p>
+          {onRetry ? (
+            <button type="button" onClick={onRetry} className={BTN_SECONDARY}>
+              {tx('Reintentar')}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       {status === 'ready' && turbines.length === 0 ? (
         <p className="rounded-lg border border-status-alert/40 bg-status-alert/10 px-3 py-2 text-sm text-status-alert">{tx(NO_PARK_TURBINES)}</p>
       ) : null}
@@ -163,6 +181,7 @@ const TurbinePicker = ({ draft, set, turbines, status, lockedIds = [] }) => {
             </button>
             <p className="text-xs text-ink-muted">{tx('{{n}} de {{total}} elegidos', { n: chosen.length, total: turbines.length })}</p>
           </div>
+          {chosen.length === 0 ? <p className="text-xs text-status-alert">{tx(PICK_TURBINES)}</p> : null}
           <div className="grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-4">
             {turbines.map((t) => {
               const isLocked = locked.has(t.id);
@@ -170,7 +189,7 @@ const TurbinePicker = ({ draft, set, turbines, status, lockedIds = [] }) => {
                 <label key={t.id} className={cn('flex items-center gap-1.5 text-sm text-ink', isLocked && 'text-ink-muted')}>
                   <input
                     type="checkbox"
-                    checked={isLocked || chosen.includes(t.id)}
+                    checked={chosen.includes(t.id)}
                     disabled={isLocked}
                     aria-describedby={isLocked ? LOCKED_NOTE_ID : undefined}
                     onChange={(e) => toggle(t.id, e.target.checked)}
@@ -182,7 +201,7 @@ const TurbinePicker = ({ draft, set, turbines, status, lockedIds = [] }) => {
           </div>
           {lockedShown ? (
             <p id={LOCKED_NOTE_ID} className="text-xs text-ink-muted">
-              {tx('No se puede quitar: tiene daños o capturas')}
+              {tx(LOCKED_TURBINE)}
             </p>
           ) : null}
         </>
@@ -230,7 +249,11 @@ const WorkdayFields = ({ draft, set }) => {
             </label>
           ))}
         </div>
+        {days.length === 0 ? <p className="text-xs text-status-alert">{tx(PICK_WORKDAY)}</p> : null}
       </fieldset>
+      {draft.dailyWorkMinutes === '' || draft.dailyWorkMinutes == null ? (
+        <p className="text-xs text-status-alert">{tx('Indica los minutos por día.')}</p>
+      ) : null}
       <p className="text-xs text-ink-muted">
         {tx('{{dias}} días · {{horas}} h por semana', { dias: workDaysPerWeek, horas: workHoursPerWeek })}
       </p>
@@ -242,7 +265,9 @@ const WorkdayFields = ({ draft, set }) => {
  * Paso 3: fechas, aerogeneradores del proyecto (el # de WTG se calcula de los elegidos), jornada, zona horaria (por el
  * estado del parque), la casilla de la app de campo y la unidad con la que se mide el avance.
  */
-export const DatesStep = ({ draft, set, park, service, invalid, turbines = [], turbinesStatus = 'ready', lockedTurbineIds = [] }) => {
+export const DatesStep = ({
+  draft, set, park, service, invalid, turbines = [], turbinesStatus = 'ready', lockedTurbineIds = [], onRetryTurbines,
+}) => {
   useTranslation();
   return (
     <div className="flex flex-col gap-5">
@@ -254,7 +279,7 @@ export const DatesStep = ({ draft, set, park, service, invalid, turbines = [], t
           <input id="wz-end" type="date" value={draft.endDate} onChange={(e) => set({ endDate: e.target.value })} className={INPUT} />
         </Field>
       </div>
-      <TurbinePicker draft={draft} set={set} turbines={turbines} status={turbinesStatus} lockedIds={lockedTurbineIds} />
+      <TurbinePicker draft={draft} set={set} turbines={turbines} status={turbinesStatus} lockedIds={lockedTurbineIds} onRetry={onRetryTurbines} />
       <WorkdayFields draft={draft} set={set} />
       <p className="text-sm text-ink-muted">{tx('Zona horaria: {{zona}}', { zona: timeZoneForState(park?.state) })}</p>
       <label className="flex items-center gap-2 text-sm font-medium text-ink">

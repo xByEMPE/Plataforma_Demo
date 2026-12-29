@@ -274,6 +274,30 @@ describe('ProjectWizardPage', () => {
     expect(within(box).getAllByRole('checkbox').some((c) => c.checked)).toBe(false);
   });
 
+  it('el paso 3 dice qué falta: elegir aerogeneradores y al menos un día de trabajo', async () => {
+    await toDates('f1');
+    fillDates();
+    expect(await screen.findByText('Elige los aerogeneradores del proyecto.')).toBeInTheDocument();
+    await pickTurbines('WTG 01');
+    expect(screen.queryByText('Elige los aerogeneradores del proyecto.')).toBeNull();
+    expect(screen.queryByText('Elige al menos un día de trabajo.')).toBeNull();
+    ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes'].forEach((d) => fireEvent.click(screen.getByRole('checkbox', { name: d })));
+    expect(screen.getByText('Elige al menos un día de trabajo.')).toBeInTheDocument();
+    choose('Minutos por día', '');
+    expect(screen.getByText('Indica los minutos por día.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Siguiente' })).toBeDisabled();
+  });
+
+  it('si fallan los aerogeneradores del parque, «Reintentar» los vuelve a pedir', async () => {
+    mocks.repo.listParkTurbines.mockRejectedValueOnce(new Error('sin red'));
+    await toDates('f1');
+    expect(await screen.findByText('No se pudieron cargar los aerogeneradores del parque.')).toBeInTheDocument();
+    fireEvent.click(within(turbinesBox()).getByRole('button', { name: 'Reintentar' }));
+    expect(await screen.findByRole('checkbox', { name: 'WTG 01' })).toBeInTheDocument();
+    expect(mocks.repo.listParkTurbines).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText('No se pudieron cargar los aerogeneradores del parque.')).toBeNull();
+  });
+
   it('parque sin aerogeneradores cargados: aviso exacto y no deja avanzar', async () => {
     mocks.repo.listParkTurbines.mockResolvedValue([]);
     await toDates('f1');
@@ -976,6 +1000,40 @@ describe('ProjectWizardPage', () => {
       expect(await screen.findByRole('alert')).toHaveTextContent('No se puede quitar: tiene daños o capturas');
       // lockedTurbineIds solo se muestra: no se guarda.
       expect(mocks.repo.updateProject.mock.calls[0][1]).not.toHaveProperty('lockedTurbineIds');
+    });
+
+    it('con aerogeneradores bloqueados el parque no se puede cambiar (y lo dice)', async () => {
+      mocks.repo.getProjectDraft.mockResolvedValue({ ...EDIT_DRAFT, lockedTurbineIds: ['w2'] });
+      renderEdit();
+      await screen.findByLabelText('Servicio');
+      next();
+      const parkSelect = screen.getByLabelText('Parque');
+      expect(parkSelect).toBeDisabled();
+      expect(parkSelect).toHaveAccessibleDescription('No se puede cambiar el parque: hay aerogeneradores con daños o capturas');
+    });
+
+    it('sin aerogeneradores bloqueados el parque se puede cambiar', async () => {
+      renderEdit();
+      await screen.findByLabelText('Servicio');
+      next();
+      expect(screen.getByLabelText('Parque')).toBeEnabled();
+      expect(screen.queryByText('No se puede cambiar el parque: hay aerogeneradores con daños o capturas')).toBeNull();
+    });
+
+    it('un bloqueado que faltara en los elegidos se marca según los elegidos y al guardar se agrega igual', async () => {
+      mocks.repo.getProjectDraft.mockResolvedValue({ ...EDIT_DRAFT, turbineIds: ['w1'], lockedTurbineIds: ['w2'] });
+      renderEdit();
+      await screen.findByLabelText('Servicio');
+      next();
+      next();
+      const locked = await screen.findByRole('checkbox', { name: 'WTG 02' });
+      expect(locked).not.toBeChecked();
+      expect(locked).toBeDisabled();
+      expect(screen.getByText('1 de 32 elegidos')).toBeInTheDocument();
+      next();
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+      await screen.findByText('detalle del proyecto');
+      expect(mocks.repo.updateProject.mock.calls[0][1].turbineIds).toEqual(['w1', 'w2']);
     });
 
     it('proyecto sin aerogeneradores del proyecto (legado): no preselecciona y pide elegirlos', async () => {

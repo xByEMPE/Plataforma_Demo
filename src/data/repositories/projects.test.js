@@ -1222,19 +1222,28 @@ describe('lo que pide la app: aerogeneradores del proyecto, jornada, zona horari
         opsOf(call, 'insert').length || opsOf(call, 'delete').length ? { data: null, error: null } : { data: current, error: null };
     };
 
-    it('inserta los nuevos y borra los quitados, después del proyecto y antes del reparto y los técnicos', async () => {
+    it('orden: quitar (primera escritura, una sentencia) → proyecto → agregar → equipos → reparto → técnicos', async () => {
       setup();
-      await repo.updateProject(ID, { ...base, ...app, turbineIds: ['w2', 'w3'], teams: [], technicianTeams: {} });
-      const [ins, del] = writes('project_turbines');
-      expect(opsOf(ins, 'insert')[0][1]).toEqual([{ project_id: ID, turbine_id: 'w3' }]);
+      state.responses.project_teams = (call) => (opsOf(call, 'insert').length ? { data: { id: 'team-1' }, error: null } : { data: [], error: null });
+      await repo.updateProject(ID, {
+        ...base, ...app, turbineIds: ['w2', 'w3'], technicianIds: ['t1'], technicianTeams: { t1: 'new-1' },
+        teams: [{ key: 'new-1', name: 'A', turbineIds: ['w3'] }],
+      });
+      const [del, ins] = writes('project_turbines');
+      expect(writes('project_turbines')).toHaveLength(2);
       expect(opsOf(del, 'delete')).toHaveLength(1);
       expect(opsOf(del, 'eq')).toContainEqual(['eq', 'project_id', ID]);
       expect(opsOf(del, 'in')).toContainEqual(['in', 'turbine_id', ['w1']]);
+      expect(opsOf(ins, 'insert')[0][1]).toEqual([{ project_id: ID, turbine_id: 'w3' }]);
       const update = callsOf('projects_backoffice').find((c) => opsOf(c, 'update').length);
       expect(opsOf(update, 'update')[0][1]).toMatchObject({ work_weekdays: [1, 2, 3, 4, 5, 6], time_zone: 'America/Cancun', field_app: 'NUEVA' });
+      const allWrites = state.calls.filter((c) => ['insert', 'update', 'delete'].some((op) => opsOf(c, op).length));
+      expect(allWrites[0]).toBe(del);
+      expect(at(del)).toBeLessThan(at(update));
       expect(at(update)).toBeLessThan(at(ins));
-      expect(at(del)).toBeLessThan(at(callsOf('project_team_turbines')[0]));
-      expect(at(del)).toBeLessThan(at(callsOf('project_technicians')[0]));
+      expect(at(ins)).toBeLessThan(at(writes('project_teams')[0]));
+      expect(at(writes('project_teams')[0])).toBeLessThan(at(writes('project_team_turbines')[0]));
+      expect(at(writes('project_team_turbines')[0])).toBeLessThan(at(writes('project_technicians')[0]));
     });
 
     it('sin diferencias no escribe en project_turbines; sin turbineIds ni lo lee', async () => {
@@ -1246,14 +1255,25 @@ describe('lo que pide la app: aerogeneradores del proyecto, jornada, zona horari
       expect(callsOf('project_turbines')).toHaveLength(0);
     });
 
-    it('quitar uno con daños o capturas: el mensaje de la base llega tal cual y no sigue con los técnicos', async () => {
+    it('quitar uno con daños o capturas: la base lo rechaza, su mensaje llega tal cual y no se escribió nada más', async () => {
       setup();
       state.responses.project_turbines = (call) =>
         opsOf(call, 'delete').length
           ? { data: null, error: { code: 'P0001', message: 'No se puede quitar: tiene daños o capturas' } }
-          : { data: [{ turbine_id: 'w1' }], error: null };
-      await expect(repo.updateProject(ID, { ...base, turbineIds: [] })).rejects.toThrow('No se puede quitar: tiene daños o capturas');
-      expect(callsOf('project_technicians')).toHaveLength(0);
+          : { data: [{ turbine_id: 'w1' }, { turbine_id: 'w2' }], error: null };
+      // Cambio de parque: se quitarían los del parque viejo y se agregarían los del nuevo.
+      await expect(
+        repo.updateProject(ID, {
+          ...base, windFarmId: 'f2', turbineIds: ['v1'], technicianIds: ['t1'], technicianTeams: { t1: 'new-1' },
+          teams: [{ key: 'new-1', name: 'A', turbineIds: ['v1'] }],
+        }),
+      ).rejects.toThrow('No se puede quitar: tiene daños o capturas');
+      expect(callsOf('projects_backoffice').filter((c) => opsOf(c, 'update').length)).toHaveLength(0);
+      expect(callsOf('project_turbines').filter((c) => opsOf(c, 'insert').length)).toHaveLength(0);
+      const otherWrites = state.calls.filter(
+        (c) => c.table !== 'project_turbines' && ['insert', 'update', 'delete'].some((op) => opsOf(c, op).length),
+      );
+      expect(otherWrites).toEqual([]);
     });
   });
 

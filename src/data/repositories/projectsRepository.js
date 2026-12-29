@@ -2,6 +2,8 @@ import { supabase } from '@/lib/supabase';
 import {
   DB_LINE, GROUP_STATUSES, PALAS_CATEGORY, escapeSearch, isLegacyCode, isProjectLocked, lifecycleOf, projectLine, serviceLine,
 } from './projectLifecycle';
+// Jornada de un proyecto que aún no la tiene (la misma inicial del asistente) y el valor de field_app encendida.
+import { DEFAULT_DAILY_MINUTES, DEFAULT_WEEKDAYS, FIELD_APP_ON } from './projectWorkday';
 
 // Repositorio de Proyectos sobre `projects_backoffice` (en Docker: el gateway local, no la nube).
 // Las pantallas solo conocen estas funciones; cambiar de fuente no las toca.
@@ -38,10 +40,6 @@ const DRAFT_SELECT = `
   turbines_involved, supervisor_id, planner_id, coordinator_id, workflow_state, return_reason,
   field_app, daily_work_minutes, work_weekdays,
   technicians:project_technicians(collaborator_id, is_active, team_id)`;
-// Jornada de un proyecto que aún no la tiene (la misma inicial del asistente): 576 minutos, de lunes a viernes.
-const DEFAULT_DAILY_MINUTES = 576;
-const DEFAULT_WEEKDAYS = [1, 2, 3, 4, 5];
-const FIELD_APP_ON = 'NUEVA';
 const NOT_FOUND = 'No encontramos este proyecto.';
 
 // Códigos con los que la base avisa que una función aún no existe (PGRST202 en PostgREST v12; 42883 en Postgres).
@@ -207,25 +205,36 @@ const turbinesWithDamages = async (projectId, turbineIds) => {
   }
 };
 
+const PROJECT_TURBINES_MSG = 'No se pudo guardar los aerogeneradores del proyecto';
+
 /**
- * Deja `project_turbines` como `turbineIds`: inserta los nuevos y después borra los quitados (sin diferencias no escribe).
- * Va antes que los equipos: el reparto del paso 4 solo acepta aerogeneradores del proyecto, y quitar uno borra (en la
- * base) su reparto. Uno con daños o capturas no se puede quitar: el mensaje de la base llega tal cual
- * («No se puede quitar: tiene daños o capturas»). `current` = filas ya leídas ([] en el alta: no hace falta leer).
+ * Diferencia entre `project_turbines` y `turbineIds`, sin escribir: { added, removed }. `current` = filas ya leídas
+ * ([] en el alta: no hace falta leer).
  */
-const syncProjectTurbines = async (projectId, turbineIds, current = null) => {
+const planProjectTurbines = async (projectId, turbineIds, current = null) => {
   const rows = current ?? unwrap(await supabase.from('project_turbines').select('turbine_id').eq('project_id', projectId)).data ?? [];
   const have = new Set(rows.map((r) => r.turbine_id));
   const want = new Set(turbineIds);
-  const added = [...want].filter((id) => !have.has(id));
-  const removed = [...have].filter((id) => !want.has(id));
-  const msg = 'No se pudo guardar los aerogeneradores del proyecto';
-  if (added.length > 0) {
-    failOn(await supabase.from('project_turbines').insert(added.map((turbineId) => ({ project_id: projectId, turbine_id: turbineId }))), msg);
-  }
-  if (removed.length > 0) {
-    failOn(await supabase.from('project_turbines').delete().eq('project_id', projectId).in('turbine_id', removed), msg);
-  }
+  return { added: [...want].filter((id) => !have.has(id)), removed: [...have].filter((id) => !want.has(id)) };
+};
+
+/**
+ * Quita de `project_turbines` los aerogeneradores `removed` en UNA sentencia (la base borra también su reparto del
+ * paso 4). Si uno tiene daños o capturas la base rechaza toda la sentencia con «No se puede quitar: tiene daños o
+ * capturas» (P0001), que llega tal cual. Al editar va antes que cualquier otra escritura: un rechazo no deja nada a medias.
+ */
+const removeProjectTurbines = async (projectId, removed) => {
+  if (removed.length === 0) return;
+  failOn(await supabase.from('project_turbines').delete().eq('project_id', projectId).in('turbine_id', removed), PROJECT_TURBINES_MSG);
+};
+
+/**
+ * Agrega a `project_turbines` los `added`. Va después de guardar el proyecto (la base exige que sean de su parque, ya el
+ * nuevo si cambió) y antes que los equipos (el reparto del paso 4 solo acepta aerogeneradores del proyecto).
+ */
+const addProjectTurbines = async (projectId, added) => {
+  if (added.length === 0) return;
+  failOn(await supabase.from('project_turbines').insert(added.map((turbineId) => ({ project_id: projectId, turbine_id: turbineId }))), PROJECT_TURBINES_MSG);
 };
 
 /**
@@ -614,7 +623,7 @@ const repository = {
     const technicianIds = draft.technicianIds ?? [];
     try {
       // Orden que pide la base: aerogeneradores del proyecto → equipos → su reparto → técnicos (con el id de su equipo).
-      if (Array.isArray(draft.turbineIds)) await syncProjectTurbines(projectId, draft.turbineIds, []);
+      if (Array.isArray(draft.turbineIds)) await addProjectTurbines(projectId, (await planProjectTurbines(projectId, draft.turbineIds, [])).added);
       const { ids } = Array.isArray(draft.teams) ? await syncTeams(projectId, draft.teams) : { ids: null };
       if (ids) await syncTeamTurbines(projectId, draft.teams, ids, new Set(), []);
       const teamOf = teamsByTechnician(draft.technicianTeams, ids);
@@ -707,6 +716,7 @@ const repository = {
   /**
    * Guarda los cambios del asistente en un proyecto existente. Conserva código, estado y aprobaciones (no se envían).
    * Un proyecto concluido no se edita: se rechaza antes de escribir y el update además exige que siga sin concluir.
+   * Orden: quitar aerogeneradores del proyecto → el proyecto → agregar aerogeneradores → equipos → su reparto → técnicos.
    */
   async updateProject(id, draft) {
     if (!UUID.test(String(id ?? ''))) throw new Error(NOT_FOUND);
@@ -721,6 +731,10 @@ const repository = {
     // Los equipos se revisan antes de escribir nada: quitar uno con daños se rechaza sin dejar el proyecto a medias.
     if (Array.isArray(draft.teams)) assertTurbinesNotShared(draft.teams);
     const teamPlan = Array.isArray(draft.teams) ? await planTeams(id, draft.teams) : null;
+    // Primera escritura: quitar los aerogeneradores que ya no son del proyecto (una sentencia). Si la base lo rechaza
+    // (daños o capturas) no se escribió nada más: ni el proyecto, ni los nuevos, ni equipos, ni técnicos.
+    const turbinePlan = Array.isArray(draft.turbineIds) ? await planProjectTurbines(id, draft.turbineIds) : null;
+    if (turbinePlan) await removeProjectTurbines(id, turbinePlan.removed);
     let update = supabase
       .from('projects_backoffice')
       .update({ ...editableColumns(draft), ...(returned && { return_reason: null }) })
@@ -734,8 +748,8 @@ const repository = {
     const { data: saved } = unwrap(await update.select('id'));
     // Sin filas guardadas: la RLS no lo permitió o el proyecto se concluyó mientras se editaba.
     if (!saved?.length) throw new Error('No se pudo guardar el proyecto: sin permiso o ya está concluido.');
-    // Aerogeneradores del proyecto antes que los equipos (su reparto solo acepta aerogeneradores del proyecto).
-    if (Array.isArray(draft.turbineIds)) await syncProjectTurbines(id, draft.turbineIds);
+    // Los nuevos, ya con el parque guardado y antes que los equipos (su reparto solo acepta aerogeneradores del proyecto).
+    if (turbinePlan) await addProjectTurbines(id, turbinePlan.added);
     // También en ejecución: editar cambia técnicos y su equipo sin pasar por el reemplazo de personal.
     const { ids, dropped } = teamPlan ? await applyTeams(teamPlan) : { ids: null, dropped: new Set() };
     if (ids) await syncTeamTurbines(id, draft.teams, ids, dropped);

@@ -18,7 +18,10 @@ import OfflineBanner from '@/components/feedback/OfflineBanner';
 import EmptyState from '@/components/ui/EmptyState';
 import { BTN_DANGER, BTN_SECONDARY, FOCUS_RING } from '@/lib/classes';
 import { cn } from '@/lib/utils';
-import { INITIAL_DRAFT, WIZARD_VERSION, avanceUnit, draftFingerprint, projectFields, stepErrors, validateStep, wizardSteps } from './projectWizardLogic';
+import {
+  INITIAL_DRAFT, LOCKED_TURBINE, WIZARD_VERSION, avanceUnit, draftFingerprint, droppedLockedTurbines, projectFields, stepErrors, validateStep,
+  wizardSteps,
+} from './projectWizardLogic';
 import { DatesStep, LocationStep, ServiceStep, TeamStep } from './ProjectWizardSteps';
 import ProjectDamagesTab from './damages/ProjectDamagesTab';
 
@@ -27,6 +30,7 @@ const STEP_LABELS = Object.freeze({ service: 'Servicio y línea', location: 'Ubi
 const DAMAGES_PARAM = 'danos';
 // Roles que gestionan los daños del proyecto (el resto con projects:write no ve el paso 5).
 const DAMAGE_ROLES = Object.freeze(['planner_palas', 'coord_palas']);
+const NO_IDS = Object.freeze([]);
 
 const WizardHeader = ({ title, subtitle, actions }) => (
   <div className="p-4 pb-0 sm:p-6 sm:pb-0 lg:p-8 lg:pb-0">
@@ -100,6 +104,12 @@ const WizardScreen = ({ storageKey, initialDraft, project, onSavedToDamages }) =
   const park = catalog.parks.find((p) => p.id === draft.parkId);
   // Aerogeneradores del parque elegido: el paso 3 elige los del proyecto y el paso 4 los reparte entre los equipos.
   const [turbines, setTurbines] = useState({ parkId: '', list: [] });
+  // Sube con «Reintentar» si no se pudieron cargar: vuelve a pedirlos.
+  const [turbinesTry, setTurbinesTry] = useState(0);
+  const retryTurbines = () => {
+    setTurbines({ parkId: '', list: [] });
+    setTurbinesTry((n) => n + 1);
+  };
   useEffect(() => {
     if (!draft.parkId) return undefined;
     let cancelled = false;
@@ -110,7 +120,7 @@ const WizardScreen = ({ storageKey, initialDraft, project, onSavedToDamages }) =
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draft.parkId]);
+  }, [draft.parkId, turbinesTry]);
   const turbinesLoaded = turbines.parkId === draft.parkId;
   const parkTurbines = turbinesLoaded ? turbines.list : [];
   const turbinesFailed = turbinesLoaded && Boolean(turbines.failed);
@@ -122,6 +132,7 @@ const WizardScreen = ({ storageKey, initialDraft, project, onSavedToDamages }) =
   const steps = wizardSteps(service?.line, { damages: mayCaptureDamages });
   const offersDamages = steps.includes('damages');
   const projectId = project?.id;
+  const lockedTurbineIds = project?.lockedTurbineIds ?? NO_IDS;
   useEffect(() => {
     if (!editing || !mayCaptureDamages || service?.line !== 'Palas') return undefined;
     let cancelled = false;
@@ -185,7 +196,9 @@ const WizardScreen = ({ storageKey, initialDraft, project, onSavedToDamages }) =
     try {
       // En edición `initialDraft` es el proyecto como se cargó de la base (un borrador local solo se restaura si su
       // huella coincide con él): lo que no cambió no se reescribe.
-      const fields = projectFields(draft, { service, park }, editing ? initialDraft : undefined);
+      const fields = projectFields(draft, { service, park, lockedTurbineIds }, editing ? initialDraft : undefined);
+      // Antes de escribir nada: uno con daños o capturas no se quita (la base también lo rechaza).
+      if (droppedLockedTurbines(fields.turbineIds, lockedTurbineIds).length > 0) throw new Error(tx(LOCKED_TURBINE));
       let id = project?.id;
       if (editing) {
         await repo.updateProject(id, fields);
@@ -259,7 +272,7 @@ const WizardScreen = ({ storageKey, initialDraft, project, onSavedToDamages }) =
 
   const body = {
     service: <ServiceStep draft={draft} set={set} services={catalog.services} service={service} />,
-    location: <LocationStep draft={draft} set={set} parks={catalog.parks} park={park} />,
+    location: <LocationStep draft={draft} set={set} parks={catalog.parks} park={park} lockedTurbineIds={lockedTurbineIds} />,
     dates: (
       <DatesStep
         draft={draft}
@@ -269,7 +282,8 @@ const WizardScreen = ({ storageKey, initialDraft, project, onSavedToDamages }) =
         invalid={errors.invalid}
         turbines={parkTurbines}
         turbinesStatus={turbinesStatus}
-        lockedTurbineIds={project?.lockedTurbineIds}
+        lockedTurbineIds={lockedTurbineIds}
+        onRetryTurbines={retryTurbines}
       />
     ),
     team: (

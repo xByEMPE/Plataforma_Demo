@@ -1,17 +1,22 @@
 import { tx } from '@/i18n/tx';
+import { DEFAULT_DAILY_MINUTES, DEFAULT_TIME_ZONE, DEFAULT_WEEKDAYS, FIELD_APP_ON } from '@/data/repositories/projectWorkday';
 
 // 3: el paso 3 elige aerogeneradores, jornada y la casilla de la app (un borrador de la versión 2 se descarta).
 export const WIZARD_VERSION = 3;
 export const WIZARD_STEPS = Object.freeze(['service', 'location', 'dates', 'team']);
 
-/** Jornada inicial: 576 minutos (9 h 36 min) de lunes a viernes (1 = lunes … 7 = domingo). */
-export const DEFAULT_DAILY_MINUTES = 576;
-export const DEFAULT_WEEKDAYS = Object.freeze([1, 2, 3, 4, 5]);
-export const DEFAULT_TIME_ZONE = 'America/Mexico_City';
+// Jornada inicial (576 minutos, lunes a viernes), zona horaria por omisión y valor de field_app: un solo lugar.
+export { DEFAULT_DAILY_MINUTES, DEFAULT_WEEKDAYS, DEFAULT_TIME_ZONE } from '@/data/repositories/projectWorkday';
 export const WEEKDAYS = Object.freeze([
   [1, 'Lunes'], [2, 'Martes'], [3, 'Miércoles'], [4, 'Jueves'], [5, 'Viernes'], [6, 'Sábado'], [7, 'Domingo'],
 ]);
 export const NO_PARK_TURBINES = 'Este parque no tiene aerogeneradores cargados. Dalos de alta en Parques Eólicos.';
+export const LOCKED_TURBINE = 'No se puede quitar: tiene daños o capturas';
+export const PICK_TURBINES = 'Elige los aerogeneradores del proyecto.';
+export const PICK_WORKDAY = 'Elige al menos un día de trabajo.';
+
+/** Aerogeneradores bloqueados (con daños o capturas) que `turbineIds` deja fuera: no se puede guardar así. */
+export const droppedLockedTurbines = (turbineIds = [], lockedTurbineIds = []) => lockedTurbineIds.filter((id) => !turbineIds.includes(id));
 
 // Zona horaria por estado del parque; el resto (o sin estado) usa la del centro.
 const STATE_TIME_ZONES = Object.freeze({
@@ -114,11 +119,13 @@ export const keepProjectTurbines = (teams = [], projectTurbineIds = []) => {
  * se cargó: el nombre se regenera solo si cambia el servicio o el parque, el cliente solo si cambia el parque y los WTG
  * solo si cambiaron los aerogeneradores elegidos; si no, se omiten y la base conserva los suyos.
  * La zona horaria sale del estado del parque; la jornada lleva sus totales por semana.
+ * `lockedTurbineIds` (con daños o capturas) nunca se quitan: con el parque guardado se agregan siempre a los elegidos.
  */
-export const projectFields = (draft, { service, park }, baseline) => {
+export const projectFields = (draft, { service, park, lockedTurbineIds = [] }, baseline) => {
   const parkChanged = !baseline || draft.parkId !== baseline.parkId;
   const serviceChanged = !baseline || draft.serviceId !== baseline.serviceId;
-  const turbineIds = [...(draft.turbineIds ?? [])];
+  const chosen = draft.turbineIds ?? [];
+  const turbineIds = [...chosen, ...(parkChanged ? [] : lockedTurbineIds.filter((id) => !chosen.includes(id)))];
   const turbinesChanged = !baseline || !sameSet(turbineIds, baseline.turbineIds ?? []);
   const dailyWorkMinutes = Number(draft.dailyWorkMinutes);
   return {
@@ -136,7 +143,7 @@ export const projectFields = (draft, { service, park }, baseline) => {
     turbineIds,
     dailyWorkMinutes,
     ...workWeek(dailyWorkMinutes, draft.workWeekdays ?? []),
-    fieldApp: draft.fieldApp ? 'NUEVA' : null,
+    fieldApp: draft.fieldApp ? FIELD_APP_ON : null,
     timeZone: timeZoneForState(park.state),
     technicianIds: draft.technicianIds,
     // Equipos del proyecto y equipo de cada técnico (la clave de equipo se traduce a id al guardar).
@@ -189,14 +196,14 @@ export const stepErrors = (step, draft, { service, park, turbines } = {}) => {
     }
     if ((draft.turbineIds ?? []).length === 0) {
       const none = turbines?.status === 'ready' && (turbines.list ?? []).length === 0;
-      missing.push(none ? tx(NO_PARK_TURBINES) : tx('Elige los aerogeneradores del proyecto.'));
+      missing.push(none ? tx(NO_PARK_TURBINES) : tx(PICK_TURBINES));
     }
     const minutes = draft.dailyWorkMinutes;
     if (minutes === '' || minutes == null) missing.push(tx('Indica los minutos por día.'));
     else if (!Number.isInteger(Number(minutes)) || Number(minutes) < 1 || Number(minutes) > 1440) {
       invalid.push(tx('Los minutos por día deben ser un número entero de 1 a 1440.'));
     }
-    if ((draft.workWeekdays ?? []).length === 0) missing.push(tx('Elige al menos un día de trabajo.'));
+    if ((draft.workWeekdays ?? []).length === 0) missing.push(tx(PICK_WORKDAY));
   }
   if (step === 'team') {
     if (!draft.supervisorId) missing.push(tx('Elige un supervisor.'));
