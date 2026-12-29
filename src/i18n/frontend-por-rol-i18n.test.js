@@ -8,6 +8,7 @@ import { APP_ROUTES } from '../config/appRoutes';
 import { ROLE_BANNERS } from '../pages/operations/projects/projectView';
 import { PLACEHOLDER_TEXTS } from '../pages/panel/sections/PlaceholderSections';
 import { SEVERITY_LABEL, STATUS_LABEL } from '../pages/ti/ticketView';
+import * as REPORT_LABELS from '../pages/operations/reports/reportLabels';
 
 // Front-end por rol: todo texto fijo que pasa por tx() (literal en el archivo o dato de una constante)
 // debe tener su traducción al inglés en literals.en.json.
@@ -78,6 +79,10 @@ const FILES = [
   'src/components/admin/TempPasswordDialog.jsx',
   'src/pages/admin/CollaboratorsByPositionSection.jsx',
   'src/pages/operations/reports/DailyReportsPage.jsx',
+  'src/pages/operations/reports/ReportDetail.jsx',
+  'src/pages/operations/reports/WeeklyView.jsx',
+  'src/pages/operations/reports/weeklyReports.js',
+  'src/pages/operations/reports/reportLabels.js',
   'src/pages/operations/review/RepairReviewPage.jsx',
   'src/pages/quality/RepairReportsPage.jsx',
   'src/pages/operations/review/DamageReviewDetail.jsx',
@@ -100,6 +105,7 @@ const FROM_CONSTANTS = [
   ...Object.values(ROLE_BANNERS),
   ...Object.values(PLACEHOLDER_TEXTS).flat(),
   ...Object.values(SEVERITY_LABEL), ...Object.values(STATUS_LABEL),
+  ...Object.entries(REPORT_LABELS).filter(([name]) => name.endsWith('_LABEL')).flatMap(([, labels]) => Object.values(labels)),
   'Severidad', 'Ticket', 'Módulo', 'Reportó', 'Estado', 'Creado', 'Pantalla', 'Rol al reportar', 'Todos',
   'Aún no hay tickets.', 'Ningún ticket coincide con los filtros.',
   'Incidencias abiertas', 'Urgentes', 'Resueltas este mes',
