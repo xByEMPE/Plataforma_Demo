@@ -180,20 +180,6 @@ const AdminPage = () => {
     await loadAdminData({ silent: true }); // la cuenta nueva aparece de inmediato en «Usuarios registrados»
   };
 
-  // Eliminar la cuenta completa (ficha, accesos y sesiones se van en cascada; la bitácora la conserva).
-  // Devuelve "" si salió bien o el mensaje a mostrar dentro del diálogo.
-  const deleteUser = async () => {
-    const target = deleteTarget;
-    const { error } = await supabase.functions.invoke("admin-delete-user", {
-      body: { target_user_id: target.id },
-    });
-    if (error) return (await functionErrorMessage(error)) || tx("No se pudo completar la operación.");
-    setDeleteTarget(null);
-    toast({ title: tx("Usuario eliminado"), description: target.full_name?.trim() || target.email });
-    await loadAdminData({ silent: true });
-    return "";
-  };
-
   const filteredUsers = users.filter((user) => {
     const matchesSearch =
       user.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -263,11 +249,6 @@ const AdminPage = () => {
                 />
               </KpiGrid>
             </BentoCard>
-          </Reveal>
-
-          {/* Registrar Usuario: tarjeta plegable (mismo patrón que «Nuevo Proyecto»), debajo del panel de estadísticas */}
-          <Reveal delay={0.08}>
-            <RegisterStaffPanel allowDev={isMaster} onSubmit={registerStaff} />
           </Reveal>
 
           {/* Gestión de Usuarios */}

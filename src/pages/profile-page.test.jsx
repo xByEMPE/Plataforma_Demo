@@ -51,8 +51,6 @@ const setUser = (email, roleKey, extra = {}) => {
   mocks.user = { id: 'u1', email, ...extra };
   mocks.roleKey = roleKey;
   mocks.fullName = 'Ada Lovelace';
-  mocks.subRole = null;
-  mocks.subRoleError = null;
 };
 // La página muestra un spinner hasta cargar; el encabezado aparece cuando ya cargó el perfil
 const renderPage = async () => {
@@ -244,50 +242,5 @@ describe('ProfilePage: inglés', () => {
     setUser('dev@x.com', 'ti_dev');
     await renderPage();
     expect(screen.getByText('Developer')).toBeInTheDocument();
-  });
-
-  it('management con sub-rol: Sub-role y Administrative', async () => {
-    setUser('gte@x.com', 'management');
-    mocks.subRole = 'administrative';
-    await renderPage();
-    expect(within(ficha()).getByText('Sub-role')).toBeInTheDocument();
-    expect(screen.getAllByText('Administrative')).toHaveLength(2); // chip + fila
-  });
-});
-
-describe('ProfilePage: sub-rol de gerencia', () => {
-  it('management con sub-rol: lo muestra como chip junto al rol y como fila de solo lectura', async () => {
-    setUser('gte@x.com', 'management');
-    mocks.subRole = 'hr';
-    await renderPage();
-    expect(screen.getByText('Gerencia')).toBeInTheDocument();
-    // chip en el resumen + fila «Sub-rol» en la ficha
-    expect(screen.getAllByText('RH')).toHaveLength(2);
-    expect(within(ficha()).getByText('Sub-rol')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Guardar Cambios' })).toBeNull();
-  });
-
-  it.each([['administrative', 'Administrativo'], ['quality', 'Calidad']])('sub-rol %s se muestra como «%s»', async (sub, etiqueta) => {
-    setUser('gte@x.com', 'management');
-    mocks.subRole = sub;
-    await renderPage();
-    expect(screen.getAllByText(etiqueta)).toHaveLength(2);
-  });
-
-  it.each(['client', 'technician', 'dev'])('%s: sin chip ni fila de sub-rol', async (role) => {
-    setUser('x@x.com', role);
-    mocks.subRole = 'hr'; // aunque la base devolviera algo, a estos roles no se les consulta ni se les muestra
-    await renderPage();
-    expect(screen.queryByText('Sub-rol')).toBeNull();
-    expect(screen.queryByText('RH')).toBeNull();
-  });
-
-  it('si la fila del personal no trae sub-rol, el perfil carga igual y sin fila', async () => {
-    setUser('gte@x.com', 'management');
-    mocks.subRoleError = true; // staff_members devuelve sub_role null
-    await renderPage();
-    expect(screen.getByText('Gerencia')).toBeInTheDocument();
-    expect(screen.queryByText('Sub-rol')).toBeNull();
-    expect(within(ficha()).getByText('Ada Lovelace')).toBeInTheDocument();
   });
 });

@@ -82,7 +82,6 @@ const Header = ({ user, onLogout, showMenuToggle = false, menuCollapsed = false,
                         <span className="text-2xl font-bold text-ink hidden sm:block">VINDGROUP</span>
                     </div>
                     </div>
-                    </div>
 
                     <div className="flex items-center gap-3 sm:gap-4">
                         {/* Preferencias (idioma, modo claro/oscuro) | cuenta. La función del tema se conecta por aparte. */}

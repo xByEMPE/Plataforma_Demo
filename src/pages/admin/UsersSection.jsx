@@ -1,5 +1,5 @@
 import { tx, dateLocale } from "@/i18n/tx";
-import React, { useId, useState } from "react";
+import React from "react";
 import { useTranslation } from "react-i18next";
 import { Label } from "@/components/ui/label";
 import { Users, Lock, Trash2, Mail } from "lucide-react";
@@ -130,28 +130,6 @@ const UsersSection = ({
                         <RoleChip role={chipFor(keyOf(user))} label={keyLabel(keyOf(user))} />
                         <Lock className="h-3 w-3 text-ink-muted" aria-hidden="true" />
                       </span>
-                    ) : user.role === "management" && user.sub_role ? (
-                      // Gerencia con sub-rol: un solo chip dorado con el sub-rol. Su menú ofrece los sub-roles de
-                      // Gerencia (guardan rol + sub-rol de inmediato) y los demás roles (sin sub-rol).
-                      <RoleMenu
-                        value={`sub:${user.sub_role}`}
-                        chipRole="management"
-                        currentLabel={getSubRoleName(user.sub_role)}
-                        ariaLabel={`${t("admin.userManagement.table.role")}: ${user.email}`}
-                        options={[
-                          ...SUB_ROLE_VALUES.map((value) => ({
-                            value: `sub:${value}`,
-                            role: "management",
-                            label: getSubRoleName(value),
-                          })),
-                          ...roleOptions.filter((o) => o.value !== "management"),
-                        ]}
-                        onChange={(next) =>
-                          next.startsWith("sub:")
-                            ? onRoleChange(user.id, "management", next.slice(4))
-                            : onRoleChange(user.id, next, null)
-                        }
-                      />
                     ) : (
                       // Editable: chip con menú propio con los roles de la plataforma. «Desarrollador» solo lo da el DEV master.
                       <RoleMenu
@@ -160,11 +138,7 @@ const UsersSection = ({
                         currentLabel={keyLabel(keyOf(user))}
                         ariaLabel={`${t("admin.userManagement.table.role")}: ${user.email}`}
                         options={roleOptions}
-                        onChange={(next) =>
-                          next === "management"
-                            ? setPending({ userId: user.id, subRole: null })
-                            : onRoleChange(user.id, next, null)
-                        }
+                        onChange={(next) => onRoleChange(user.id, next)}
                       />
                     )}
                   </td>

@@ -102,54 +102,6 @@ describe('Configuración: gerencia gestiona como un dev no Master, sin tocar cue
     expect(optionNames()).toContain('Desarrollador');
     expect(optionNames()).not.toContain('Master Dev');
   });
-
-  it('un rol que no es Gerencia se guarda de inmediato y sin sub-rol', () => {
-    const onRoleChange = vi.fn();
-    asDev(onRoleChange);
-    fireEvent.click(within(row('adm2@x.com')).getByRole('combobox'));
-    fireEvent.click(screen.getByRole('option', { name: /Técnico|Technician/ }));
-    expect(onRoleChange).toHaveBeenCalledWith('adm2', 'technician', null);
-  });
-
-  it('dev: en una cuenta de gerencia el chip único muestra el sub-rol y cambiarlo guarda rol + sub-rol', () => {
-    const onRoleChange = vi.fn();
-    asDev(onRoleChange);
-    const combos = within(row('adm2@x.com')).getAllByRole('combobox');
-    expect(combos).toHaveLength(1);
-    fireEvent.click(combos[0]);
-    // el menú lista los sub-roles por su nombre (sin prefijo «Gerencia ·») y los demás roles
-    const labels = screen.getAllByRole('option').map((o) => o.textContent.trim());
-    expect(labels).toEqual(
-      expect.arrayContaining([expect.stringMatching(/^(Calidad|Quality)$/), expect.stringMatching(/Técnico|Technician/)]),
-    );
-    expect(labels.some((l) => /·/.test(l))).toBe(false);
-    fireEvent.click(screen.getByRole('option', { name: /Calidad|Quality/ }));
-    expect(onRoleChange).toHaveBeenCalledWith('adm2', 'management', 'quality');
-  });
-});
-
-describe('Eliminar: solo Master Dev y RH', () => {
-  const del = (email) => within(row(email)).queryByRole('button', { name: new RegExp(`Eliminar: ${email}`) });
-
-  it('sin permiso (dev no Master, gerencia que no es RH): no aparece el botón en ninguna fila', () => {
-    render(<UsersSection {...baseProps} currentUserId="devme" callerIsDev />);
-    expect(screen.queryAllByRole('button', { name: /^Eliminar/ })).toHaveLength(0);
-  });
-
-  it('RH: elimina técnicos, gerencia y clientes, pero no su propia cuenta, ni cuentas dev, ni al Master', () => {
-    const onDelete = vi.fn();
-    render(<UsersSection {...baseProps} callerIsDev={false} canDelete onDelete={onDelete} />);
-    for (const email of ['adm2@x.com', 'tec@x.com', 'cli@x.com']) expect(del(email)).toBeInTheDocument();
-    for (const email of ['me@x.com', 'dev2@x.com', 'enrique.hernandez@bo.vindgroup.com.mx']) expect(del(email)).toBeNull();
-    fireEvent.click(del('tec@x.com'));
-    expect(onDelete).toHaveBeenCalledWith(expect.objectContaining({ id: 'tec', email: 'tec@x.com' }));
-  });
-
-  it('Master Dev: también elimina cuentas dev, pero nunca la suya', () => {
-    render(<UsersSection {...baseProps} currentUserId="master" isMaster canDelete onDelete={vi.fn()} />);
-    expect(del('dev2@x.com')).toBeInTheDocument();
-    expect(del('enrique.hernandez@bo.vindgroup.com.mx')).toBeNull();
-  });
 });
 
 describe('Cuenta del DEV master', () => {
