@@ -74,8 +74,11 @@ SELECT x.id, x.proyecto, current_setting('t.farm_p1')::uuid, current_setting('t.
 INSERT INTO public.repair_damage_signoffs (damage_id, signer_role, legacy_signer_id)
 VALUES (current_setting('t.dano_lib')::uuid, 'calidad', 'prueba-78'), (current_setting('t.dano_ajeno')::uuid, 'calidad', 'prueba-78'),
        (current_setting('t.dano_arch')::uuid, 'calidad', 'prueba-78');
+-- con los aerogeneradores que ya tienen daños o capturas en PE-0001-26 (ops_11 no deja dejarlos fuera del proyecto)
 INSERT INTO public.project_turbines (project_id, turbine_id)
-VALUES (current_setting('t.p1')::uuid, current_setting('t.turbina')::uuid) ON CONFLICT DO NOTHING;
+SELECT DISTINCT current_setting('t.p1')::uuid, x.id
+  FROM unnest(ARRAY[current_setting('t.turbina')::uuid] || private.project_locked_turbine_ids(current_setting('t.p1')::uuid)) AS x(id)
+ON CONFLICT DO NOTHING;
 INSERT INTO public.project_wind_farms (project_id, wind_farm_id, is_primary)
 VALUES (current_setting('t.p1')::uuid, current_setting('t.farm_p1')::uuid, true) ON CONFLICT DO NOTHING;
 INSERT INTO public.project_teams (id, project_id, name)
