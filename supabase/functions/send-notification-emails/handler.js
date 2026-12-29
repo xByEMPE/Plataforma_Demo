@@ -36,7 +36,23 @@ const safeEqual = (a, b) => {
   return diff === 0;
 };
 
-const absoluteLink = (portalUrl, link) => (portalUrl && typeof link === 'string' && link.startsWith('/') ? portalUrl + link : null);
+// Rol del JWT (sin verificar firma). Solo es confiable porque la función se publica con verify_jwt = true: la puerta de
+// Supabase ya rechazó cualquier JWT con firma inválida antes de llegar aquí. Sirve para aceptar la service_role aunque el
+// texto de la llave no sea idéntico a SUPABASE_SERVICE_ROLE_KEY (llave legacy regenerada, o el JWT que la puerta arma a
+// partir de una llave nueva sb_secret_…). NO quitar verify_jwt de esta función.
+export const jwtRole = (token) => {
+  try {
+    const part = String(token).split('.')[1];
+    if (!part) return null;
+    const b64 = part.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (part.length % 4)) % 4);
+    const role = JSON.parse(atob(b64))?.role;
+    return typeof role === 'string' ? role : null;
+  } catch {
+    return null;
+  }
+};
+
+const absoluteLink =(portalUrl, link) => (portalUrl && typeof link === 'string' && link.startsWith('/') ? portalUrl + link : null);
 
 /** Arma el correo de una persona con sus avisos (asunto, HTML y texto plano). */
 export const buildEmail = (items, portalUrl) => {
@@ -106,7 +122,7 @@ export const createHandler = ({ env, createClient, createMailer, now = () => new
 
     // 1) Solo el servidor: la service_role, nunca el JWT de una cuenta
     const token = (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '').trim();
-    if (!token || !safeEqual(token, serviceKey)) return json({ error: 'Unauthorized' }, 401);
+    if (!token || !(safeEqual(token, serviceKey) || jwtRole(token) === 'service_role')) return json({ error: 'Unauthorized' }, 401);
 
     // 2) Cuerpo opcional: { "dry_run": true } solo cuenta lo que mandaría
     let body = {};

@@ -42,6 +42,18 @@ const safeEqual = (a: string, b: string) => {
   return diff === 0
 }
 
+const jwtRole = (token: string): string | null => {
+  try {
+    const part = token.split('.')[1]
+    if (!part) return null
+    const b64 = part.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (part.length % 4)) % 4)
+    const role = JSON.parse(atob(b64))?.role
+    return typeof role === 'string' ? role : null
+  } catch {
+    return null
+  }
+}
+
 serve(async (req) => {
   // Preflight: responde sin consultar nada
   if (req.method === 'OPTIONS') {
@@ -61,8 +73,11 @@ serve(async (req) => {
   const token = (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '').trim()
   if (!token) return json(req, { error: 'Unauthorized' }, 401)
 
-  // Llamadas de backend (webhook / pipeline) con la service_role; el resto debe ser un usuario válido
-  const isService = safeEqual(token, serviceKey)
+  // Llamadas de backend (webhook / pipeline / botón Test del panel) con la service_role; el resto debe ser un usuario
+  // válido. El rol del JWT se lee sin verificar firma: es confiable solo porque la función se publica con verify_jwt = true
+  // (la puerta de Supabase ya rechazó firmas inválidas). Así se acepta la service_role aunque el texto de la llave no sea
+  // idéntico a SUPABASE_SERVICE_ROLE_KEY (llave legacy regenerada o JWT que la puerta arma desde una llave sb_secret_…).
+  const isService = safeEqual(token, serviceKey) || jwtRole(token) === 'service_role'
 
   if (!isService) {
     const { data: { user }, error: authError } = await supabaseClient.auth.getUser(token)

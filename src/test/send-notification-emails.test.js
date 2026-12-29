@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect, vi } from 'vitest';
-import { createHandler, buildEmail } from '../../supabase/functions/send-notification-emails/handler.js';
+import { createHandler, buildEmail, jwtRole } from '../../supabase/functions/send-notification-emails/handler.js';
 
 const NOW = new Date('2026-12-17T15:00:00.000Z');
 const hoursAgo = (h) => new Date(NOW.getTime() - h * 3600 * 1000).toISOString();
@@ -141,6 +141,22 @@ describe('send-notification-emails: acceso', () => {
     expect((await handler(req({}, { token: 'eyJ.jwt.de-una-cuenta' }))).status).toBe(401);
     expect(createClient).not.toHaveBeenCalled();
     expect(mailer.send).not.toHaveBeenCalled();
+  });
+
+  it('acepta un JWT con rol service_role aunque no sea idéntico a la llave; rechaza otros roles', async () => {
+    const jwt = (payload) => `eyJhbGciOiJIUzI1NiJ9.${Buffer.from(JSON.stringify(payload)).toString('base64url')}.firma`;
+    expect((await setup().handler(req({}, { token: jwt({ role: 'service_role', ref: 'proj' }) }))).status).toBe(200);
+    const { handler, createClient } = setup();
+    expect((await handler(req({}, { token: jwt({ role: 'authenticated', sub: 'u1' }) }))).status).toBe(401);
+    expect((await handler(req({}, { token: jwt({ role: 'anon' }) }))).status).toBe(401);
+    expect(createClient).not.toHaveBeenCalled();
+  });
+
+  it('jwtRole lee el rol o devuelve null si el token no es un JWT', () => {
+    expect(jwtRole(`a.${Buffer.from('{"role":"service_role"}').toString('base64url')}.c`)).toBe('service_role');
+    expect(jwtRole('eyJ.jwt.de-una-cuenta')).toBeNull();
+    expect(jwtRole('sb_secret_abc')).toBeNull();
+    expect(jwtRole(`a.${Buffer.from('{"role":5}').toString('base64url')}.c`)).toBeNull();
   });
 
   it('sin las variables de Supabase responde 500', async () => {

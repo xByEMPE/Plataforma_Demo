@@ -410,3 +410,11 @@ enabled = true
 verify_jwt = true
 import_map = "./functions/admin-delete-user/deno.json"
 entrypoint = "./functions/admin-delete-user/index.ts"
+
+# Correo de avisos: la llama el servidor con la service_role. verify_jwt es obligatorio: handler.js confía en el rol del
+# JWT porque la puerta de Supabase ya verificó la firma.
+[functions.send-notification-emails]
+enabled = true
+verify_jwt = true
+import_map = "./functions/send-notification-emails/deno.json"
+entrypoint = "./functions/send-notification-emails/index.ts"
