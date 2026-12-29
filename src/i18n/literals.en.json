@@ -1403,6 +1403,7 @@
   "hace un momento": "just now",
   "hace {{n}} d": "{{n}} d ago",
   "hace {{n}} h": "{{n}} h ago",
+  "hace {{n}} min": "{{n}} min ago",
   "{{n}} tickets": "{{n}} tickets",
   "1 ticket": "1 ticket",
   "Acceso al sistema": "System access",
