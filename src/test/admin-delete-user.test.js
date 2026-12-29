@@ -142,6 +142,37 @@ describe('admin-delete-user: reglas de la base (precheck) -> códigos HTTP', () 
     expect(log.error).toHaveBeenCalled();
   });
 
+  it.each([
+    ['HTTP 401 de PostgREST', { data: null, status: 401, error: { code: 'PGRST301', message: 'JWT expired' } }],
+    ['PGRST302 sin status', { data: null, error: { code: 'PGRST302', message: 'Anonymous access is disabled' } }],
+    ['401 sin code', { data: null, status: 401, error: { message: 'Unauthorized' } }],
+  ])('%s -> 401 Sesión no válida, sin auditar ni borrar', async (_n, precheck) => {
+    const { handler, calls, log } = setup({ precheck });
+    const res = await handler(req(valid));
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ error: 'Sesión no válida' });
+    expect(names(calls)).toEqual(['getUser', 'user:admin_delete_user_precheck']);
+    expect(log.error).not.toHaveBeenCalled();
+  });
+
+  it('una excepción inesperada responde 500 con CORS', async () => {
+    const { handler, log } = setup({ getUser: undefined });
+    const res = await handler(req(valid, { headers: { Origin: ORIGIN } }));
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: 'No se pudo eliminar al usuario' });
+    expect(res.headers.get('Access-Control-Allow-Origin')).toBe(ORIGIN);
+    expect(log.error).toHaveBeenCalled();
+  });
+
+  it('la IP auditada prefiere cf-connecting-ip y se acota a 64 caracteres', async () => {
+    const { handler, calls } = setup();
+    await handler(req(valid, { headers: { 'cf-connecting-ip': '198.51.100.7' } }));
+    expect(calls.find((c) => c[0] === 'service.rpc')[2].p_meta.ip).toBe('198.51.100.7');
+    const other = setup();
+    await other.handler(req(valid, { headers: { 'x-forwarded-for': `x, ${'9'.repeat(200)}` } }));
+    expect(other.calls.find((c) => c[0] === 'service.rpc')[2].p_meta.ip).toHaveLength(64);
+  });
+
   it('el precheck corre con el JWT de quien elimina (no con la service key)', async () => {
     const { handler, calls } = setup();
     await handler(req(valid, { token: 'jwt-de-rh' }));
@@ -184,7 +215,7 @@ describe('admin-delete-user: borrado y auditoría', () => {
       expect(a.p_target).toBe(TARGET);
       expect(a.p_info).toEqual({ target_id: TARGET, email: 'tecnico@x.com', role: 'repairer' });
       expect(a.p_request_id).toBe(REQUEST_ID);
-      expect(a.p_meta).toMatchObject({ ip: '203.0.113.9', user_agent: 'UA-Test/1.0', source: 'admin-delete-user' });
+      expect(a.p_meta).toMatchObject({ ip: '10.0.0.1', user_agent: 'UA-Test/1.0', source: 'admin-delete-user' });
     }
   });
 

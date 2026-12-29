@@ -46,11 +46,20 @@ END $$;
 DO $$ BEGIN
   ASSERT NOT has_function_privilege('authenticated', 'public.admin_create_staff_precheck(uuid,text,text,text)', 'EXECUTE'), 'T1 authenticated ejecuta el precheck';
   ASSERT NOT has_function_privilege('anon', 'public.admin_create_staff_precheck(uuid,text,text,text)', 'EXECUTE'), 'T1 anon ejecuta el precheck';
-  ASSERT NOT has_function_privilege('authenticated', 'public.admin_create_staff_finalize(uuid,uuid,text,jsonb)', 'EXECUTE'), 'T1 authenticated ejecuta finalize';
+  ASSERT NOT has_function_privilege('authenticated', 'public.admin_create_staff_finalize(uuid,uuid,text,text,jsonb)', 'EXECUTE'), 'T1 authenticated ejecuta finalize';
+  ASSERT NOT has_function_privilege('anon', 'public.admin_create_staff_finalize(uuid,uuid,text,text,jsonb)', 'EXECUTE'), 'T1 anon ejecuta finalize';
+  ASSERT NOT has_function_privilege('authenticated', 'public.admin_create_staff_rollback(uuid,uuid,text,jsonb)', 'EXECUTE'), 'T1 authenticated revierte altas';
+  ASSERT NOT has_function_privilege('anon', 'public.admin_create_staff_rollback(uuid,uuid,text,jsonb)', 'EXECUTE'), 'T1 anon revierte altas';
   ASSERT NOT has_function_privilege('authenticated', 'public.admin_delete_user_audit(uuid,text,uuid,jsonb,uuid,jsonb)', 'EXECUTE'), 'T1 authenticated audita bajas';
+  ASSERT NOT has_function_privilege('anon', 'public.admin_delete_user_audit(uuid,text,uuid,jsonb,uuid,jsonb)', 'EXECUTE'), 'T1 anon audita bajas';
   ASSERT NOT has_function_privilege('authenticated', 'private.actor_can(uuid,text,text)', 'EXECUTE'), 'T1 authenticated ejecuta actor_can';
+  ASSERT NOT has_function_privilege('anon', 'private.actor_can(uuid,text,text)', 'EXECUTE'), 'T1 anon ejecuta actor_can';
+  ASSERT NOT has_function_privilege('authenticated', 'private.actor_is_master(uuid)', 'EXECUTE'), 'T1 authenticated ejecuta actor_is_master';
+  ASSERT NOT has_function_privilege('anon', 'private.actor_is_master(uuid)', 'EXECUTE'), 'T1 anon ejecuta actor_is_master';
+  ASSERT to_regprocedure('public.admin_create_staff_finalize(uuid,uuid,text,jsonb)') IS NULL, 'T1 sigue la firma vieja de finalize';
   ASSERT has_function_privilege('service_role', 'public.admin_create_staff_precheck(uuid,text,text,text)', 'EXECUTE'), 'T1 service_role sin precheck';
-  ASSERT has_function_privilege('service_role', 'public.admin_create_staff_finalize(uuid,uuid,text,jsonb)', 'EXECUTE'), 'T1 service_role sin finalize';
+  ASSERT has_function_privilege('service_role', 'public.admin_create_staff_finalize(uuid,uuid,text,text,jsonb)', 'EXECUTE'), 'T1 service_role sin finalize';
+  ASSERT has_function_privilege('service_role', 'public.admin_create_staff_rollback(uuid,uuid,text,jsonb)', 'EXECUTE'), 'T1 service_role sin rollback';
   ASSERT has_function_privilege('service_role', 'public.admin_delete_user_audit(uuid,text,uuid,jsonb,uuid,jsonb)', 'EXECUTE'), 'T1 service_role sin auditoría';
 END $$;
 SELECT pg_temp.como((SELECT rh::text FROM t_ids), 'hr_admin@vindgroup.test');
@@ -107,7 +116,7 @@ BEGIN
   ASSERT (SELECT assigned_by FROM public.user_roles WHERE user_id = 'f0010000-0000-4000-8000-000000000001' AND role_key = 'planner_mtto') IS NULL,
          'datos: dentro de Auth el rol ya tenía quién lo asignó';
   r := pg_temp.como_rol('service_role', $q$SELECT public.admin_create_staff_finalize((SELECT rh FROM t_ids), 'f0010000-0000-4000-8000-000000000001',
-                                                       'planner_mtto', '{"source":"admin-create-staff-user","request_id":"r-1"}')::text$q$);
+                                                       'Nuevo.Fn01@vindgroup.test', 'planner_mtto', '{"source":"admin-create-staff-user","request_id":"r-1"}')::text$q$);
   ASSERT r = 'ok:f0010000-0000-4000-8000-000000000001', 'T4 finalize falló: ' || r;
   ASSERT (SELECT invited_by FROM public.staff_members WHERE user_id = 'f0010000-0000-4000-8000-000000000001') = (SELECT rh FROM t_ids),
          'T4 invited_by no es quien dio de alta';
@@ -124,20 +133,67 @@ BEGIN
   ASSERT pg_temp.pre((SELECT rh FROM t_ids), 'nuevo.fn01@vindgroup.test', 'Nuevo Fn01', 'planner_mtto') = '23505', 'T4 correo repetido aceptado';
 END $$;
 
--- T5 finalize exige el alta completa y el permiso del actor ------------------------------------------------------------------
+-- T5 finalize exige el alta completa, el permiso del actor, las reglas del rol y una cuenta recién creada con ese correo ------
 SELECT pg_temp.sin_jwt();
 INSERT INTO auth.users (id, aud, role, email, email_confirmed_at, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
 VALUES ('f0010000-0000-4000-8000-000000000002', 'authenticated', 'authenticated', 'sinrol.fn01@vindgroup.test', now(),
         '{"provider":"email","providers":["email"]}', '{"full_name":"Sin Rol"}', now(), now());   -- quedó como cliente
-DO $$ BEGIN
-  ASSERT pg_temp.como_rol('service_role', $q$SELECT public.admin_create_staff_finalize((SELECT rh FROM t_ids), 'f0010000-0000-4000-8000-000000000002', 'repairer')::text$q$) = 'P0001',
+CREATE FUNCTION pg_temp.fin(p_actor uuid, p_user uuid, p_email text, p_key text) RETURNS text LANGUAGE sql AS $$
+  SELECT pg_temp.como_rol('service_role', format('SELECT public.admin_create_staff_finalize(%L, %L, %L, %L)::text', p_actor, p_user, p_email, p_key));
+$$;
+DO $$
+DECLARE i t_ids%ROWTYPE;
+BEGIN
+  SELECT * INTO i FROM t_ids;
+  ASSERT pg_temp.fin(i.rh, 'f0010000-0000-4000-8000-000000000002', 'sinrol.fn01@vindgroup.test', 'repairer') = 'P0001',
          'T5 finalize aceptó una cuenta sin ficha de personal';
-  ASSERT pg_temp.como_rol('service_role', $q$SELECT public.admin_create_staff_finalize((SELECT rh FROM t_ids), 'f0010000-0000-4000-8000-000000000001', 'repairer')::text$q$) = 'P0001',
+  ASSERT pg_temp.fin(i.rh, 'f0010000-0000-4000-8000-000000000001', 'nuevo.fn01@vindgroup.test', 'repairer') = 'P0001',
          'T5 finalize aceptó un rol distinto al creado';
-  ASSERT pg_temp.como_rol('service_role', $q$SELECT public.admin_create_staff_finalize((SELECT kevin FROM t_ids), 'f0010000-0000-4000-8000-000000000001', 'planner_mtto')::text$q$) = '42501',
+  ASSERT pg_temp.fin(i.kevin, 'f0010000-0000-4000-8000-000000000001', 'nuevo.fn01@vindgroup.test', 'planner_mtto') = '42501',
          'T5 finalize con un actor sin permiso';
-  ASSERT pg_temp.como_rol('service_role', $q$SELECT public.admin_create_staff_finalize((SELECT rh FROM t_ids), gen_random_uuid(), 'planner_mtto')::text$q$) = 'P0002',
+  ASSERT pg_temp.fin(i.rh, gen_random_uuid(), 'nuevo.fn01@vindgroup.test', 'planner_mtto') = 'P0002',
          'T5 finalize con un usuario inexistente';
+  ASSERT pg_temp.fin(i.rh, 'f0010000-0000-4000-8000-000000000001', 'otro@vindgroup.test', 'planner_mtto') = '22023',
+         'T5 finalize con otro correo';
+  ASSERT pg_temp.fin(i.rh, 'f0010000-0000-4000-8000-000000000001', NULL, 'planner_mtto') = '22023', 'T5 finalize sin correo';
+  ASSERT pg_temp.fin(i.rh, 'f0010000-0000-4000-8000-000000000001', 'nuevo.fn01@vindgroup.test', 'client') = '22023', 'T5 finalize con rol client';
+  ASSERT pg_temp.fin(i.master, 'f0010000-0000-4000-8000-000000000001', 'nuevo.fn01@vindgroup.test', 'ti_lead') = '22023', 'T5 finalize con ti_lead';
+  ASSERT pg_temp.fin(i.rh, 'f0010000-0000-4000-8000-000000000001', 'nuevo.fn01@vindgroup.test', 'ti_dev') = '42501', 'T5 RH finalizó un ti_dev';
+  ASSERT pg_temp.fin(i.rh, 'f0010000-0000-4000-8000-000000000001', 'nuevo.fn01@vindgroup.test', 'no_existe') = '22023', 'T5 finalize con rol inexistente';
+  -- una cuenta vieja (no la que se acaba de crear) no se finaliza aunque coincida todo
+  ASSERT pg_temp.fin(i.rh, i.kevin, 'supervisor@vindgroup.test', 'supervisor') = '22023', 'T5 finalize sobre una cuenta vieja';
+END $$;
+
+-- T5b alta revertida: devuelve la invitación a pendiente y audita con el actor -----------------------------------------------
+SELECT pg_temp.sin_jwt();
+INSERT INTO auth.users (id, aud, role, email, email_confirmed_at, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
+VALUES ('f0010000-0000-4000-8000-000000000003', 'authenticated', 'authenticated', 'inv.fn01@vindgroup.test', now(),
+        '{"provider":"email","providers":["email"],"role_key":"gestor_doc"}', '{"full_name":"Inv Fn01"}', now(), now());
+DO $$
+DECLARE r text;
+BEGIN
+  ASSERT (SELECT accepted_user_id FROM public.staff_invitations WHERE email = 'inv.fn01@vindgroup.test') = 'f0010000-0000-4000-8000-000000000003',
+         'datos: handle_new_user no consumió la invitación';
+  ASSERT pg_temp.como_rol('service_role', $q$SELECT public.admin_create_staff_rollback((SELECT rh FROM t_ids), 'f0010000-0000-4000-8000-000000000003', 'otro@x.com')::text$q$) = '22023',
+         'T5b rollback con otro correo';
+  ASSERT pg_temp.como_rol('service_role', $q$SELECT public.admin_create_staff_rollback((SELECT rh FROM t_ids), (SELECT kevin FROM t_ids), 'supervisor@vindgroup.test')::text$q$) = '22023',
+         'T5b rollback sobre una cuenta vieja';
+  ASSERT pg_temp.como_rol('service_role', $q$SELECT public.admin_create_staff_rollback((SELECT rh FROM t_ids), gen_random_uuid(), 'x@x.com')::text$q$) = 'P0002',
+         'T5b rollback sobre una cuenta inexistente';
+  r := pg_temp.como_rol('service_role', $q$SELECT public.admin_create_staff_rollback((SELECT rh FROM t_ids), 'f0010000-0000-4000-8000-000000000003',
+                                              'inv.fn01@vindgroup.test', '{"reason":"finalize: P0001"}')::text$q$);
+  ASSERT r = 'ok:1', 'T5b rollback no devolvió una invitación: ' || r;
+  ASSERT (SELECT accepted_at IS NULL AND accepted_user_id IS NULL FROM public.staff_invitations WHERE email = 'inv.fn01@vindgroup.test'),
+         'T5b la invitación no quedó pendiente';
+  ASSERT EXISTS (SELECT 1 FROM public.audit_logs l, t_ids
+                  WHERE l.action = 'STAFF_CREATE_ROLLED_BACK' AND l.user_id = t_ids.rh AND l.record_id = 'f0010000-0000-4000-8000-000000000003'
+                    AND l.metadata ->> 'reason' = 'finalize: P0001' AND (l.metadata ->> 'invitations_reset')::int = 1),
+         'T5b la reversa no quedó auditada con el actor';
+END $$;
+DELETE FROM auth.users WHERE id = 'f0010000-0000-4000-8000-000000000003';   -- auth.admin.deleteUser
+DO $$ BEGIN
+  ASSERT (SELECT accepted_at IS NULL FROM public.staff_invitations WHERE email = 'inv.fn01@vindgroup.test'), 'T5b la invitación no sigue pendiente tras borrar';
+  ASSERT pg_temp.pre((SELECT rh FROM t_ids), 'inv.fn01@vindgroup.test', 'Inv Fn01', 'gestor_doc') LIKE 'ok:%', 'T5b el correo no se puede volver a dar de alta';
 END $$;
 
 -- T6 baja: precheck de siempre con el JWT de quien elimina + auditoría con el actor + DELETE de Auth (simulado) ---------------

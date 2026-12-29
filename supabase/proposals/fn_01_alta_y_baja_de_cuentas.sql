@@ -14,9 +14,12 @@
 --     pasa por la base). Devuelve el correo y el nombre normalizados. Además rechaza (23505) un correo con invitación
 --     pendiente de OTRO rol: handle_new_user usaría el rol de la invitación y el alta fallaría después (la RPC local lo
 --     revertía todo; en la nube la invitación quedaría marcada como aceptada).
---   • admin_create_staff_finalize(actor, usuario, rol)  después de auth.admin.createUser({ app_metadata: { role_key } }):
---     handle_new_user ya creó staff_members y user_roles; aquí se exige que el alta quede completa (P0001 si no, y la
---     función borra la cuenta), se anota quién la dio de alta (invited_by, assigned_by) y se audita con el actor.
+--   • admin_create_staff_finalize(actor, usuario, correo, rol)  después de auth.admin.createUser({ app_metadata: { role_key } }):
+--     handle_new_user ya creó staff_members y user_roles; aquí se repiten permiso y reglas del rol, se exige una cuenta
+--     recién creada con el correo esperado y el alta completa (P0001 si no, y la función borra la cuenta), se anota quién
+--     la dio de alta (invited_by, assigned_by) y se audita con el actor.
+--   • admin_create_staff_rollback(actor, usuario, correo)  antes de borrar una cuenta cuya alta falló en la base: devuelve
+--     a pendiente la invitación consumida y audita STAFF_CREATE_ROLLED_BACK con el actor.
 --   • admin_delete_user_audit(actor, evento, usuario, info)  bitácora con el actor del borrado (USER_DELETE_REQUESTED /
 --     USER_DELETE / USER_DELETE_FAILED). La validación es la de siempre, admin_delete_user_precheck (staff_04 / rol_03),
 --     con el JWT de quien elimina; el borrado lo hace auth.admin.deleteUser y las cascadas y triggers hacen el resto,
@@ -96,22 +99,38 @@ BEGIN
 END $function$;
 
 -- 2) Alta: lo que hacía register_staff_with_key después de insertar en auth.users ---------------------------------------
-CREATE OR REPLACE FUNCTION public.admin_create_staff_finalize(p_actor uuid, p_user uuid, p_role_key text, p_meta jsonb DEFAULT '{}'::jsonb)
+-- Ronda 1: recibe el correo esperado, repite las reglas del rol y solo acepta una cuenta recién creada (10 minutos).
+DROP FUNCTION IF EXISTS public.admin_create_staff_finalize(uuid, uuid, text, jsonb);   -- firma de la primera versión (solo Docker)
+CREATE OR REPLACE FUNCTION public.admin_create_staff_finalize(p_actor uuid, p_user uuid, p_email text, p_role_key text,
+                                                              p_meta jsonb DEFAULT '{}'::jsonb)
  RETURNS uuid
  LANGUAGE plpgsql
  SECURITY DEFINER
  SET search_path TO ''
 AS $function$
 DECLARE
-  v_actor_staff boolean;
-  v_email       text;
+  master_email     constant text := 'enrique.hernandez@bo.vindgroup.com.mx';
+  caller_is_master boolean := private.actor_is_master(p_actor);
+  v_actor_staff    boolean;
+  v_email          text;
+  v_created        timestamptz;
 BEGIN
-  IF NOT private.actor_is_master(p_actor) AND NOT private.actor_can(p_actor, 'users', 'create') THEN
+  IF NOT caller_is_master AND NOT private.actor_can(p_actor, 'users', 'create') THEN
     RAISE EXCEPTION 'Solo Recursos Humanos y TI dan de alta accesos' USING ERRCODE = '42501';
   END IF;
-  SELECT u.email INTO v_email FROM auth.users u WHERE u.id = p_user;
+  IF p_role_key IS NULL OR p_role_key IN ('client', 'ti_lead') OR NOT EXISTS (SELECT 1 FROM public.role_keys k WHERE k.key = p_role_key) THEN
+    RAISE EXCEPTION 'Rol no valido: %', p_role_key USING ERRCODE = '22023';
+  END IF;
+  IF p_role_key = 'ti_dev' AND NOT caller_is_master THEN
+    RAISE EXCEPTION 'Solo % puede registrar el rol dev', master_email USING ERRCODE = '42501';
+  END IF;
+  SELECT u.email, u.created_at INTO v_email, v_created FROM auth.users u WHERE u.id = p_user;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Usuario no encontrado' USING ERRCODE = 'P0002';
+  END IF;
+  IF lower(coalesce(v_email, '')) <> lower(btrim(coalesce(p_email, '')))
+     OR v_created IS NULL OR v_created < now() - interval '10 minutes' THEN
+    RAISE EXCEPTION 'La cuenta no es la que se acaba de crear' USING ERRCODE = '22023';
   END IF;
   -- handle_new_user atrapa sus errores para no bloquear a Auth: aquí sí exigimos que el alta haya quedado completa.
   IF NOT EXISTS (SELECT 1 FROM public.staff_members sm WHERE sm.user_id = p_user)
@@ -133,6 +152,42 @@ BEGIN
          jsonb_strip_nulls(coalesce(p_meta, '{}'::jsonb) || jsonb_build_object('actor_email', a.email, 'txid', txid_current()))
     FROM (SELECT 1) AS one LEFT JOIN private.actor_identity(p_actor) AS a ON true;
   RETURN p_user;
+END $function$;
+
+-- 2b) Alta revertida (Ronda 1): la Edge Function la llama ANTES de borrar la cuenta recién creada cuando la base falló.
+-- Devuelve a pendiente la invitación que handle_new_user marcó como aceptada y deja constancia con el actor. No exige el
+-- permiso (si el actor lo perdió entre pasos, igual hay que limpiar), pero solo actúa sobre una cuenta de hace minutos con
+-- el correo esperado.
+CREATE OR REPLACE FUNCTION public.admin_create_staff_rollback(p_actor uuid, p_user uuid, p_email text, p_meta jsonb DEFAULT '{}'::jsonb)
+ RETURNS integer
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+DECLARE
+  v_email   text;
+  v_created timestamptz;
+  v_reset   integer;
+BEGIN
+  SELECT u.email, u.created_at INTO v_email, v_created FROM auth.users u WHERE u.id = p_user;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Usuario no encontrado' USING ERRCODE = 'P0002';
+  END IF;
+  IF lower(coalesce(v_email, '')) <> lower(btrim(coalesce(p_email, '')))
+     OR v_created IS NULL OR v_created < now() - interval '10 minutes' THEN
+    RAISE EXCEPTION 'La cuenta no es la que se acaba de crear' USING ERRCODE = '22023';
+  END IF;
+
+  UPDATE public.staff_invitations SET accepted_at = NULL, accepted_user_id = NULL WHERE accepted_user_id = p_user;
+  GET DIAGNOSTICS v_reset = ROW_COUNT;
+
+  INSERT INTO public.audit_logs (user_id, user_role, action, table_name, record_id, old_data, new_data, metadata)
+  SELECT p_actor, a.role, 'STAFF_CREATE_ROLLED_BACK', 'auth.users', p_user::text,
+         jsonb_build_object('email', v_email), NULL,
+         jsonb_strip_nulls(coalesce(p_meta, '{}'::jsonb) || jsonb_build_object(
+           'actor_email', a.email, 'invitations_reset', v_reset, 'txid', txid_current()))
+    FROM (SELECT 1) AS one LEFT JOIN private.actor_identity(p_actor) AS a ON true;
+  RETURN v_reset;
 END $function$;
 
 -- 3) Baja: bitácora con el actor (la validación es admin_delete_user_precheck con el JWT de quien elimina) ----------------
@@ -165,10 +220,12 @@ END $function$;
 
 -- 4) Solo service_role (en Supabase las funciones nuevas de public se conceden por defecto a anon y authenticated) --------
 REVOKE ALL ON FUNCTION public.admin_create_staff_precheck(uuid, text, text, text) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION public.admin_create_staff_finalize(uuid, uuid, text, jsonb) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.admin_create_staff_finalize(uuid, uuid, text, text, jsonb) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.admin_create_staff_rollback(uuid, uuid, text, jsonb) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.admin_delete_user_audit(uuid, text, uuid, jsonb, uuid, jsonb) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.admin_create_staff_precheck(uuid, text, text, text) TO service_role;
-GRANT EXECUTE ON FUNCTION public.admin_create_staff_finalize(uuid, uuid, text, jsonb) TO service_role;
+GRANT EXECUTE ON FUNCTION public.admin_create_staff_finalize(uuid, uuid, text, text, jsonb) TO service_role;
+GRANT EXECUTE ON FUNCTION public.admin_create_staff_rollback(uuid, uuid, text, jsonb) TO service_role;
 GRANT EXECUTE ON FUNCTION public.admin_delete_user_audit(uuid, text, uuid, jsonb, uuid, jsonb) TO service_role;
 
 NOTIFY pgrst, 'reload schema';
@@ -176,5 +233,6 @@ NOTIFY pgrst, 'reload schema';
 COMMIT;
 
 -- Reversa: DROP FUNCTION public.admin_delete_user_audit(uuid, text, uuid, jsonb, uuid, jsonb),
---   public.admin_create_staff_finalize(uuid, uuid, text, jsonb), public.admin_create_staff_precheck(uuid, text, text, text),
+--   public.admin_create_staff_rollback(uuid, uuid, text, jsonb),
+--   public.admin_create_staff_finalize(uuid, uuid, text, text, jsonb), public.admin_create_staff_precheck(uuid, text, text, text),
 --   private.actor_is_master(uuid), private.actor_can(uuid, text, text);

@@ -8,9 +8,12 @@
 //     -> public.admin_create_staff_precheck (las mismas validaciones, mensajes y SQLSTATE de register_staff_with_key)
 //   - la contraseña inicial: 8+ caracteres, mayúscula, minúscula y un caracter especial (mismo mensaje que la RPC)
 //   - handle_new_user crea staff_members y user_roles a partir de app_metadata.role_key (solo lo escribe el service role)
-//   - public.admin_create_staff_finalize exige el alta completa, anota quién la hizo y la audita
+//   - public.admin_create_staff_finalize repite permiso y reglas del rol, exige el alta completa de ESA cuenta recién
+//     creada, anota quién la hizo y la audita
+//   - si algo falla después de crear la cuenta: public.admin_create_staff_rollback (invitación a pendiente + auditoría)
+//     y auth.admin.deleteUser
 //
-// Orden: JWT -> cuerpo -> precheck -> contraseña -> auth.admin.createUser -> finalize (si falla: se borra la cuenta)
+// Orden: JWT -> cuerpo -> precheck -> contraseña -> auth.admin.createUser -> finalize (si falla: reversa y se borra)
 // Contrato (igual que el gateway local): POST { email, full_name, role_key, password } -> 200 { user_id } | 4xx { error }
 
 // SQLSTATE que lanza la base -> estado HTTP (el mismo mapa que docker/local-db/api/gateway.mjs)
@@ -29,6 +32,35 @@ export const isValidInitialPassword = (p) =>
   typeof p === 'string' && p.length >= 8 && /[A-Z]/.test(p) && /[a-z]/.test(p) && /[^A-Za-z0-9]/.test(p);
 
 const str = (v) => (v === undefined || v === null ? null : String(v));
+const oneLine = (s, max = 300) => String(s ?? '').replace(/[\r\n]+/g, ' ').slice(0, max);
+
+// IP del cliente para la auditoría: cf-connecting-ip si viene; si no, el último salto de x-forwarded-for (el que agregó
+// el proxy de Supabase; los anteriores los puede inventar el cliente). Acotada a 64 caracteres.
+export const clientIp = (req) => {
+  const cf = (req.headers.get('cf-connecting-ip') ?? '').trim();
+  const hops = (req.headers.get('x-forwarded-for') ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  return oneLine(cf || hops.at(-1) || '', 64) || undefined;
+};
+
+// Error de la Admin API de Auth -> [estado, mensaje] o null (502). supabase-js 2.38 no trae `code`: se mira `status`
+// y mensajes concretos de GoTrue; `code` solo se usa si viene (versiones nuevas).
+export const mapAuthError = (err) => {
+  const msg = String(err?.message ?? '');
+  const status = Number(err?.status) || 0;
+  const code = err?.code;
+  if (code === 'email_exists' || code === 'user_already_exists' || /already (been )?registered|user already exists|email address already/i.test(msg)) {
+    return [409, 'Ese correo ya tiene cuenta'];
+  }
+  if (code === 'weak_password' || /password should|password is known to be weak|weak password|password (is )?too short/i.test(msg)) {
+    return [400, PASSWORD_ERROR];
+  }
+  if (code === 'email_address_invalid' || /unable to validate email address|invalid email/i.test(msg)) {
+    return [400, 'Correo no valido'];
+  }
+  if (status === 429) return [429, 'Demasiadas solicitudes; intenta mas tarde'];
+  if (status === 400 || status === 422) return [400, FAIL];
+  return null;
+};
 
 /**
  * @param {{
@@ -61,7 +93,7 @@ export const createHandler = ({ env, createClient, randomUUID = () => crypto.ran
     return json(req, { error: status === 500 ? FAIL : error.message }, status);
   };
 
-  return async (req) => {
+  const handle = async (req) => {
     if (req.method === 'OPTIONS') return new Response('ok', { status: 200, headers: cors(req) });
     if (req.method !== 'POST') return json(req, { error: 'Method not allowed' }, 405);
 
@@ -113,37 +145,66 @@ export const createHandler = ({ env, createClient, randomUUID = () => crypto.ran
     });
     const newId = created?.user?.id;
     if (createError || !newId) {
-      const msg = createError?.message ?? '';
-      if (createError?.code === 'email_exists' || /already|registered|exists|duplicate/i.test(msg)) {
-        return json(req, { error: 'Ese correo ya tiene cuenta' }, 409);
-      }
-      if (createError?.code === 'weak_password' || /password/i.test(msg)) {
-        return json(req, { error: PASSWORD_ERROR }, 400);
-      }
-      log.error('[admin-create-staff-user] createUser:', createError);
+      const mapped = createError ? mapAuthError(createError) : null;
+      if (mapped) return json(req, { error: mapped[1] }, mapped[0]);
+      log.error('[admin-create-staff-user] createUser:', createError ?? 'sin usuario en la respuesta');
       return json(req, { error: FAIL }, 502);
     }
 
-    // 6) Lo que queda en la base: alta completa, quién la hizo y auditoría. Si falla, la cuenta no se queda a medias.
-    const { error: finError } = await admin.rpc('admin_create_staff_finalize', {
-      p_actor: actor.id,
-      p_user: newId,
-      p_role_key: pre.role_key,
-      p_meta: {
-        source: 'admin-create-staff-user',
-        request_id: randomUUID(),
-        ip: (req.headers.get('x-forwarded-for') ?? '').split(',')[0].trim() || undefined,
-      },
-    });
-    if (finError) {
-      const { error: delError } = await admin.auth.admin.deleteUser(newId);
-      if (delError) {
-        log.error('[admin-create-staff-user] la base falló y NO se pudo borrar la cuenta creada', newId, delError);
-        return json(req, { error: FAIL, user_id: newId, rolled_back: false }, 500);
+    // 6) Desde aquí la cuenta existe: cualquier fallo (error o excepción) la revierte para no dejarla a medias
+    const meta = { source: 'admin-create-staff-user', request_id: randomUUID(), ip: clientIp(req) };
+
+    const rollback = async (reason) => {
+      try {
+        const { error } = await admin.rpc('admin_create_staff_rollback', {
+          p_actor: actor.id,
+          p_user: newId,
+          p_email: pre.email,
+          p_meta: { ...meta, reason: oneLine(reason, 200) },
+        });
+        if (error) log.error('[admin-create-staff-user] no se pudo registrar la reversa:', error);
+      } catch (e) {
+        log.error('[admin-create-staff-user] no se pudo registrar la reversa:', e);
       }
+      try {
+        const { error } = await admin.auth.admin.deleteUser(newId);
+        if (!error) return true;
+        log.error('[admin-create-staff-user] NO se pudo borrar la cuenta creada', newId, error);
+      } catch (e) {
+        log.error('[admin-create-staff-user] NO se pudo borrar la cuenta creada', newId, e);
+      }
+      return false;
+    };
+    const notRolledBack = () => json(req, { error: FAIL, user_id: newId, rolled_back: false }, 500);
+
+    let finError;
+    try {
+      ({ error: finError } = await admin.rpc('admin_create_staff_finalize', {
+        p_actor: actor.id,
+        p_user: newId,
+        p_email: pre.email,
+        p_role_key: pre.role_key,
+        p_meta: meta,
+      }));
+    } catch (e) {
+      log.error('[admin-create-staff-user] finalize lanzó una excepción:', e);
+      return (await rollback(`finalize: ${e?.message ?? e}`)) ? json(req, { error: FAIL }, 500) : notRolledBack();
+    }
+    if (finError) {
+      if (!(await rollback(`finalize: ${finError.code ?? ''} ${finError.message ?? ''}`))) return notRolledBack();
       return dbError(req, 'finalize', finError);
     }
 
     return json(req, { user_id: newId }, 200);
+  };
+
+  // Ninguna excepción sale sin respuesta (ni sin CORS)
+  return async (req) => {
+    try {
+      return await handle(req);
+    } catch (e) {
+      log.error('[admin-create-staff-user] error inesperado:', e);
+      return json(req, { error: FAIL }, 500);
+    }
   };
 };

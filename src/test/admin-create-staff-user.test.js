@@ -1,6 +1,11 @@
 // @vitest-environment node
 import { describe, it, expect, vi } from 'vitest';
-import { createHandler, isValidInitialPassword } from '../../supabase/functions/admin-create-staff-user/handler.js';
+import {
+  createHandler,
+  isValidInitialPassword,
+  clientIp,
+  mapAuthError,
+} from '../../supabase/functions/admin-create-staff-user/handler.js';
 
 const ACTOR = '11111111-1111-4111-8111-111111111111';
 const NEW_ID = '22222222-2222-4222-8222-222222222222';
@@ -24,31 +29,36 @@ const setup = (overrides = {}) => {
     },
     create: { data: { user: { id: NEW_ID } }, error: null },
     finalize: { data: NEW_ID, error: null },
+    rollback: { data: 0, error: null },
     del: { data: {}, error: null },
     ...overrides,
   };
-  const createClient = (url, key, options = {}) => {
+  // un valor de estado que sea función se ejecuta (sirve para simular excepciones)
+  const out = (v) => (typeof v === 'function' ? v() : v);
+  const createClient = (url, key) => {
     calls.push(['createClient', key]);
     return {
       auth: {
         getUser: async (token) => {
           calls.push(['getUser', token]);
-          return state.getUser;
+          return out(state.getUser);
         },
         admin: {
           createUser: async (attrs) => {
             calls.push(['createUser', attrs]);
-            return state.create;
+            return out(state.create);
           },
           deleteUser: async (id) => {
             calls.push(['deleteUser', id]);
-            return state.del;
+            return out(state.del);
           },
         },
       },
       rpc: async (name, args) => {
         calls.push(['rpc', name, args]);
-        return name === 'admin_create_staff_precheck' ? state.precheck : state.finalize;
+        if (name === 'admin_create_staff_precheck') return out(state.precheck);
+        if (name === 'admin_create_staff_rollback') return out(state.rollback);
+        return out(state.finalize);
       },
     };
   };
@@ -112,6 +122,15 @@ describe('admin-create-staff-user: acceso y cuerpo', () => {
     const res = await handler(req(valid));
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({ error: 'Internal error' });
+  });
+
+  it('una excepción inesperada responde 500 con CORS', async () => {
+    const { handler, log } = setup({ getUser: () => { throw new Error('red caída'); } });
+    const res = await handler(req(valid, { headers: { Origin: ORIGIN } }));
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: 'No se pudo registrar al usuario' });
+    expect(res.headers.get('Access-Control-Allow-Origin')).toBe(ORIGIN);
+    expect(log.error).toHaveBeenCalled();
   });
 
   it('usa solo la service key (nunca una clave en el código)', async () => {
@@ -217,48 +236,125 @@ describe('admin-create-staff-user: alta con la Admin API', () => {
     });
   });
 
-  it('finalize recibe el actor del JWT, la cuenta nueva y el rol', async () => {
+  it('finalize recibe el actor del JWT, la cuenta nueva, su correo y el rol (IP = último salto)', async () => {
     const { handler, calls } = setup();
     await handler(req(valid));
     const fin = calls.find((c) => c[1] === 'admin_create_staff_finalize');
     expect(fin[2]).toEqual({
       p_actor: ACTOR,
       p_user: NEW_ID,
+      p_email: 'nuevo@vindgroup.test',
       p_role_key: 'planner_mtto',
-      p_meta: { source: 'admin-create-staff-user', request_id: REQUEST_ID, ip: '203.0.113.9' },
+      p_meta: { source: 'admin-create-staff-user', request_id: REQUEST_ID, ip: '10.0.0.1' },
     });
+    expect(names(calls)).not.toContain('admin_create_staff_rollback');
   });
 
-  it('Auth dice que el correo ya existe -> 409', async () => {
-    const { handler, calls } = setup({ create: { data: { user: null }, error: { code: 'email_exists', message: 'A user with this email address has already been registered' } } });
+  it('la IP auditada prefiere cf-connecting-ip', async () => {
+    const { handler, calls } = setup();
+    await handler(req(valid, { headers: { 'cf-connecting-ip': '198.51.100.7' } }));
+    expect(calls.find((c) => c[1] === 'admin_create_staff_finalize')[2].p_meta.ip).toBe('198.51.100.7');
+  });
+
+  it('el usuario sin cuenta en la respuesta de Auth -> 502', async () => {
+    const { handler } = setup({ create: { data: { user: null }, error: null } });
+    expect((await handler(req(valid))).status).toBe(502);
+  });
+});
+
+// supabase-js 2.38 no pone `code` en los errores de Auth: las simulaciones llevan solo status y mensaje
+describe('admin-create-staff-user: errores de la Admin API (sin code)', () => {
+  it.each([
+    ['correo ya registrado (viejo)', 422, 'A user with this email address has already been registered', 409, 'Ese correo ya tiene cuenta'],
+    ['correo ya registrado (nuevo)', 422, 'Email address already registered by another user', 409, 'Ese correo ya tiene cuenta'],
+    ['contraseña corta', 422, 'Password should be at least 6 characters', 400, /8\+ caracteres/],
+    ['contraseña filtrada', 422, 'Password is known to be weak and easy to guess, please choose a different one.', 400, /8\+ caracteres/],
+    ['correo que Auth no valida', 400, 'Unable to validate email address: invalid format', 400, 'Correo no valido'],
+    ['otro 422', 422, 'Signups not allowed for this instance', 400, 'No se pudo registrar al usuario'],
+    ['demasiadas solicitudes', 429, 'Request rate limit reached', 429, /intenta mas tarde/],
+  ])('%s -> %s', async (_n, authStatus, message, status, error) => {
+    const { handler, calls } = setup({ create: { data: { user: null }, error: { status: authStatus, message } } });
     const res = await handler(req(valid));
-    expect(res.status).toBe(409);
+    expect(res.status).toBe(status);
+    const body = await res.json();
+    if (error instanceof RegExp) expect(body.error).toMatch(error);
+    else expect(body.error).toBe(error);
     expect(names(calls)).not.toContain('admin_create_staff_finalize');
+    expect(names(calls)).not.toContain('deleteUser');
   });
 
-  it('Auth rechaza la contraseña -> 400', async () => {
-    const { handler } = setup({ create: { data: { user: null }, error: { code: 'weak_password', message: 'Password is known to be weak' } } });
-    expect((await handler(req(valid))).status).toBe(400);
-  });
-
-  it('Auth falla por otra razón -> 502 sin filtrar el detalle', async () => {
-    const { handler, log } = setup({ create: { data: { user: null }, error: { message: 'upstream down' } } });
+  it('un error 500 que menciona "password" NO es la política de contraseñas: 502 sin detalle', async () => {
+    const { handler, log } = setup({ create: { data: { user: null }, error: { status: 500, message: 'Database error: failed to hash password' } } });
     const res = await handler(req(valid));
     expect(res.status).toBe(502);
     expect(await res.json()).toEqual({ error: 'No se pudo registrar al usuario' });
     expect(log.error).toHaveBeenCalled();
   });
+
+  it('si viene `code` (supabase-js nuevo) también se respeta', () => {
+    expect(mapAuthError({ code: 'email_exists', message: 'x' })[0]).toBe(409);
+    expect(mapAuthError({ code: 'weak_password', message: 'x' })[0]).toBe(400);
+    expect(mapAuthError({ status: 503, message: 'upstream down' })).toBeNull();
+  });
 });
 
-describe('admin-create-staff-user: si la base falla después de crear la cuenta, se borra', () => {
-  it('finalize P0001 -> se borra la cuenta creada y responde 500', async () => {
+describe('admin-create-staff-user: clientIp', () => {
+  const h = (headers) => new Request('https://x.test', { headers });
+  it('cf-connecting-ip, si no el último salto de x-forwarded-for, acotada a 64', () => {
+    expect(clientIp(h({ 'cf-connecting-ip': ' 198.51.100.7 ', 'x-forwarded-for': '1.1.1.1' }))).toBe('198.51.100.7');
+    expect(clientIp(h({ 'x-forwarded-for': 'inventada, 203.0.113.9 , 10.0.0.1' }))).toBe('10.0.0.1');
+    expect(clientIp(h({ 'x-forwarded-for': 'a'.repeat(500) }))).toHaveLength(64);
+    expect(clientIp(h({}))).toBeUndefined();
+  });
+});
+
+describe('admin-create-staff-user: si la base falla después de crear la cuenta, se revierte y se borra', () => {
+  it('finalize P0001 -> reversa auditada, se borra la cuenta y responde 500', async () => {
     const { handler, calls, log } = setup({ finalize: { data: null, error: { code: 'P0001', message: 'No se pudo crear la ficha de personal con su rol' } } });
     const res = await handler(req(valid));
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({ error: 'No se pudo registrar al usuario' });
-    expect(names(calls).slice(-2)).toEqual(['admin_create_staff_finalize', 'deleteUser']);
+    expect(names(calls).slice(-3)).toEqual(['admin_create_staff_finalize', 'admin_create_staff_rollback', 'deleteUser']);
     expect(calls.at(-1)).toEqual(['deleteUser', NEW_ID]);
+    const rb = calls.find((c) => c[1] === 'admin_create_staff_rollback')[2];
+    expect(rb).toEqual({
+      p_actor: ACTOR,
+      p_user: NEW_ID,
+      p_email: 'nuevo@vindgroup.test',
+      p_meta: {
+        source: 'admin-create-staff-user',
+        request_id: REQUEST_ID,
+        ip: '10.0.0.1',
+        reason: 'finalize: P0001 No se pudo crear la ficha de personal con su rol',
+      },
+    });
     expect(log.error).toHaveBeenCalled();
+  });
+
+  it('finalize lanza una excepción -> reversa, se borra la cuenta y responde 500', async () => {
+    const { handler, calls } = setup({ finalize: () => { throw new Error('socket cerrado'); } });
+    const res = await handler(req(valid, { headers: { Origin: ORIGIN } }));
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: 'No se pudo registrar al usuario' });
+    expect(res.headers.get('Access-Control-Allow-Origin')).toBe(ORIGIN);
+    expect(names(calls).slice(-2)).toEqual(['admin_create_staff_rollback', 'deleteUser']);
+  });
+
+  it('si la reversa en la base falla (error o excepción), igual se borra la cuenta', async () => {
+    for (const rollback of [{ data: null, error: { code: 'XX000', message: 'x' } }, () => { throw new Error('x'); }]) {
+      const { handler, calls, log } = setup({ finalize: { data: null, error: { code: 'P0001', message: 'x' } }, rollback });
+      const res = await handler(req(valid));
+      expect(res.status).toBe(500);
+      expect(calls.at(-1)).toEqual(['deleteUser', NEW_ID]);
+      expect(log.error).toHaveBeenCalled();
+    }
+  });
+
+  it('si deleteUser lanza una excepción: 500 con rolled_back=false', async () => {
+    const { handler } = setup({ finalize: { data: null, error: { code: 'P0001', message: 'x' } }, del: () => { throw new Error('x'); } });
+    const res = await handler(req(valid));
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: 'No se pudo registrar al usuario', user_id: NEW_ID, rolled_back: false });
   });
 
   it('finalize 42501 -> se borra la cuenta y responde 403 con el mensaje de la base', async () => {
@@ -266,6 +362,7 @@ describe('admin-create-staff-user: si la base falla después de crear la cuenta,
     const res = await handler(req(valid));
     expect(res.status).toBe(403);
     expect(await res.json()).toEqual({ error: 'Solo Recursos Humanos y TI dan de alta accesos' });
+    expect(names(calls).slice(-2)).toEqual(['admin_create_staff_rollback', 'deleteUser']);
     expect(calls.at(-1)).toEqual(['deleteUser', NEW_ID]);
   });
 

@@ -27,6 +27,17 @@ const STATUS_BY_SQLSTATE = {
 const FAIL = 'No se pudo eliminar al usuario';
 const oneLine = (s, max = 300) => String(s ?? '').replace(/[\r\n]+/g, ' ').slice(0, max);
 
+// IP del cliente para la auditoría: cf-connecting-ip si viene; si no, el último salto de x-forwarded-for (el que agregó
+// el proxy de Supabase; los anteriores los puede inventar el cliente). Acotada a 64 caracteres.
+export const clientIp = (req) => {
+  const cf = (req.headers.get('cf-connecting-ip') ?? '').trim();
+  const hops = (req.headers.get('x-forwarded-for') ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+  return oneLine(cf || hops.at(-1) || '', 64) || undefined;
+};
+
+// PostgREST rechazó el JWT de quien llama (vencido, firma, rol): es sesión no válida, no un error interno
+const isJwtRejected = (status, error) => status === 401 || /^PGRST3/.test(String(error?.code ?? ''));
+
 /**
  * @param {{
  *   env: Record<string, string|undefined>,
@@ -52,7 +63,7 @@ export const createHandler = ({ env, createClient, randomUUID = () => crypto.ran
   const json = (req, body, status) =>
     new Response(JSON.stringify(body), { status, headers: { ...cors(req), 'Content-Type': 'application/json' } });
 
-  return async (req) => {
+  const handle = async (req) => {
     if (req.method === 'OPTIONS') return new Response('ok', { status: 200, headers: cors(req) });
     if (req.method !== 'POST') return json(req, { error: 'Method not allowed' }, 405);
 
@@ -88,7 +99,8 @@ export const createHandler = ({ env, createClient, randomUUID = () => crypto.ran
       global: { headers: { Authorization: `Bearer ${token}` } },
       auth: { persistSession: false, autoRefreshToken: false },
     });
-    const { data: pre, error: preError } = await asUser.rpc('admin_delete_user_precheck', { p_target: targetId });
+    const { data: pre, error: preError, status: preStatus } = await asUser.rpc('admin_delete_user_precheck', { p_target: targetId });
+    if (preError && isJwtRejected(preStatus, preError)) return json(req, { error: 'Sesión no válida' }, 401);
     if (preError) {
       const status = STATUS_BY_SQLSTATE[preError.code] ?? 500;
       if (status === 500) log.error('[admin-delete-user] precheck:', preError);
@@ -99,7 +111,7 @@ export const createHandler = ({ env, createClient, randomUUID = () => crypto.ran
     // 4) Auditoría ANTES de actuar: sin rastro no hay borrado
     const requestId = randomUUID();
     const meta = {
-      ip: (req.headers.get('x-forwarded-for') ?? '').split(',')[0].trim() || undefined,
+      ip: clientIp(req),
       user_agent: oneLine(req.headers.get('user-agent'), 200) || undefined,
       source: 'admin-delete-user',
     };
@@ -139,5 +151,15 @@ export const createHandler = ({ env, createClient, randomUUID = () => crypto.ran
     }
 
     return json(req, { ok: true, ...info, request_id: requestId, ...(doneAuditError ? { audit_recorded: false } : {}) }, 200);
+  };
+
+  // Ninguna excepción sale sin respuesta (ni sin CORS)
+  return async (req) => {
+    try {
+      return await handle(req);
+    } catch (e) {
+      log.error('[admin-delete-user] error inesperado:', e);
+      return json(req, { error: FAIL }, 500);
+    }
   };
 };
