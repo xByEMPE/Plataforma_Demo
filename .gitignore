@@ -118,3 +118,7 @@ exports/
 
 # Datos de la plataforma vieja (Salvacon): trabajo local, nunca al repositorio
 docker/salvacon/
+
+# Estado local de la herramienta NoCodeQuest (no se sube)
+.nocodequest/
+.nocodequestrc.json
