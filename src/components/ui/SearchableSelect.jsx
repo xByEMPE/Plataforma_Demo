@@ -1,4 +1,4 @@
-import React, { useId, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { tx } from '@/i18n/tx';
 import { INPUT } from '@/lib/classes';
@@ -46,6 +46,11 @@ const SearchableSelect = ({ id, value, options, onChange, placeholder, disabled 
     close();
   };
   const optionId = (i) => `${listId}-opt-${i}`;
+
+  // La opción resaltada con el teclado debe verse aunque la lista tenga scroll.
+  useEffect(() => {
+    if (open && active >= 0) document.getElementById(`${listId}-opt-${active}`)?.scrollIntoView?.({ block: 'nearest' });
+  }, [active, open, listId]);
 
   const onKeyDown = (e) => {
     if (e.key === 'ArrowDown') {

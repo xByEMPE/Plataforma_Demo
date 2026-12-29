@@ -51,6 +51,22 @@ describe('SearchableSelect', () => {
     expect(input).toHaveAttribute('aria-expanded', 'false');
   });
 
+  it('con el teclado, la opción resaltada se desplaza a la vista', () => {
+    const scroll = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scroll;
+    try {
+      const { input } = setup();
+      fireEvent.focus(input);
+      fireEvent.keyDown(input, { key: 'ArrowDown' });
+      fireEvent.keyDown(input, { key: 'ArrowDown' });
+      expect(scroll).toHaveBeenLastCalledWith({ block: 'nearest' });
+      expect(scroll.mock.contexts.at(-1)).toBe(screen.getByRole('option', { name: 'Inspección LPS' }));
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
   it('sin coincidencias lo dice', () => {
     const { input } = setup();
     fireEvent.focus(input);
