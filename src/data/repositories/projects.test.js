@@ -256,7 +256,29 @@ describe('getProject', () => {
       code: 'PE-162-26', parkLocation: 'San Fernando, Tamaulipas', model: 'Vestas V136', actualStartDate: '2026-10-27',
       team: { supervisor: { name: 'Ricardo Méndez' }, planner: null, coordinator: { name: 'Marco Torres' } },
     });
-    expect(p.technicians).toEqual([{ id: 'c1', name: 'Daniel Cruz' }]);
+    expect(p.technicians).toEqual([{ id: 'c1', name: 'Daniel Cruz', team: null }]);
+  });
+
+  it('el detalle pide el equipo de cada técnico y lo mapea (inactivo o ausente → null)', async () => {
+    const t = (id, team, is_active = true) => ({ is_active, team, collaborator: { id, full_name: id } });
+    state.responses.projects_backoffice = {
+      data: row({
+        technicians: [
+          t('a', { id: 'e1', name: 'Equipo 1', sort_order: 1, is_active: true }),
+          t('b', { id: 'e2', name: 'Equipo viejo', sort_order: 2, is_active: false }),
+          t('c', null),
+          t('d', { id: 'e1', name: 'Equipo 1', sort_order: 1, is_active: true }, false),
+        ],
+      }),
+      error: null,
+    };
+    const p = await repo.getProject('11111111-1111-4111-8111-111111111111');
+    expect(opsOf(callsOf('projects_backoffice')[0], 'select')[0][1]).toMatch(/project_teams\(id, name, sort_order, is_active\)/);
+    expect(p.technicians).toEqual([
+      { id: 'a', name: 'a', team: { id: 'e1', name: 'Equipo 1', sortOrder: 1 } },
+      { id: 'b', name: 'b', team: null },
+      { id: 'c', name: 'c', team: null },
+    ]);
   });
 
   it('el detalle pide service_line: un proyecto de palas sin servicio legible (cliente) sale como Palas', async () => {

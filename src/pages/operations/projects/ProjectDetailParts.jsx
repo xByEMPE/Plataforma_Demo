@@ -5,7 +5,6 @@ import { useTranslation } from 'react-i18next';
 import { tx } from '@/i18n/tx';
 import BentoCard from '@/components/ui/BentoCard';
 import ProgressBar from '@/components/ui/ProgressBar';
-import AvatarStack from '@/components/ui/AvatarStack';
 import InDevelopment from '@/components/feedback/InDevelopment';
 import { BTN_INFO, FOCUS_RING } from '@/lib/classes';
 import { cn } from '@/lib/utils';
@@ -95,6 +94,17 @@ const Person = ({ role, person }) => (
   </div>
 );
 
+/** Técnicos agrupados por equipo (orden `sortOrder`); los que no tienen equipo (legado) van al final en «Sin equipo». */
+const groupByTeam = (technicians) => {
+  const groups = new Map();
+  for (const t of technicians ?? []) {
+    const key = t.team?.id ?? '__none';
+    if (!groups.has(key)) groups.set(key, { key, name: t.team?.name ?? tx('Sin equipo'), order: t.team ? t.team.sortOrder ?? 0 : Infinity, people: [] });
+    groups.get(key).people.push(t);
+  }
+  return [...groups.values()].sort((a, b) => (a.order === b.order ? 0 : a.order < b.order ? -1 : 1));
+};
+
 /**
  * Panel lateral: avance (real solo para reparaciones) y equipo. `showTeam=false` (vista del cliente) quita la tarjeta
  * Equipo: ni supervisor, planner, coordinador ni técnicos.
@@ -116,12 +126,21 @@ export const ProjectAside = ({ project, progress, showTeam = true }) => {
           <Person role="Coordinador" person={project.team.coordinator} />
           <div className="pt-3">
             <p className="mb-2 text-sm text-ink-muted">{tx('Técnicos')}</p>
-            <AvatarStack people={project.technicians} max={8} />
-            <ul className="mt-2 flex flex-col gap-0.5 text-sm text-ink">
-              {project.technicians.map((t) => (
-                <li key={t.id}>{t.name}</li>
+            <div className="flex flex-col gap-3">
+              {groupByTeam(project.technicians).map((g) => (
+                <section key={g.key} aria-label={g.name}>
+                  <h3 className="flex items-baseline justify-between gap-2 text-sm font-semibold text-ink">
+                    <span>{g.name}</span>
+                    <span className="text-xs font-normal text-ink-muted">{g.people.length === 1 ? tx('1 técnico') : tx('{{n}} técnicos', { n: g.people.length })}</span>
+                  </h3>
+                  <ul className="mt-1 flex flex-col gap-0.5 text-sm text-ink">
+                    {g.people.map((t) => (
+                      <li key={t.id}>{t.name}</li>
+                    ))}
+                  </ul>
+                </section>
               ))}
-            </ul>
+            </div>
           </div>
         </BentoCard>
       ) : null}

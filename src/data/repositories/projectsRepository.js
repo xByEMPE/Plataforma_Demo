@@ -32,7 +32,7 @@ const DETAIL_SELECT = `
   supervisor:collaborators!projects_backoffice_supervisor_id_fkey(${PERSON}),
   planner:collaborators!projects_backoffice_planner_id_fkey(${PERSON}),
   coordinator:collaborators!projects_backoffice_coordinator_id_fkey(${PERSON}),
-  technicians:project_technicians(is_active, collaborator:collaborators(${PERSON}))`;
+  technicians:project_technicians(is_active, team:project_teams(id, name, sort_order, is_active), collaborator:collaborators(${PERSON}))`;
 // Proyecto como borrador del asistente (modo edición): ids, más el nombre, el cliente y el texto de WTG guardados
 // (se conservan al guardar si no cambia lo que los origina).
 const DRAFT_SELECT = `
@@ -484,8 +484,13 @@ const repository = {
     if (!UUID.test(String(id ?? ''))) return null;
     const { data } = unwrap(await supabase.from('projects_backoffice').select(DETAIL_SELECT).eq('id', id).maybeSingle());
     if (!data) return null;
+    const row = toRow(data);
+    // Equipo de cada técnico activo (null si no tiene o su equipo está inactivo), en el mismo orden que `row.technicians`.
+    const teamOf = (t) => (t?.team?.id && t.team.is_active !== false ? { id: t.team.id, name: t.team.name ?? DASH, sortOrder: t.team.sort_order ?? 0 } : null);
+    const activeRows = (data.technicians ?? []).filter((t) => t?.is_active !== false && t?.collaborator?.id);
     return {
-      ...toRow(data),
+      ...row,
+      technicians: row.technicians.map((t, i) => ({ ...t, team: teamOf(activeRows[i]) })),
       status: data.status ?? null,
       parkLocation: joinPlace(data.farm?.city, data.farm?.state),
       model: data.farm?.wtg_model ?? DASH,

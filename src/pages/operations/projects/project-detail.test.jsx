@@ -125,6 +125,28 @@ describe('ProjectDetailPage', () => {
     expect(within(aside).getByText('Sofía Ramos')).toBeInTheDocument();
   });
 
+  it('los técnicos salen agrupados por equipo, en orden, y los sin equipo al final', async () => {
+    const e1 = { id: 'e1', name: 'Equipo A', sortOrder: 1 };
+    const e2 = { id: 'e2', name: 'Equipo B', sortOrder: 2 };
+    mocks.repo.getProject.mockResolvedValue(project({
+      technicians: [
+        { id: 't0', name: 'Luis Sin', team: null },
+        { id: 't1', name: 'Berta Dos', team: e2 },
+        { id: 't2', name: 'Ana Uno', team: e1 },
+        { id: 't3', name: 'Carlos Uno', team: e1 },
+      ],
+    }));
+    renderAt(`/operaciones/proyectos/${ID}`);
+    const aside = await screen.findByRole('complementary');
+    const groups = within(aside).getAllByRole('region');
+    expect(groups.map((g) => g.getAttribute('aria-label'))).toEqual(['Equipo A', 'Equipo B', 'Sin equipo']);
+    expect(groups[0]).toHaveTextContent('2 técnicos');
+    expect(within(groups[0]).getAllByRole('listitem').map((l) => l.textContent)).toEqual(['Ana Uno', 'Carlos Uno']);
+    expect(groups[1]).toHaveTextContent('1 técnico');
+    expect(groups[1]).not.toHaveTextContent('1 técnicos');
+    expect(within(groups[2]).getByText('Luis Sin')).toBeInTheDocument();
+  });
+
   it('la pestaña sale de la URL; una pestaña inválida cae a Información', async () => {
     const { unmount } = renderAt(`/operaciones/proyectos/${ID}/docs`);
     expect(await screen.findByRole('tab', { name: /Documentación/ })).toHaveAttribute('aria-selected', 'true');
