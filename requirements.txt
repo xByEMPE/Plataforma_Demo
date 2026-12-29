@@ -9,7 +9,7 @@ Pillow==10.3.0
 scikit-image==0.22.0
 
 # Numerical & Data
-numpy==1.24.3
+numpy==2.5.5
 
 # Deep Learning (Inference)
 torch
