@@ -42,11 +42,14 @@ SELECT set_config('t.t1', (SELECT id::text FROM public.project_teams WHERE proje
        set_config('t.prueba', (SELECT user_id::text FROM public.staff_members WHERE email = 'prueba.nuevo@prueba.test'), true);
 SELECT set_config('t.p2', (SELECT project_id::text FROM public.project_teams WHERE id = current_setting('t.t2')::uuid), true);
 INSERT INTO public.project_teams (id, project_id, name, is_active) VALUES ('eeeeeeee-0000-5000-8000-000000000001', current_setting('t.p1')::uuid, 'T1b prueba', true);
+-- ops_12: los técnicos demo ya están en proyectos con fechas cruzadas; aquí no se prueba el choque (prueba 101)
+ALTER TABLE public.project_technicians DISABLE TRIGGER project_technicians_no_overlap;
 INSERT INTO public.project_technicians (project_id, collaborator_id, team_id, is_active)
 VALUES (current_setting('t.p1')::uuid, current_setting('t.jose')::uuid, current_setting('t.t1')::uuid, true),
        (current_setting('t.p2')::uuid, current_setting('t.fer')::uuid, current_setting('t.t2')::uuid, true),
        (current_setting('t.p1')::uuid, current_setting('t.fer')::uuid, 'eeeeeeee-0000-5000-8000-000000000001', true)
 ON CONFLICT (project_id, collaborator_id) DO UPDATE SET team_id = EXCLUDED.team_id, is_active = true;
+ALTER TABLE public.project_technicians ENABLE TRIGGER project_technicians_no_overlap;
 UPDATE public.materials SET unit = 'kg' WHERE id = current_setting('t.m1')::uuid;
 UPDATE public.materials SET unit = 'pza' WHERE id IN (current_setting('t.m2')::uuid, current_setting('t.m3')::uuid);
 INSERT INTO public.equipment (id, equipment_type_code, internal_code, material_id, serial_number, expires_on) VALUES

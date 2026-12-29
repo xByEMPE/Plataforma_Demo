@@ -20,10 +20,13 @@ SELECT set_config('t.equipo', (SELECT id::text FROM public.project_teams WHERE p
        set_config('t.ayer', ((now() AT TIME ZONE 'America/Mexico_City')::date - 1)::text, true),
        set_config('t.mes', (date_trunc('month', (now() AT TIME ZONE 'America/Mexico_City')::date) - interval '1 month')::date::text, true);
 UPDATE public.projects_backoffice SET time_zone = 'America/Mexico_City' WHERE id = current_setting('t.proy')::uuid;
+-- ops_12: el técnico demo ya está en otros proyectos con fechas cruzadas; aquí no se prueba el choque (prueba 101)
+ALTER TABLE public.project_technicians DISABLE TRIGGER project_technicians_no_overlap;
 INSERT INTO public.project_technicians (project_id, collaborator_id, team_id, is_active, start_date)
 VALUES (current_setting('t.proy')::uuid, current_setting('t.jose')::uuid, current_setting('t.equipo')::uuid, true,
         current_setting('t.mes')::date + 14)
 ON CONFLICT (project_id, collaborator_id) DO UPDATE SET team_id = EXCLUDED.team_id, is_active = true, start_date = EXCLUDED.start_date;
+ALTER TABLE public.project_technicians ENABLE TRIGGER project_technicians_no_overlap;
 UPDATE public.project_technicians SET is_active = false
  WHERE project_id = current_setting('t.proy')::uuid AND collaborator_id = current_setting('t.fer')::uuid;
 SELECT set_config('request.jwt.claims', '{"sub":"0c1c7b06-22c7-4140-bf16-24e2837ceca5","email":"enrique.hernandez@bo.vindgroup.com.mx","role":"authenticated"}', true);

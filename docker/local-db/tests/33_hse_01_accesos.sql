@@ -238,6 +238,8 @@ INSERT INTO public.collaborator_trainings (collaborator_id, course_code, complet
 INSERT INTO public.collaborator_documents (collaborator_id, document_type_code, file_id)
 VALUES (current_setting('t.fer')::uuid, 'prueba_hse_imss', 'cccccccc-0000-5000-8000-000000000003');
 
+-- ops_12: el técnico demo ya está en otros proyectos con fechas cruzadas; aquí no se prueba el choque (prueba 101)
+ALTER TABLE public.project_technicians DISABLE TRIGGER project_technicians_no_overlap;
 SELECT set_config('request.jwt.claims', '{"sub":"f02b52cb-e48e-de69-90a1-8cb30b05495e","email":"supervisor@vindgroup.test","role":"authenticated"}', true);
 SET LOCAL ROLE authenticated;
 DO $$
@@ -251,6 +253,7 @@ BEGIN
   EXCEPTION WHEN insufficient_privilege THEN NULL; END;
 END $$;
 RESET ROLE;
+ALTER TABLE public.project_technicians ENABLE TRIGGER project_technicians_no_overlap;
 DO $$
 DECLARE p uuid := current_setting('t.proy')::uuid;
 BEGIN

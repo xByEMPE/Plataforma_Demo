@@ -797,10 +797,13 @@ END $$;
 SELECT set_config('t.p4', 'f0f00000-0000-4000-8000-000000000004', true),
        set_config('t.d5', '87870000-0000-4000-8000-0000000000d5', true),
        set_config('t.d6', '87870000-0000-4000-8000-0000000000d6', true);
+-- ops_12: repairer@ ya está en PE-0001-26 con fechas cruzadas; aquí no se prueba el choque (prueba 101)
+ALTER TABLE public.project_technicians DISABLE TRIGGER project_technicians_no_overlap;
 INSERT INTO public.project_technicians (project_id, collaborator_id, team_id, is_active)
 VALUES (current_setting('t.p4')::uuid, current_setting('t.tec')::uuid,
         (SELECT id FROM public.project_teams WHERE project_id = current_setting('t.p4')::uuid ORDER BY id LIMIT 1), true)
 ON CONFLICT (project_id, collaborator_id) DO UPDATE SET team_id = EXCLUDED.team_id, is_active = true;
+ALTER TABLE public.project_technicians ENABLE TRIGGER project_technicians_no_overlap;
 INSERT INTO public.repair_damages (id, project_id, turbine_id, blade_id, blade_position, status, repair_number, finalized_by, team_id)
 SELECT x.id::uuid, x.proyecto::uuid, current_setting('t.turbina')::uuid, current_setting('t.pala')::uuid, 'A', 'finalizado', 'INF-87-001',
        current_setting('t.tec')::uuid,
@@ -1438,9 +1441,12 @@ SELECT set_config('t.equipo_b', '87870000-0000-4000-8000-0000000000e2', true),
        set_config('t.d7', '87870000-0000-4000-8000-0000000000d7', true),
        set_config('t.d8', '87870000-0000-4000-8000-0000000000d8', true);
 INSERT INTO public.project_teams (id, project_id, name) VALUES (current_setting('t.equipo_b')::uuid, current_setting('t.p1')::uuid, 'Equipo 87 B');
+-- ops_12: auxiliar@ ya está en PE-0004-26 con fechas cruzadas; aquí no se prueba el choque (prueba 101)
+ALTER TABLE public.project_technicians DISABLE TRIGGER project_technicians_no_overlap;
 INSERT INTO public.project_technicians (project_id, collaborator_id, team_id, is_active)
 VALUES (current_setting('t.p1')::uuid, current_setting('t.aux')::uuid, current_setting('t.equipo_b')::uuid, true)
 ON CONFLICT (project_id, collaborator_id) DO UPDATE SET team_id = EXCLUDED.team_id, is_active = true;
+ALTER TABLE public.project_technicians ENABLE TRIGGER project_technicians_no_overlap;
 ALTER TABLE public.repair_damages ALTER COLUMN team_id DROP NOT NULL;
 INSERT INTO public.repair_damages (id, project_id, turbine_id, blade_id, blade_position, status, repair_number, finalized_by, team_id)
 SELECT x.id::uuid, current_setting('t.p1')::uuid, current_setting('t.turbina')::uuid, current_setting('t.pala')::uuid, 'A', 'finalizado',
@@ -1510,8 +1516,11 @@ BEGIN
   UPDATE public.project_technicians SET is_active = false
    WHERE project_id = current_setting('t.p1')::uuid AND collaborator_id = current_setting('t.tec')::uuid;
   ASSERT private.repair_report_technician_user(inf) IS NULL, 'T25 el aviso va a quien salió del equipo';
+  -- ops_12: repairer@ quedó en PE-0004-26 (T12) con fechas cruzadas; aquí no se prueba el choque (prueba 101)
+  ALTER TABLE public.project_technicians DISABLE TRIGGER project_technicians_no_overlap;
   UPDATE public.project_technicians SET is_active = true
    WHERE project_id = current_setting('t.p1')::uuid AND collaborator_id = current_setting('t.tec')::uuid;
+  ALTER TABLE public.project_technicians ENABLE TRIGGER project_technicians_no_overlap;
 END $$;
 
 SELECT 'OK: todas las pruebas de cal_07 (borrador, foto fija, revisión, aceptación y firma del informe PRO-002) pasaron' AS resultado;

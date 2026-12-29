@@ -12,9 +12,12 @@ BEGIN;
 SELECT set_config('t.p', (SELECT t.project_id::text FROM public.project_teams t WHERE t.is_active ORDER BY t.project_id LIMIT 1), true);
 SELECT set_config('t.eq', (SELECT id::text FROM public.project_teams WHERE project_id = current_setting('t.p')::uuid AND is_active ORDER BY id LIMIT 1), true),
        set_config('t.jose', (SELECT id::text FROM public.collaborators WHERE user_id = '839c5623-7541-8448-5b7e-e50b11bba8d3'), true);
+-- ops_12: el técnico demo ya está en otros proyectos con fechas cruzadas; aquí no se prueba el choque (prueba 101)
+ALTER TABLE public.project_technicians DISABLE TRIGGER project_technicians_no_overlap;
 INSERT INTO public.project_technicians (project_id, collaborator_id, team_id, is_active)
 VALUES (current_setting('t.p')::uuid, current_setting('t.jose')::uuid, current_setting('t.eq')::uuid, true)
 ON CONFLICT (project_id, collaborator_id) DO UPDATE SET team_id = EXCLUDED.team_id, is_active = true;
+ALTER TABLE public.project_technicians ENABLE TRIGGER project_technicians_no_overlap;
 
 -- Inventario del portal antes de que la app reporte: un extintor y una camioneta
 INSERT INTO public.equipment (id, equipment_type_code, internal_code, expires_on)
