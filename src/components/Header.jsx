@@ -11,6 +11,7 @@ import UserProfile from '@/components/layout/UserProfile';
 import { ROLE_LABELS, roleCategoryFor, TI_ROLE_KEYS, USERS_PERMISSIONS } from '@/lib/permissions/catalog';
 import { useOptionalPermissions } from '@/contexts/PermissionsContext';
 import { ALERT_DESTRUCTIVE } from '@/lib/classes';
+import { cn } from '@/lib/utils';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -80,6 +81,7 @@ const Header = ({ user, onLogout, showMenuToggle = false, menuCollapsed = false,
                     >
                         <img src="/icons/ia.png" alt="" className="w-16 h-16"/>
                         <span className="text-2xl font-bold text-ink hidden sm:block">VINDGROUP</span>
+                    </div>
                     </div>
                     </div>
 
