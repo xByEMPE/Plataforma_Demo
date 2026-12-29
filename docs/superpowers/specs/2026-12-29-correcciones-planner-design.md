@@ -82,6 +82,33 @@ Tres correcciones al asistente de proyecto que el planner encontró al usarlo:
   paso de la línea de tiempo dice «Borrador»). Sigue apareciendo en la sección de planeados.
 - Base: el guard de ops_05 ya impide saltar a `APROBADO`; se agrega que de `BORRADOR` solo se pase a `EN_PLANEACION`.
 
+### 4. Descartar borrador (respuesta del usuario tras la revisión, 29-dic)
+
+- Un borrador olvidado aparta a sus técnicos. Mientras el proyecto está en `BORRADOR`, quien puede editarlo ve el botón
+  **«Descartar borrador»** en el detalle (con confirmación). Lo borra por completo: proyecto, aerogeneradores, equipos,
+  técnicos y los daños capturados en el paso 5 (nadie los trabajó). Lo hace un RPC `SECURITY DEFINER` que solo actúa si el
+  proyecto sigue en `BORRADOR` y no tiene trabajo de campo (avances, procesos, fotos de reparación); si lo tiene, se niega.
+
+### 5. Llamadas mías tras la revisión del constructor (29-dic)
+
+- **Botón secundario del paso 4 en Palas** («Enviar a planeación» en el alta): **termina** el proyecto (`EN_PLANEACION`),
+  igual que «Terminar» del paso 5; es la forma de terminar sin capturar daños. «Guardar y seguir con daños» lo deja en
+  `BORRADOR`.
+- **Editar un borrador:** el botón secundario del paso 4 dice «Enviar a planeación» (no «Guardar cambios») y termina; el
+  paso 5 siempre se puede abrir y «Terminar» termina. Salir sin terminar lo deja en borrador.
+- **Quién termina o descarta:** cualquiera que pueda editar ese proyecto (las mismas reglas que el asistente hoy).
+- **Salidas de `BORRADOR`:** solo a `EN_PLANEACION` (terminar) o desaparecer (descartar). No se pausa ni se cancela un
+  borrador.
+- **Vigente para el choque:** `is_active`, `status` en (`planificacion`, `programado`, `en_ejecucion`, `pausado`) y
+  `archived_type` nulo. Un proyecto pausado cuenta (sus técnicos siguen apartados en esas fechas).
+- **El disparador de `projects_backoffice` solo actúa si cambian** fechas, `status`, `is_active` o `archived_type`, y solo
+  rechaza choques **nuevos** (los que ya existían antes del cambio no bloquean ediciones que no los empeoran).
+- **Orden en `updateProject`:** primero se quitan los técnicos que salen, después se actualiza el proyecto y al final se
+  agregan los nuevos; antes de guardar, el asistente consulta `technicians_busy` con las fechas nuevas para avisar sin
+  llegar al error de la base.
+- **`technicians_busy`:** acepta `p_project` nulo (alta); la llama quien tenga el permiso con el que hoy se crean y editan
+  proyectos (el mismo que revisan las políticas de `projects_backoffice`).
+
 ## Restricciones
 
 - Propuestas SQL en `supabase/proposals/` con prueba `docker/local-db/tests/NN_*.sql` (BEGIN…ROLLBACK); primero en Docker,
