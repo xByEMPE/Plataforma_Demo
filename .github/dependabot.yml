@@ -23,6 +23,12 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 3
+    # OpenCV 5 exige numpy 2 y el proyecto fija numpy 1.24.
+    ignore:
+      - dependency-name: "opencv-python"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "opencv-contrib-python"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:

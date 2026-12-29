@@ -1,0 +1,3 @@
+# El portal no usa Python: sin esto Vercel intenta instalar requirements.txt.
+requirements*.txt
+huggingface-space
