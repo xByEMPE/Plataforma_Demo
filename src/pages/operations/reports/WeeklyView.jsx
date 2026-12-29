@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { tx, dateLocale } from '@/i18n/tx';
 import { isoWeekLabel } from '@/lib/isoWeek';
+import { cn } from '@/lib/utils';
 import { hoursMinutes } from '@/lib/workHours';
 import BentoCard from '@/components/ui/BentoCard';
 import { DASH, STATUS_LABEL, labelOf } from './reportLabels';
@@ -10,6 +11,9 @@ import { buildWeeks, signoffLabel } from './weeklyReports';
 
 const COLUMNS = ['ordinary', 'overtime', 'standby', 'offworkdayStandby', 'nonComputable', 'total'];
 const NUM = `${TD} whitespace-nowrap text-right tabular-nums`;
+
+// Los títulos de columna parten en dos líneas para que la tabla quepa en pantallas medianas.
+const TH_WRAP = cn(TH, 'whitespace-normal text-right align-bottom');
 
 const dayLabel = (date) =>
   new Date(`${date}T12:00:00Z`).toLocaleDateString(dateLocale(), { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
@@ -26,13 +30,13 @@ const TeamWeek = ({ team, onOpen }) => {
       </div>
       <ScrollTable label={tx('Horas por día de {{equipo}}', { equipo: name })}>
         <thead><tr>
-          <th scope="col" className={TH}>{tx('Día')}</th>
-          <th scope="col" className={`${TH} text-right`}>{tx('Ordinarias')}</th>
-          <th scope="col" className={`${TH} text-right`}>{tx('Extras')}</th>
-          <th scope="col" className={`${TH} text-right`}>{tx('Standby')}</th>
-          <th scope="col" className={`${TH} text-right`}>{tx('Standby fuera de jornada')}</th>
-          <th scope="col" className={`${TH} text-right`}>{tx('No computable')}</th>
-          <th scope="col" className={`${TH} text-right`}>{tx('Total')}</th>
+          <th scope="col" className={cn(TH, 'align-bottom')}>{tx('Día')}</th>
+          <th scope="col" className={TH_WRAP}>{tx('Ordinarias')}</th>
+          <th scope="col" className={TH_WRAP}>{tx('Extras')}</th>
+          <th scope="col" className={TH_WRAP}>{tx('Standby')}</th>
+          <th scope="col" className={TH_WRAP}><abbr title={tx('Standby fuera de jornada')} className="no-underline">{tx('Standby fuera')}</abbr></th>
+          <th scope="col" className={TH_WRAP}>{tx('No computable')}</th>
+          <th scope="col" className={TH_WRAP}>{tx('Total')}</th>
         </tr></thead>
         <tbody>
           {team.days.map(({ date, report }) => (
@@ -78,7 +82,7 @@ const WeeklyView = ({ reports, weeks, onOpen }) => {
       {groups.map((g) => {
         const title = [g.projectCode, g.projectName].filter(Boolean).join(' · ') || DASH;
         return (
-          <BentoCard flat key={g.key}>
+          <BentoCard flat className="p-4" key={g.key}>
             <article aria-label={`${title} · ${isoWeekLabel(g.weekStart)}`} className="space-y-4">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0">

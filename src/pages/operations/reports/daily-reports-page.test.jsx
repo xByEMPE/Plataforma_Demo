@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, screen, fireEvent, within, act } from '@testing-library/react';
+import { render, screen, fireEvent, within, act, waitFor } from '@testing-library/react';
 import '@/i18n/i18n';
 import DailyReportsPage from './DailyReportsPage';
 import { REAL_WEEK, report, totals } from './testData';
@@ -144,7 +144,8 @@ describe('detalle', () => {
     expect(value('No computable (comida)')).toBe('1:00');
     expect(value('Total')).toBe('10:51');
     expect(screen.getByText(/Carlos Díaz/)).toHaveTextContent('Técnico líder · 2026-12-15 16:36');
-    expect(screen.getByText('Firmado con 2 elementos sin sincronizar')).toBeInTheDocument();
+    const pendientes = screen.getByText('Al firmar quedaban 2 elementos por enviar');
+    expect(pendientes).not.toHaveClass('text-status-alert');
   });
 
   it('usa la zona horaria del proyecto', async () => {
@@ -172,6 +173,57 @@ describe('detalle', () => {
     expect(within(dialog).getByText('Marca uno')).toBeInTheDocument();
   });
 
+  it.each([
+    ['Escape', () => fireEvent.keyDown(document.activeElement, { key: 'Escape' })],
+    ['la X', () => fireEvent.click(within(screen.getByRole('dialog')).getByRole('button'))],
+  ])('al cerrar la foto con %s, el foco vuelve a su miniatura', async (_, close) => {
+    await open();
+    const thumb = screen.getByRole('button', { name: 'Ampliar foto: Llegada al parque, 07:00' });
+    fireEvent.click(thumb);
+    await screen.findByRole('dialog');
+    close();
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(thumb).toHaveFocus());
+  });
+
+  it('si una foto no carga, en grande o en miniatura, dice «Foto no disponible»', async () => {
+    await open();
+    fireEvent.click(screen.getByRole('button', { name: 'Ampliar foto: Llegada al parque, 07:00' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.error(within(dialog).getByRole('img'));
+    expect(within(dialog).getByText('Foto no disponible')).toBeInTheDocument();
+    expect(within(dialog).queryByRole('img')).not.toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    fireEvent.error(screen.getByRole('img', { name: 'Llegada al parque, 07:00' }));
+    expect(screen.getAllByText('Foto no disponible')).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: /Ampliar foto/ })).not.toBeInTheDocument();
+  });
+
+  it('la imagen de la firma que no carga se avisa y los datos de la firma siguen', async () => {
+    await open();
+    fireEvent.error(screen.getByRole('img', { name: 'Firma de Carlos Díaz' }));
+    expect(screen.getByText('Imagen de la firma no disponible')).toBeInTheDocument();
+    expect(screen.getByText(/Carlos Díaz/)).toBeInTheDocument();
+  });
+
+  it('la firma sin enlace avisa que su imagen no está disponible', async () => {
+    repo.getDailyReport.mockResolvedValue(detail({ signature: { name: 'Ana', role: 'TECNICO_LIDER', at: '2026-12-15T22:36:00Z', unsyncedItems: 0, url: null } }));
+    await open();
+    expect(screen.getByText('Imagen de la firma no disponible')).toBeInTheDocument();
+    expect(screen.queryByText(/Al firmar quedaba/)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['INCOMPLETE', 'El reporte se cerró incompleto y no tiene totales'],
+    ['CLOSED', 'El reporte no tiene totales'],
+  ])('%s sin totales no dice que sigue abierto', async (status, text) => {
+    repo.getDailyReport.mockResolvedValue(detail({ status, totals: null }));
+    await open();
+    expect(screen.getByText(text)).toBeInTheDocument();
+    expect(screen.queryByText(/sigue abierto/)).not.toBeInTheDocument();
+  });
+
   it('vuelve a la lista con el foco en el reporte que estaba abierto', async () => {
     await open();
     fireEvent.click(screen.getByRole('button', { name: 'Volver a la lista' }));
@@ -191,7 +243,7 @@ describe('detalle', () => {
   });
 
   it('abierto: sin totales, fotos ni firma', async () => {
-    repo.getDailyReport.mockResolvedValue(detail({ totals: null, photos: [], signature: null, milestones: [] }));
+    repo.getDailyReport.mockResolvedValue(detail({ status: 'OPEN', totals: null, photos: [], signature: null, milestones: [] }));
     await open();
     expect(screen.getByText('Totales pendientes: el reporte sigue abierto')).toBeInTheDocument();
     expect(screen.getByText('Sin fotos')).toBeInTheDocument();
@@ -211,7 +263,16 @@ describe('vista semanal', () => {
   it('la semana real cuadra: un renglón por día y el total de la semana', async () => {
     await openWeekly();
     const rows = bodyRows();
-    expect(rows).toHaveLength(8);
+    // Solo día y número: el resto del formato («lun, 14 dic», «lun 14 de dic») cambia con la versión de ICU
+    const dayOf = (r) => within(r).getByRole('rowheader').textContent.match(/^(\p{L}{3})\D*(\d+)/u).slice(1).join(' ');
+    expect(rows.slice(0, 7).map(dayOf)).toEqual(['lun 14', 'mar 15', 'mié 16', 'jue 17', 'vie 18', 'sáb 19', 'dom 20']);
+    expect(rows.slice(0, 7).map((r) => within(r).getByRole('button').getAttribute('aria-label')))
+      .toEqual(REAL_WEEK.map((r) => `Abrir reporte del ${r.date} de Equipo demo`));
+    expect(within(rows[7]).getByRole('rowheader')).toHaveTextContent('Total de la semana');
+    expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual([
+      'Día', 'Ordinarias', 'Extras', 'Standby', 'Standby fuera', 'No computable', 'Total',
+    ]);
+    expect(screen.getByTitle('Standby fuera de jornada')).toHaveTextContent('Standby fuera');
     expect(rows.map((r) => cells(r))).toEqual([
       ['9:36', '0:00', '0:00', '0:00', '0:00', '9:36'],
       ['9:36', '0:00', '2:00', '0:00', '0:00', '9:36'],

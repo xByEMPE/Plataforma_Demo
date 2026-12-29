@@ -15,8 +15,14 @@ import { DASH, KIND_LABEL, MILESTONE_LABEL, REASON_LABEL, ROLE_LABEL, SIGNER_LAB
 import { Pill, ScrollTable, TD, TH } from './reportParts';
 import { useLatestQuery } from './useLatestQuery';
 
-const Totals = ({ totals }) => {
-  if (!totals) return <p className="text-sm text-ink-muted">{tx('Totales pendientes: el reporte sigue abierto')}</p>;
+const noTotalsText = (status) => {
+  if (status === 'OPEN') return tx('Totales pendientes: el reporte sigue abierto');
+  if (status === 'INCOMPLETE') return tx('El reporte se cerró incompleto y no tiene totales');
+  return tx('El reporte no tiene totales');
+};
+
+const Totals = ({ totals, status }) => {
+  if (!totals) return <p className="text-sm text-ink-muted">{noTotalsText(status)}</p>;
   const rows = [
     [tx('Traslado'), totals.travel],
     [tx('Trabajo'), totals.work],
@@ -36,8 +42,30 @@ const Totals = ({ totals }) => {
   );
 };
 
+/** Imagen con enlace firmado; sin enlace, o si no carga (enlace vencido, sin red), muestra `fallback`. */
+const RemoteImage = ({ src, alt, fallback, onFail, ...props }) => {
+  const [failed, setFailed] = useState(false);
+  if (!src || failed) return fallback;
+  return <img src={src} alt={alt} onError={() => { setFailed(true); onFail?.(); }} {...props} />;
+};
+
+const PhotoMissing = ({ className = '' }) => (
+  <div className={`flex w-full items-center justify-center rounded-md border border-line-subtle p-2 text-center text-ink-muted ${className}`}>{tx('Foto no disponible')}</div>
+);
+
+const Thumbnail = ({ photo, alt, onOpen }) => {
+  const [failed, setFailed] = useState(!photo.url);
+  if (failed) return <PhotoMissing className="aspect-square" />; // sin imagen tampoco hay nada que ampliar
+  return (
+    <button type="button" className={`block w-full rounded-md ${FOCUS_RING}`} onClick={onOpen} aria-label={tx('Ampliar foto: {{foto}}', { foto: alt })}>
+      <RemoteImage src={photo.url} alt={alt} fallback={null} onFail={() => setFailed(true)} loading="lazy" className="aspect-square w-full rounded-md object-cover" />
+    </button>
+  );
+};
+
 const Photos = ({ photos, timeOf }) => {
   const [open, setOpen] = useState(null);
+  const thumbnail = useRef(null); // miniatura que abrió el diálogo: al cerrarlo recupera el foco
   if (photos.length === 0) return <p className="text-sm text-ink-muted">{tx('Sin fotos')}</p>;
   const altOf = (p) => `${p.milestone ? labelOf(MILESTONE_LABEL, p.milestone) : tx('Foto')}, ${timeOf(p.at)}`;
   return (
@@ -45,23 +73,20 @@ const Photos = ({ photos, timeOf }) => {
       <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-2">
         {photos.map((p) => (
           <li key={p.id} className="min-w-0 text-xs">
-            {p.url ? (
-              <button type="button" className={`block w-full rounded-md ${FOCUS_RING}`} onClick={() => setOpen(p)} aria-label={tx('Ampliar foto: {{foto}}', { foto: altOf(p) })}>
-                <img src={p.url} alt={altOf(p)} loading="lazy" className="aspect-square w-full rounded-md object-cover" />
-              </button>
-            ) : (
-              <div className="flex aspect-square w-full items-center justify-center rounded-md border border-line-subtle p-2 text-center text-ink-muted">{tx('Foto no disponible')}</div>
-            )}
+            <Thumbnail photo={p} alt={altOf(p)} onOpen={(e) => { thumbnail.current = e.currentTarget; setOpen(p); }} />
             <p className="mt-1 break-words text-ink-muted">{altOf(p)}</p>
           </li>
         ))}
       </ul>
       <Dialog open={Boolean(open)} onOpenChange={(next) => !next && setOpen(null)}>
         {open && (
-          <DialogContent className="max-h-[95vh] w-[calc(100%-1rem)] max-w-4xl overflow-y-auto">
+          <DialogContent
+            className="max-h-[95vh] w-[calc(100%-1rem)] max-w-4xl overflow-y-auto"
+            onCloseAutoFocus={(e) => { e.preventDefault(); thumbnail.current?.focus(); }}
+          >
             <DialogTitle className="pr-6">{altOf(open)}</DialogTitle>
             <DialogDescription className="whitespace-pre-line break-words">{open.watermark || altOf(open)}</DialogDescription>
-            <img src={open.url} alt={altOf(open)} className="mx-auto max-h-[75vh] w-auto max-w-full rounded-md object-contain" />
+            <RemoteImage src={open.url} alt={altOf(open)} fallback={<PhotoMissing className="min-h-40" />} className="mx-auto max-h-[75vh] w-auto max-w-full rounded-md object-contain" />
           </DialogContent>
         )}
       </Dialog>
@@ -76,10 +101,15 @@ const Signature = ({ signature, timeZone }) => {
     <div className="space-y-2 text-sm">
       <p>{signature.name} · {labelOf(SIGNER_LABEL, signature.role)} · {at.date} {at.time}</p>
       {signature.unsyncedItems > 0 && (
-        <p className="text-status-alert">{tx('Firmado con {{n}} elementos sin sincronizar', { n: signature.unsyncedItems })}</p>
+        <p>{signature.unsyncedItems === 1 ? tx('Al firmar quedaba 1 elemento por enviar') : tx('Al firmar quedaban {{n}} elementos por enviar', { n: signature.unsyncedItems })}</p>
       )}
       {/* Fondo blanco: el trazo de la firma es oscuro y no se vería en el tema oscuro */}
-      {signature.url && <img src={signature.url} alt={tx('Firma de {{nombre}}', { nombre: signature.name })} className="max-h-32 max-w-full rounded-md bg-white object-contain p-2" />}
+      <RemoteImage
+        src={signature.url}
+        alt={tx('Firma de {{nombre}}', { nombre: signature.name })}
+        fallback={<p className="text-ink-muted">{tx('Imagen de la firma no disponible')}</p>}
+        className="max-h-32 max-w-full rounded-md bg-white object-contain p-2"
+      />
     </div>
   );
 };
@@ -114,7 +144,7 @@ const Content = ({ report }) => {
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
       <div className="min-w-0 space-y-4 lg:col-span-2">
-        <BentoCard flat>
+        <BentoCard flat className="p-4">
           <h3 className="mb-2 font-bold">{tx('Cuadrilla del día')}</h3>
           <ul className="space-y-1 text-sm">
             {report.crew.map((c) => (
@@ -125,7 +155,7 @@ const Content = ({ report }) => {
             ))}
           </ul>
         </BentoCard>
-        <BentoCard flat>
+        <BentoCard flat className="p-4">
           <h3 id="hitos-reporte" className="mb-2 font-bold">{tx('Hitos del día')}</h3>
           {report.milestones.length === 0 ? <p className="text-sm text-ink-muted">{tx('Sin hitos registrados')}</p> : (
             <ol aria-labelledby="hitos-reporte" className="space-y-1 border-l border-line-subtle pl-4 text-sm">
@@ -139,21 +169,21 @@ const Content = ({ report }) => {
             </ol>
           )}
         </BentoCard>
-        <BentoCard flat>
+        <BentoCard flat className="p-4">
           <h3 className="mb-2 font-bold">{tx('Tramos')}</h3>
           <Segments segments={report.segments} timeOf={timeOf} />
         </BentoCard>
       </div>
       <div className="min-w-0 space-y-4">
-        <BentoCard flat>
+        <BentoCard flat className="p-4">
           <h3 className="mb-2 font-bold">{tx('Totales de horas')}</h3>
-          <Totals totals={report.totals} />
+          <Totals totals={report.totals} status={report.status} />
         </BentoCard>
-        <BentoCard flat>
+        <BentoCard flat className="p-4">
           <h3 className="mb-2 font-bold">{tx('Fotos')}</h3>
           <Photos photos={report.photos} timeOf={timeOf} />
         </BentoCard>
-        <BentoCard flat>
+        <BentoCard flat className="p-4">
           <h3 className="mb-2 font-bold">{tx('Firma')}</h3>
           <Signature signature={report.signature} timeZone={report.timeZone} />
         </BentoCard>
@@ -176,7 +206,7 @@ const ReportDetail = ({ summary, onClose }) => {
             {tx('Reporte del {{fecha}}', { fecha: summary.date })} · {summary.teamName ?? DASH}
           </h2>
           <p className="break-words text-sm text-ink-muted">
-            {[summary.projectCode, summary.projectName].filter(Boolean).join(' · ') || DASH} <Pill>{labelOf(STATUS_LABEL, summary.status)}</Pill>
+            {[summary.projectCode, summary.projectName].filter(Boolean).join(' · ') || DASH} <Pill>{labelOf(STATUS_LABEL, data?.status ?? summary.status)}</Pill>
           </p>
         </div>
         <Button type="button" variant="outline" onClick={onClose}>{tx('Volver a la lista')}</Button>

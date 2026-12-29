@@ -72,36 +72,45 @@ const toWeek = (w) => ({
   readyToSign: w.ready_to_sign === true,
 });
 
+const chunksOf = (ids) => Array.from({ length: Math.ceil(ids.length / IN_CHUNK) }, (_, i) => ids.slice(i * IN_CHUNK, (i + 1) * IN_CHUNK));
+
 const fetchTotals = async (reportIds) => {
-  const chunks = Array.from({ length: Math.ceil(reportIds.length / IN_CHUNK) }, (_, i) => reportIds.slice(i * IN_CHUNK, (i + 1) * IN_CHUNK));
-  const pages = await Promise.all(chunks.map((ids) =>
+  const pages = await Promise.all(chunksOf(reportIds).map((ids) =>
     supabase.from('daily_report_time_totals_effective').select(TOTALS_SELECT).in('report_id', ids).then(unwrap)));
   return new Map(pages.flatMap((rows) => rows ?? []).map((t) => [t.report_id, t]));
 };
 
-/** Diarios de `from` a `to` ('YYYY-MM-DD', incluidos) y estado de las semanas que tocan ese rango. */
-const listDailyReports = async ({ from, to }) => {
-  const [rows, weeks] = await Promise.all([
-    fetchAll((a, b) =>
-      supabase
-        .from('daily_reports')
-        .select(REPORT_SELECT)
-        .gte('report_date', from)
-        .lte('report_date', to)
-        .order('report_date', { ascending: false })
-        .order('id')
-        .range(a, b)),
+// `weekly_report_status` da todas las semanas a cualquier interno, también de proyectos que no ve: se piden solo las de `projectIds`.
+const fetchWeeks = async ({ from, to }, projectIds) => {
+  const pages = await Promise.all(chunksOf(projectIds).map((ids) =>
     fetchAll((a, b) =>
       supabase
         .from('weekly_report_status')
         .select(WEEK_SELECT)
+        .in('project_id', ids)
         .lte('week_start', to)
         .gte('week_end', from)
         .order('week_start')
         .order('project_id')
-        .range(a, b)),
+        .range(a, b))));
+  return pages.flat();
+};
+
+/** Diarios de `from` a `to` ('YYYY-MM-DD', incluidos) y estado de las semanas de sus proyectos que tocan ese rango. */
+const listDailyReports = async ({ from, to }) => {
+  const rows = await fetchAll((a, b) =>
+    supabase
+      .from('daily_reports')
+      .select(REPORT_SELECT)
+      .gte('report_date', from)
+      .lte('report_date', to)
+      .order('report_date', { ascending: false })
+      .order('id')
+      .range(a, b));
+  const [totals, weeks] = await Promise.all([
+    fetchTotals(rows.map((r) => r.id)),
+    fetchWeeks({ from, to }, [...new Set(rows.map((r) => r.project_id))]),
   ]);
-  const totals = await fetchTotals(rows.map((r) => r.id));
   return { reports: rows.map((r) => toReport(r, totals.get(r.id))), weeks: weeks.map(toWeek) };
 };
 

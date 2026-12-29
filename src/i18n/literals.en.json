@@ -1563,7 +1563,6 @@
   "Totales pendientes: el reporte sigue abierto": "Totals pending: the report is still open",
   "Sin fotos": "No photos",
   "Firma": "Signature",
-  "Firmado con {{n}} elementos sin sincronizar": "Signed with {{n}} unsynced items",
   "Sin firma": "Not signed",
   "No se pudieron cargar los reportes": "Reports could not be loaded",
   "Sin reportes con estos filtros": "No reports match these filters",
@@ -1940,5 +1939,11 @@
   "Falta 1 firma de un diario": "1 daily report signature missing",
   "Faltan {{n}} firmas de diarios": "{{n}} daily report signatures missing",
   "La semana aún no termina": "The week is not over yet",
-  "Sin estado de firma": "No signature status"
+  "Sin estado de firma": "No signature status",
+  "Al firmar quedaba 1 elemento por enviar": "1 item was still to be sent when signed",
+  "Al firmar quedaban {{n}} elementos por enviar": "{{n}} items were still to be sent when signed",
+  "El reporte se cerró incompleto y no tiene totales": "The report was closed incomplete and has no totals",
+  "El reporte no tiene totales": "The report has no totals",
+  "Imagen de la firma no disponible": "Signature image not available",
+  "Standby fuera": "Off-shift"
 }

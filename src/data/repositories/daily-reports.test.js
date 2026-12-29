@@ -77,7 +77,8 @@ describe('listDailyReports', () => {
     expect(callsOf('daily_report_time_totals_effective')[0].ops).toContainEqual(['in', 'report_id', ['r1', 'r2']]);
   });
 
-  it('trae las semanas que tocan el rango', async () => {
+  it('trae las semanas que tocan el rango, solo de los proyectos de esos diarios', async () => {
+    state.responses.daily_reports = ok([reportRow('r1'), reportRow('r2', { project_id: 'p2' }), reportRow('r3')]);
     state.responses.weekly_report_status = ok([{
       project_id: 'p1', week_start: '2026-12-14', open_dailies: 1, missing_signatures: 2,
       signer_name: 'Ana', signed: false, ready_to_sign: false,
@@ -89,6 +90,25 @@ describe('listDailyReports', () => {
     const [call] = callsOf('weekly_report_status');
     expect(call.ops).toContainEqual(['lte', 'week_start', '2026-12-30']);
     expect(call.ops).toContainEqual(['gte', 'week_end', '2026-12-16']);
+    // la vista también da semanas de proyectos que el usuario no ve: se piden solo las de sus diarios
+    expect(call.ops).toContainEqual(['in', 'project_id', ['p1', 'p2']]);
+  });
+
+  it('pagina las semanas de 1000 con orden estable y los proyectos por tandas', async () => {
+    const ids = Array.from({ length: 201 }, (_, i) => `p${i}`);
+    state.responses.daily_reports = ok(ids.map((id) => reportRow(`r-${id}`, { project_id: id })));
+    const rows = Array.from({ length: 1001 }, () => ({ project_id: 'p0', week_start: '2026-12-14' }));
+    state.responses.weekly_report_status = (call) => {
+      const [, from, to] = opOf(call, 'range');
+      return ok(opOf(call, 'in')[2].includes('p0') ? rows.slice(from, to + 1) : [{ project_id: 'p200', week_start: '2026-12-14' }]);
+    };
+    const { weeks } = await repo.listDailyReports({ from: '2026-01-01', to: '2026-12-30' });
+    expect(weeks).toHaveLength(1002);
+    const calls = callsOf('weekly_report_status');
+    const pages = (first) => calls.filter((c) => opOf(c, 'in')[2][0] === first).map((c) => opOf(c, 'range').slice(1));
+    expect(pages('p0')).toEqual([[0, 999], [1000, 1999]]);
+    expect(pages('p200')).toEqual([[0, 999]]);
+    calls.forEach((c) => expect(c.ops.filter((o) => o[0] === 'order')).toEqual([['order', 'week_start'], ['order', 'project_id']]));
   });
 
   it('pagina de 1000 con orden estable y pide los totales por tandas', async () => {
@@ -106,9 +126,10 @@ describe('listDailyReports', () => {
     expect(callsOf('daily_report_time_totals_effective').every((c) => opOf(c, 'in')[2].length <= 200)).toBe(true);
   });
 
-  it('sin diarios no pide totales', async () => {
+  it('sin diarios no pide totales ni semanas', async () => {
     await expect(repo.listDailyReports({ from: '2026-12-01', to: '2026-12-30' })).resolves.toEqual({ reports: [], weeks: [] });
     expect(callsOf('daily_report_time_totals_effective')).toHaveLength(0);
+    expect(callsOf('weekly_report_status')).toHaveLength(0);
   });
 
   it('propaga el error de la base', async () => {

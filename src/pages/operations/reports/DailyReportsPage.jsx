@@ -129,7 +129,7 @@ const DailyReportsPage = () => {
         description={tx('Lo que envía la app de campo: horas, hitos, fotos y firmas de cada equipo.')}
       />
       {!opened && (
-        <BentoCard flat>
+        <BentoCard flat className="p-4">
           <div className="flex flex-wrap items-end gap-3">
             <Field id="rep-proyecto" label={tx('Proyecto')}>
               <select id="rep-proyecto" className={SELECT} value={project} onChange={set('project')}>
@@ -160,7 +160,7 @@ const DailyReportsPage = () => {
           </div>
         </BentoCard>
       )}
-      <BentoCard flat><div ref={content}>{body}</div></BentoCard>
+      <BentoCard flat className="p-4"><div ref={content}>{body}</div></BentoCard>
     </div>
   );
 };
