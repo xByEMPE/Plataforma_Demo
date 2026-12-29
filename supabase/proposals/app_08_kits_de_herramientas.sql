@@ -12,7 +12,7 @@
 --   • Permisos y candado de daño liberado: los de app_07.
 --
 -- Diseño: docs/superpowers/specs/2026-12-28-herramientas-por-kit-design.md
--- Pruebas: docker/local-db/tests/91_app_08_kits_de_herramientas.sql
+-- Pruebas: docker/local-db/tests/97_app_08_kits_de_herramientas.sql
 
 BEGIN;
 
