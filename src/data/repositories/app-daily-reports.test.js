@@ -167,14 +167,14 @@ describe('getDailyReport', () => {
     expect(d).toMatchObject({ id: 'r1', projectCode: 'PE-64-29', timeZone: 'America/Tijuana', totals: { ordinary: 576, total: 756 } });
     expect(d.crew).toEqual([{ id: 'c1', name: 'Luis', position: 'Técnico', role: 'PRINCIPAL', isLeader: true }]);
     expect(d.milestones[1]).toEqual({ id: 'm2', code: 'INICIO_STANDBY', at: '2026-12-16T15:00:00+00:00', standbyReason: 'CLIMA', turbine: '07' });
-    expect(d.segments).toEqual([{ seq: 1, kind: 'TRABAJO', activity: 'Trabajo 3', standbyReason: null, startedAt: 'a', endedAt: 'b', minutes: 60, bucket: null }]);
+    expect(d.segments).toEqual([{ seq: 1, kind: 'TRABAJO', activity: 'Trabajo 3', standbyReason: null, startedAt: 'a', endedAt: 'b', minutes: 60, bucket: null, turbine: null }]);
     expect(d.signature).toEqual({
       name: 'Luis', role: 'TECNICO_LIDER', at: '2026-12-16T22:36:00+00:00', unsyncedItems: 0, url: 'https://x/signatures/p1/r1/r1.png',
     });
     // En el orden de los hitos; la foto que reemplaza a otra conserva el hito de la original
     expect(d.photos).toEqual([
-      { id: 'f9', url: 'https://x/field-photos/p1/r1/f9.jpg', watermark: 'uno', milestone: 'LLEGADA_PARQUE', at: '2026-12-16T13:00:00+00:00' },
-      { id: 'f2', url: 'https://x/field-photos/p1/r1/f2.jpg', watermark: 'dos', milestone: 'INICIO_STANDBY', at: '2026-12-16T15:00:00+00:00' },
+      { id: 'f9', url: 'https://x/field-photos/p1/r1/f9.jpg', watermark: 'uno', milestone: 'LLEGADA_PARQUE', at: '2026-12-16T13:00:00+00:00', comment: null },
+      { id: 'f2', url: 'https://x/field-photos/p1/r1/f2.jpg', watermark: 'dos', milestone: 'INICIO_STANDBY', at: '2026-12-16T15:00:00+00:00', comment: null },
     ]);
     expect(state.signed).toHaveBeenCalledWith('field-photos', 'p1/r1/f2.jpg', 3600);
     expect(state.signed).toHaveBeenCalledWith('signatures', 'p1/r1/r1.png', 3600);
@@ -182,6 +182,34 @@ describe('getDailyReport', () => {
     expect(photos.ops).toContainEqual(['eq', 'report_id', 'r1']);
     expect(photos.ops).toContainEqual(['eq', 'is_active', true]);
     expect(callsOf('daily_report_segments_effective')[0].ops).toContainEqual(['order', 'seq']);
+  });
+
+  it('cada tramo expone su aerogenerador (nombre por id, una sola consulta) y cada foto su comentario', async () => {
+    setup();
+    state.responses.daily_report_segments_effective = ok([
+      { seq: 1, kind: 'TRABAJO', activity_label: 'a', standby_reason: null, started_at: 'a', ended_at: 'b', minutes: 60, bucket: null, turbine_id: 'w1' },
+      { seq: 2, kind: 'TRASLADO', activity_label: null, standby_reason: null, started_at: 'b', ended_at: 'c', minutes: 20, bucket: null, turbine_id: 'w1' },
+      { seq: 3, kind: 'COMIDA', activity_label: null, standby_reason: null, started_at: 'c', ended_at: 'd', minutes: 30, bucket: null, turbine_id: null },
+    ]);
+    state.responses.wind_turbines = ok([{ id: 'w1', name: 'WTG 07' }]);
+    state.responses.photos = ok([
+      { id: 'f2', storage_path: 'field-photos/p1/r1/f2.jpg', captured_at: '2026-12-16T15:00:00+00:00', watermark_text: 'dos', replaces_photo_id: null, comment: 'Pala dañada' },
+    ]);
+    const d = await repo.getDailyReport('r1');
+    expect(d.segments.map((s) => s.turbine)).toEqual(['WTG 07', 'WTG 07', null]);
+    expect(callsOf('wind_turbines')).toHaveLength(1);
+    expect(callsOf('wind_turbines')[0].ops).toContainEqual(['in', 'id', ['w1']]);
+    expect(opOf(callsOf('daily_report_segments_effective')[0], 'select')[1]).toContain('turbine_id');
+    expect(d.photos[0].comment).toBe('Pala dañada');
+    expect(opOf(callsOf('photos')[0], 'select')[1]).toContain('comment');
+  });
+
+  it('sin aerogeneradores en los tramos no consulta wind_turbines; la foto sin comentario da null', async () => {
+    setup();
+    const d = await repo.getDailyReport('r1');
+    expect(callsOf('wind_turbines')).toHaveLength(0);
+    expect(d.segments[0].turbine).toBeNull();
+    expect(d.photos.every((p) => p.comment === null)).toBe(true);
   });
 
   it('una foto que no se puede firmar no tumba el detalle', async () => {

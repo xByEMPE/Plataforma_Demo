@@ -138,7 +138,15 @@ const toPhotos = async (rows, milestones) => {
     watermark: photo.watermark_text ?? null,
     milestone: milestone?.milestone ?? null,
     at: milestone?.occurred_at ?? photo.captured_at,
+    comment: photo.comment ?? null,
   })));
+};
+
+// La vista de tramos no tiene relación declarada hacia `wind_turbines`: los nombres se resuelven por id, en una consulta por tanda.
+const fetchTurbineNames = async (ids) => {
+  const pages = await Promise.all(chunksOf(ids).map((chunk) =>
+    supabase.from('wind_turbines').select('id, name').in('id', chunk).then(unwrap)));
+  return new Map(pages.flatMap((rows) => rows ?? []).map((t) => [t.id, t.name ?? null]));
 };
 
 /** Detalle de un diario, o nulo si no existe o RLS no deja verlo. */
@@ -152,15 +160,17 @@ const getDailyReport = async (id) => {
     children('daily_report_crew', 'collaborator_id, day_role, is_leader, name_snapshot, position_snapshot')
       .order('is_leader', { ascending: false }).order('name_snapshot').then(unwrap),
     children('daily_report_milestones', 'id, seq, milestone, photo_id, occurred_at, standby_reason, turbine:wind_turbines(name)').order('seq').then(unwrap),
-    children('daily_report_segments_effective', 'seq, kind, activity_label, standby_reason, started_at, ended_at, minutes, bucket').order('seq').then(unwrap),
+    children('daily_report_segments_effective', 'seq, kind, activity_label, standby_reason, started_at, ended_at, minutes, bucket, turbine_id').order('seq').then(unwrap),
     children('report_signatures', 'signer_name, signer_role, signed_at, signature_path, unsynced_items_count').then(unwrap),
-    children('photos', 'id, storage_path, captured_at, watermark_text, replaces_photo_id').eq('is_active', true).then(unwrap),
+    children('photos', 'id, storage_path, captured_at, watermark_text, replaces_photo_id, comment').eq('is_active', true).then(unwrap),
   ])).map((rows) => rows ?? []);
 
   const [signature] = signatures;
-  const [signatureUrl, photoItems] = await Promise.all([
+  const turbineIds = [...new Set(segments.map((s) => s.turbine_id).filter(Boolean))];
+  const [signatureUrl, photoItems, turbineNames] = await Promise.all([
     signature ? signUrl('signatures', signature.signature_path) : null,
     toPhotos(photos, milestones),
+    fetchTurbineNames(turbineIds),
   ]);
 
   return {
@@ -172,6 +182,7 @@ const getDailyReport = async (id) => {
     segments: segments.map((s) => ({
       seq: s.seq, kind: s.kind, activity: s.activity_label ?? null, standbyReason: s.standby_reason ?? null,
       startedAt: s.started_at, endedAt: s.ended_at, minutes: s.minutes, bucket: s.bucket ?? null,
+      turbine: turbineNames.get(s.turbine_id) ?? null,
     })),
     photos: photoItems,
     signature: signature ? {
