@@ -32,18 +32,18 @@ export function todayIn(timeZone, now) {
 
 const KIND_BY_STATUS = { OPEN: 'ABIERTO', INCOMPLETE: 'INCOMPLETO' };
 
-/** Fechas de la ventana (los 7 días anteriores a hoy), ascendentes. */
-function windowDates(today) {
-  const dates = [];
-  for (let i = PENDING_WINDOW_DAYS; i >= 1; i -= 1) dates.push(addDays(today, -i));
-  return dates;
-}
-
 const inRange = (date, from, to) => (!from || date >= from) && (!to || date <= to);
 
-function teamDays({ team, project, today, weekdays, holidayDates, reportsByDate }) {
+/**
+ * Faltantes de un equipo en el rango [from, to] (ambos inclusive), ascendentes.
+ * `reports`: { date, status }[] de ese equipo; `holidays`: string[] de fechas.
+ */
+export function gapsInRange({ project, team, reports, holidays, from, to }) {
+  const weekdays = project.workWeekdays?.length ? project.workWeekdays : DEFAULT_WEEKDAYS;
+  const holidayDates = new Set(holidays);
+  const reportsByDate = new Map(reports.map((r) => [r.date, r.status]));
   const days = [];
-  for (const date of windowDates(today)) {
+  for (let date = from; date <= to; date = addDays(date, 1)) {
     if (!inRange(date, project.startDate, project.endDate)) continue;
     if (!inRange(date, team.mobilizedOn, team.demobilizedOn)) continue;
     const status = reportsByDate.get(date);
@@ -66,14 +66,13 @@ export function computePending({ projects, teams, reports, holidays, now }) {
   const result = [];
   for (const project of projects) {
     const today = todayIn(project.timeZone, now);
-    const weekdays = project.workWeekdays?.length ? project.workWeekdays : DEFAULT_WEEKDAYS;
-    const holidayDates = new Set(holidays.filter((h) => h.projectId === project.id).map((h) => h.date));
+    const from = addDays(today, -PENDING_WINDOW_DAYS);
+    const to = addDays(today, -1);
+    const holidayDates = holidays.filter((h) => h.projectId === project.id).map((h) => h.date);
     const pendingTeams = [];
     for (const team of teams.filter((t) => t.projectId === project.id)) {
-      const reportsByDate = new Map(
-        reports.filter((r) => r.projectId === project.id && r.teamId === team.id).map((r) => [r.date, r.status]),
-      );
-      const days = teamDays({ team, project, today, weekdays, holidayDates, reportsByDate });
+      const teamReports = reports.filter((r) => r.projectId === project.id && r.teamId === team.id);
+      const days = gapsInRange({ project, team, reports: teamReports, holidays: holidayDates, from, to });
       if (days.length) pendingTeams.push({ teamId: team.id, teamName: team.name, days });
     }
     if (!pendingTeams.length) continue;

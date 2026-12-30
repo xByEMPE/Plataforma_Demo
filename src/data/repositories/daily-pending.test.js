@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PENDING_WINDOW_DAYS, addDays, computePending, todayIn } from './dailyPending';
+import { PENDING_WINDOW_DAYS, addDays, computePending, gapsInRange, todayIn } from './dailyPending';
 
 const NOW = new Date('2026-12-30T18:00:00Z'); // miércoles 30-dic
 
@@ -170,5 +170,32 @@ describe('addDays', () => {
     expect(addDays('2026-12-30', 3)).toBe('2027-01-02');
     expect(addDays('2027-01-01', -1)).toBe('2026-12-31');
     expect(addDays('2026-12-28', 0)).toBe('2026-12-28');
+  });
+});
+
+describe('gapsInRange', () => {
+  it('sin reportes marca FALTA los días laborables del rango, ascendentes', () => {
+    const result = gapsInRange({
+      project: project(),
+      team: team(),
+      reports: [],
+      holidays: [],
+      from: '2026-12-21',
+      to: '2026-12-27',
+    });
+    expect(result).toEqual(['2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24', '2026-12-25'].map((date) => ({ date, kind: 'FALTA' })));
+  });
+
+  it('un reporte OPEN cuenta aunque el día no sea esperado y CLOSED lo quita', () => {
+    const result = gapsInRange({
+      project: project(),
+      team: team(),
+      reports: [{ date: '2026-12-26', status: 'OPEN' }, { date: '2026-12-21', status: 'CLOSED' }],
+      holidays: ['2026-12-22'],
+      from: '2026-12-21',
+      to: '2026-12-27',
+    });
+    expect(result.map((d) => d.date)).toEqual(['2026-12-23', '2026-12-24', '2026-12-25', '2026-12-26']);
+    expect(result[3]).toEqual({ date: '2026-12-26', kind: 'ABIERTO' });
   });
 });
