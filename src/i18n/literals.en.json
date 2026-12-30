@@ -1919,5 +1919,9 @@
   "Capturando daños": "Capturing damages",
   "Guarda los cambios para capturar daños": "Save the changes to capture damages",
   "{{nombre}} (fuera del proyecto)": "{{nombre}} (not in the project)",
-  "Los daños se capturan en el paso 5 del asistente (Editar).": "Damages are captured in step 5 of the wizard (Edit)."
+  "Los daños se capturan en el paso 5 del asistente (Editar).": "Damages are captured in step 5 of the wizard (Edit).",
+  "Descartar borrador": "Discard draft",
+  "¿Descartar este borrador?": "Discard this draft?",
+  "Se borrará el proyecto con sus equipos, técnicos y daños capturados. No se puede deshacer.": "The project will be deleted along with its teams, technicians and captured damages. This cannot be undone.",
+  "No se pudo descartar el borrador.": "The draft could not be discarded."
 }

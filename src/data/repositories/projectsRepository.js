@@ -17,14 +17,14 @@ const TECHNICIAN_ROLE_KEY = 'repairer';
 const AWAITING_COMMERCIAL = ['POR_APROBAR_COMERCIAL', 'EN_PLANEACION'];
 const PERSON = 'id, full_name';
 const LIST_SELECT = `
-  id, code, name, status, start_date, end_date, actual_end_date, commercial_approved_at, return_reason,
+  id, code, name, status, workflow_state, start_date, end_date, actual_end_date, commercial_approved_at, return_reason,
   turbines_planned_norm, turbines_involved, service_line,
   client:companies!projects_backoffice_client_id_fkey(name),
   farm:wind_farms!projects_backoffice_wind_farm_id_fkey(name, turbine_count),
   service:services!projects_backoffice_service_id_fkey(name, category),
   technicians:project_technicians(is_active, collaborator:collaborators(${PERSON}))`;
 const DETAIL_SELECT = `
-  id, code, name, status, start_date, end_date, actual_start_date, actual_end_date, planning_approved_at,
+  id, code, name, status, workflow_state, start_date, end_date, actual_start_date, actual_end_date, planning_approved_at,
   commercial_approved_at, return_reason, turbines_planned_norm, turbines_involved, service_line,
   client:companies!projects_backoffice_client_id_fkey(name),
   farm:wind_farms!projects_backoffice_wind_farm_id_fkey(name, turbine_count, city, ...mx_states(state:name), wtg_model, manufacturer),
@@ -45,6 +45,9 @@ const FIELD_SELECT = `
   id, code, name, start_date, end_date, work_weekdays, time_zone,
   farm:wind_farms!projects_backoffice_wind_farm_id_fkey(name)`;
 const FIELD_PAGE = 200;
+const DAMAGE_PHOTOS_BUCKET = 'damage-photos';
+const DISCARD_PHOTO_LIMIT = 5000;
+const STORAGE_REMOVE_CHUNK = 100;
 const NOT_FOUND = 'No encontramos este proyecto.';
 
 // Códigos con los que la base avisa que una función aún no existe (PGRST202 en PostgREST v12; 42883 en Postgres).
@@ -66,7 +69,7 @@ const toRow = (r) => ({
   clientName: r.client?.name ?? DASH,
   serviceName: r.service?.name ?? DASH,
   line: projectLine(r.service_line, r.service?.category),
-  lifecycle: lifecycleOf({ status: r.status, code: r.code, commercialApprovedAt: r.commercial_approved_at }),
+  lifecycle: lifecycleOf({ status: r.status, code: r.code, commercialApprovedAt: r.commercial_approved_at, workflowState: r.workflow_state }),
   startDate: r.start_date ?? null,
   endDate: r.end_date ?? null,
   actualEndDate: r.actual_end_date ?? null,
@@ -523,6 +526,7 @@ const repository = {
       actualStartDate: data.actual_start_date ?? null,
       planningApprovedAt: data.planning_approved_at ?? null,
       commercialApprovedAt: data.commercial_approved_at ?? null,
+      workflowState: data.workflow_state ?? null,
       team: { supervisor: person(data.supervisor), planner: person(data.planner), coordinator: person(data.coordinator) },
     };
   },
@@ -635,17 +639,18 @@ const repository = {
   },
 
   /**
-   * Crea el proyecto en Planeación con sus aerogeneradores, equipos y técnicos. El código no se manda: lo asigna la base
+   * Crea el proyecto en Planeación (o como borrador con `asDraft`: el asistente de Palas lo deja así hasta «Terminar»)
+   * con sus aerogeneradores, equipos y técnicos. El código no se manda: lo asigna la base
    * al insertar (sin repetidos) y se devuelve. Si falla algo después de crearlo, borra el proyecto recién creado para no
    * dejar un proyecto a medias.
    * @returns {Promise<{ id: string, code: string|null }>}
    */
-  async createProject(draft) {
+  async createProject(draft, { asDraft = false } = {}) {
     if (Array.isArray(draft.teams)) assertTurbinesNotShared(draft.teams);
     const { data } = unwrap(
       await supabase
         .from('projects_backoffice')
-        .insert({ ...editableColumns(draft), status: 'planificacion', workflow_state: 'EN_PLANEACION' })
+        .insert({ ...editableColumns(draft), status: 'planificacion', workflow_state: asDraft ? 'BORRADOR' : 'EN_PLANEACION' })
         .select('id, code')
         .single(),
     );
@@ -672,6 +677,40 @@ const repository = {
       throw err;
     }
     return { id: projectId, code: data.code ?? null };
+  },
+
+  /**
+   * Termina un borrador: pasa de BORRADOR a EN_PLANEACION. El filtro por BORRADOR lo hace inofensivo si el proyecto ya
+   * no lo es (0 filas no es error).
+   * @returns {Promise<void>}
+   */
+  async finishDraft(id) {
+    unwrap(await supabase.from('projects_backoffice').update({ workflow_state: 'EN_PLANEACION' }).eq('id', id).eq('workflow_state', 'BORRADOR'));
+  },
+
+  /**
+   * Descarta un borrador completo (RPC `discard_project_draft`: la base se niega si no es borrador, si no hay permiso o si
+   * ya tiene trabajo de campo). Las fotos de daños quedarían huérfanas en Storage: se leen sus rutas ANTES de la RPC y,
+   * solo si esta tuvo éxito, se borran los archivos; si el borrado falla no es un error para el usuario.
+   * @returns {Promise<void>}
+   */
+  async discardDraft(id) {
+    let paths = [];
+    try {
+      const { data } = await supabase.from('project_damage_photos').select('storage_path').eq('project_id', id).limit(DISCARD_PHOTO_LIMIT);
+      paths = (data ?? []).map((r) => r.storage_path).filter(Boolean);
+    } catch {
+      // sin rutas: el descarte sigue y los archivos quedan huérfanos
+    }
+    const { error } = await supabase.rpc('discard_project_draft', { p_project: id });
+    if (error) throw new Error(error.message || 'No se pudo descartar el borrador');
+    for (let i = 0; i < paths.length; i += STORAGE_REMOVE_CHUNK) {
+      try {
+        await supabase.storage.from(DAMAGE_PHOTOS_BUCKET).remove(paths.slice(i, i + STORAGE_REMOVE_CHUNK));
+      } catch {
+        // el borrador ya no existe; un archivo huérfano no es un error del usuario
+      }
+    }
   },
 
   /**

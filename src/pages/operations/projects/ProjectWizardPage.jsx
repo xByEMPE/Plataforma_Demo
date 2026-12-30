@@ -65,6 +65,8 @@ const WizardScreen = ({ storageKey, initialDraft, project, onSavedToDamages }) =
   const navigate = useNavigate();
   const repo = getProjectsRepository();
   const editing = Boolean(project);
+  // Un borrador (proyecto de Palas aún sin «Terminar»): enviarlo a planeación lo termina.
+  const isDraft = Boolean(project?.isDraft);
   // En edición el borrador local lleva la huella del proyecto del que partió: si el proyecto cambió en la base, se
   // descarta en vez de pisar los datos nuevos.
   const { value: draft, setValue, savedAt, status: saveStatus, recovery, clear } = useAutosaveDraft(storageKey, initialDraft, {
@@ -220,8 +222,10 @@ const WizardScreen = ({ storageKey, initialDraft, project, onSavedToDamages }) =
         await repo.updateProject(id, fields);
       } else {
         // El código lo asigna la base al insertar (no se manda): el de la tarjeta 1 solo es una vista previa.
-        ({ id } = await repo.createProject(fields));
+        // Seguir con daños lo crea como borrador; enviar a planeación, directo (una sola escritura).
+        ({ id } = await repo.createProject(fields, { asDraft: next === 'damages' }));
       }
+      if (editing && isDraft && next !== 'damages') await repo.finishDraft(id);
       clear();
       if (next !== 'damages') navigate(`/operaciones/proyectos/${id}`);
       // En edición se recarga el proyecto guardado (equipos nuevos ya con id) y se abre en el paso 5.
@@ -236,10 +240,24 @@ const WizardScreen = ({ storageKey, initialDraft, project, onSavedToDamages }) =
     }
   };
 
-  // Terminar el paso 5: los daños ya se guardaron al capturarlos; el borrador (igual al proyecto) se descarta.
-  const finish = () => {
-    clear();
-    navigate(`/operaciones/proyectos/${project.id}`);
+  // Terminar el paso 5: los daños ya se guardaron al capturarlos; el proyecto sale de borrador (si lo era) y el borrador
+  // local (igual al proyecto) se descarta.
+  const finish = async () => {
+    if (busy.current) return;
+    busy.current = true;
+    intent.current = 'finish';
+    setSubmitting(true);
+    setSubmitError('');
+    try {
+      await repo.finishDraft(project.id);
+      clear();
+      navigate(`/operaciones/proyectos/${project.id}`);
+    } catch (e) {
+      setSubmitError(e?.message || tx('No se pudo guardar el proyecto.'));
+    } finally {
+      busy.current = false;
+      setSubmitting(false);
+    }
   };
 
   const onNext = () => {
@@ -248,7 +266,7 @@ const WizardScreen = ({ storageKey, initialDraft, project, onSavedToDamages }) =
     return goTo(steps[stepIndex + 1]);
   };
   const onBack = () => goTo(steps[Math.max(0, stepIndex - 1)]);
-  const finishLabel = editing ? tx('Guardar cambios') : tx('Enviar a planeación');
+  const finishLabel = editing && !isDraft ? tx('Guardar cambios') : tx('Enviar a planeación');
   const nextLabel = { team: offersDamages ? tx('Guardar y seguir con daños') : finishLabel, damages: tx('Terminar') }[step];
   // En Palas el paso 4 conserva el cierre de siempre como botón secundario (terminar sin capturar daños).
   const secondaryAction =
@@ -440,6 +458,7 @@ const EditProjectWizard = () => {
       draft: startOnDamages ? { ...draft, step: 'damages' } : draft,
       code,
       commercialReturn,
+      isDraft: workflowState === 'BORRADOR',
       lockedTurbineIds,
     };
   }, [status, project, startOnDamages]);
@@ -450,7 +469,7 @@ const EditProjectWizard = () => {
         key={`${id}:${revision}`}
         storageKey={`project-wizard-edit:${id}`}
         initialDraft={wizard.draft}
-        project={{ id, code: wizard.code, commercialReturn: wizard.commercialReturn, lockedTurbineIds: wizard.lockedTurbineIds }}
+        project={{ id, code: wizard.code, commercialReturn: wizard.commercialReturn, lockedTurbineIds: wizard.lockedTurbineIds, isDraft: wizard.isDraft }}
         onSavedToDamages={savedToDamages}
       />
     );

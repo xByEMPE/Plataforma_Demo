@@ -254,6 +254,18 @@ describe('ProjectsListPage', () => {
     expect(within(row).getByText('Sin asignar')).toBeInTheDocument();
   });
 
+  it('un proyecto en borrador muestra Borrador en la columna Estado', async () => {
+    mocks.repo.listProjects.mockImplementation(async ({ group }) => {
+      const rows = group === 'planeados'
+        ? [mk({ id: 'p9', code: 'PE-0900-26', name: 'Palas en captura', lifecycle: { ...life('planeados', 'Borrador', 'pending', 'planeacion'), draft: true } })]
+        : [];
+      return { rows, total: rows.length };
+    });
+    setup();
+    const row = (await screen.findByText('PE-0900-26')).closest('tr');
+    expect(within(row).getByText('Borrador')).toBeInTheDocument();
+  });
+
   it('Salvacon: el código legado lleva la etiqueta LEGADO y el estado Cerrado', async () => {
     setup();
     const row = (await screen.findByText('SLV-2024-117')).closest('tr');

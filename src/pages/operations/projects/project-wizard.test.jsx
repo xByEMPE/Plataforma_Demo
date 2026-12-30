@@ -11,7 +11,7 @@ import { nextProjectCode } from '@/data/repositories/projectCode';
 const mocks = vi.hoisted(() => ({
   repo: {
     listServices: vi.fn(), listParks: vi.fn(), listCollaborators: vi.fn(), listCodesForYear: vi.fn(), createProject: vi.fn(),
-    getProjectDraft: vi.fn(), updateProject: vi.fn(), listParkTurbines: vi.fn(), listBusyTechnicians: vi.fn(),
+    finishDraft: vi.fn(), getProjectDraft: vi.fn(), updateProject: vi.fn(), listParkTurbines: vi.fn(), listBusyTechnicians: vi.fn(),
   },
   // Pantalla de daños del paso 5 (la misma de la pestaña «Daños»).
   damages: { getPermissions: vi.fn(), listDamages: vi.fn(), getCatalogs: vi.fn(), listPhotos: vi.fn() },
@@ -759,7 +759,7 @@ describe('ProjectWizardPage', () => {
         turbineIds: ['w1', 'w2'], dailyWorkMinutes: 576, workWeekdays: [1, 2, 3, 4, 5], workDaysPerWeek: 5, workHoursPerWeek: 48,
         fieldApp: null, timeZone: 'America/Mexico_City',
         serviceLine: 'Palas', technicianIds: ['c3'], teams: [{ key: 'new-1', name: 'Equipo 1' }], technicianTeams: { c3: 'new-1' },
-      });
+      }, { asDraft: false });
       // El código lo asigna la base: ya no se piden los códigos del año para mandarlo.
       expect(mocks.repo.listCodesForYear).toHaveBeenCalledTimes(1);
       expect(localStorage.getItem('vnd-draft:project-wizard')).toBeNull();
@@ -1329,7 +1329,7 @@ describe('ProjectWizardPage', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Guardar y seguir con daños' }));
       expect(await damagesStep()).toBeInTheDocument();
       expect(mocks.repo.createProject).toHaveBeenCalledTimes(1);
-      expect(mocks.repo.createProject).toHaveBeenCalledWith(expect.objectContaining({ serviceLine: 'Palas' }));
+      expect(mocks.repo.createProject).toHaveBeenCalledWith(expect.objectContaining({ serviceLine: 'Palas' }), { asDraft: true });
       expect(mocks.repo.createProject.mock.calls[0][0]).not.toHaveProperty('code');
       expect(where()).toBe(`/operaciones/proyectos/${PID}/editar?paso=danos`);
       expect(localStorage.getItem('vnd-draft:project-wizard')).toBeNull();
@@ -1402,6 +1402,114 @@ describe('ProjectWizardPage', () => {
       expect(await screen.findByLabelText('Supervisor')).toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: '5. Daños' }));
       expect(await damagesStep()).toBeInTheDocument();
+    });
+
+    it('alta Palas: «Guardar y seguir con daños» crea como borrador (asDraft: true) y no lo termina todavía', async () => {
+      mocks.repo.createProject.mockResolvedValue({ id: PID, code: 'PE-0170-26' });
+      renderAt('/operaciones/proyectos/nuevo');
+      await fillAll();
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar y seguir con daños' }));
+      expect(await damagesStep()).toBeInTheDocument();
+      expect(mocks.repo.createProject).toHaveBeenCalledWith(expect.objectContaining({ serviceLine: 'Palas' }), { asDraft: true });
+      expect(mocks.repo.finishDraft).not.toHaveBeenCalled();
+    });
+
+    it('alta Palas: el secundario «Enviar a planeación» crea sin borrador (asDraft: false), sin finishDraft, y va al detalle', async () => {
+      mocks.repo.createProject.mockResolvedValue({ id: PID, code: 'PE-0170-26' });
+      renderAt('/operaciones/proyectos/nuevo');
+      await fillAll();
+      fireEvent.click(screen.getByRole('button', { name: 'Enviar a planeación' }));
+      expect(await screen.findByText('detalle del proyecto')).toBeInTheDocument();
+      expect(mocks.repo.createProject).toHaveBeenCalledWith(expect.anything(), { asDraft: false });
+      expect(mocks.repo.finishDraft).not.toHaveBeenCalled();
+    });
+
+    it('alta Mantenimiento: crea con asDraft: false y no llama finishDraft', async () => {
+      mocks.repo.createProject.mockResolvedValue({ id: PID, code: 'PE-0170-26' });
+      renderAt('/operaciones/proyectos/nuevo');
+      await waitReady();
+      choose('Servicio', 's-mtto');
+      next();
+      choose('Parque', 'f1');
+      next();
+      choose('Fecha de inicio', '2026-12-01');
+      choose('Fecha de fin', '2027-01-15');
+      await pickTurbines('WTG 01');
+      next();
+      choose('Supervisor', 'c1');
+      choose('Planner de mantenimiento', 'c2');
+      addTeam();
+      assignTo('Daniel Cruz', 'Equipo 1');
+      fireEvent.click(screen.getByRole('button', { name: 'Enviar a planeación' }));
+      expect(await screen.findByText('detalle del proyecto')).toBeInTheDocument();
+      expect(mocks.repo.createProject).toHaveBeenCalledWith(expect.anything(), { asDraft: false });
+      expect(mocks.repo.finishDraft).not.toHaveBeenCalled();
+    });
+
+    describe('edición de un borrador', () => {
+      const DRAFT = { ...SAVED, status: 'planificacion', workflowState: 'BORRADOR' };
+      beforeEach(() => {
+        mocks.repo.getProjectDraft.mockResolvedValue(DRAFT);
+        mocks.repo.finishDraft.mockResolvedValue(undefined);
+      });
+
+      it('el secundario del paso 4 dice «Enviar a planeación»: guarda y termina el borrador', async () => {
+        renderAt(`/operaciones/proyectos/${PID}/editar`);
+        await screen.findByLabelText('Servicio');
+        next();
+        next();
+        next();
+        expect(screen.queryByRole('button', { name: 'Guardar cambios' })).toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: 'Enviar a planeación' }));
+        expect(await screen.findByText('detalle del proyecto')).toBeInTheDocument();
+        expect(mocks.repo.updateProject).toHaveBeenCalledTimes(1);
+        expect(mocks.repo.finishDraft).toHaveBeenCalledWith(PID);
+      });
+
+      it('«Guardar y seguir con daños» guarda sin terminar el borrador', async () => {
+        renderAt(`/operaciones/proyectos/${PID}/editar`);
+        await screen.findByLabelText('Servicio');
+        next();
+        next();
+        choose('Fecha de fin', '2027-02-28');
+        next();
+        mocks.repo.getProjectDraft.mockResolvedValue({ ...DRAFT, endDate: '2027-02-28' });
+        fireEvent.click(screen.getByRole('button', { name: 'Guardar y seguir con daños' }));
+        expect(await damagesStep()).toBeInTheDocument();
+        expect(mocks.repo.updateProject).toHaveBeenCalledTimes(1);
+        expect(mocks.repo.finishDraft).not.toHaveBeenCalled();
+      });
+
+      it('«Terminar» en el paso 5 llama finishDraft(id) y va al detalle', async () => {
+        renderAt(`/operaciones/proyectos/${PID}/editar?paso=danos`);
+        await damagesStep();
+        fireEvent.click(screen.getByRole('button', { name: 'Terminar' }));
+        expect(await screen.findByText('detalle del proyecto')).toBeInTheDocument();
+        expect(mocks.repo.finishDraft).toHaveBeenCalledWith(PID);
+        expect(where()).toBe(`/operaciones/proyectos/${PID}`);
+      });
+
+      it('si finishDraft falla, «Terminar» muestra el error y se queda en el paso 5', async () => {
+        mocks.repo.finishDraft.mockRejectedValue(new Error('sin permiso'));
+        renderAt(`/operaciones/proyectos/${PID}/editar?paso=danos`);
+        await damagesStep();
+        fireEvent.click(screen.getByRole('button', { name: 'Terminar' }));
+        expect(await screen.findByRole('alert')).toHaveTextContent(/sin permiso/);
+        expect(where()).toBe(`/operaciones/proyectos/${PID}/editar?paso=danos`);
+      });
+    });
+
+    it('edición de un proyecto en planeación: el secundario sigue «Guardar cambios» y no llama finishDraft', async () => {
+      mocks.repo.getProjectDraft.mockResolvedValue({ ...SAVED, status: 'planificacion', workflowState: 'EN_PLANEACION' });
+      renderAt(`/operaciones/proyectos/${PID}/editar`);
+      await screen.findByLabelText('Servicio');
+      next();
+      next();
+      next();
+      expect(screen.queryByRole('button', { name: 'Enviar a planeación' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+      expect(await screen.findByText('detalle del proyecto')).toBeInTheDocument();
+      expect(mocks.repo.finishDraft).not.toHaveBeenCalled();
     });
 
     it('edición: «Guardar cambios» (secundario) guarda y va al detalle como siempre', async () => {

@@ -23,6 +23,12 @@ describe('lifecycleOf (estado real de Docker → ciclo de vida)', () => {
     expect(lifecycleOf({ status: 'finalizado', code: 'SLV-2024-117' })).toMatchObject({ id: 'legado', label: 'Cerrado', group: 'concluidos' });
   });
 
+  it('un proyecto en borrador dice Borrador y lo marca; EN_PLANEACION sigue en Planeación', () => {
+    expect(of('planificacion', { workflowState: 'BORRADOR' })).toEqual({ id: 'planeacion', label: 'Borrador', group: 'planeados', pill: 'pending', draft: true });
+    expect(of('planificacion', { workflowState: 'EN_PLANEACION' })).toMatchObject({ id: 'planeacion', label: 'Planeación', pill: 'planning' });
+    expect(of('planificacion', { workflowState: 'EN_PLANEACION' })).not.toHaveProperty('draft');
+  });
+
   it('estado nulo o desconocido cae en Concluidos sin lanzar', () => {
     expect(lifecycleOf({ status: null, code: null })).toMatchObject({ group: 'concluidos' });
     expect(lifecycleOf({ status: 'raro', code: 'PE-1-26' })).toMatchObject({ group: 'concluidos' });

@@ -34,14 +34,15 @@ export const projectLine = (dbLine, category) => LINE_BY_DB[dbLine] ?? serviceLi
 
 /**
  * Ciclo de vida de un proyecto a partir de su estado real.
- * @param {{ status?: string|null, code?: string|null, commercialApprovedAt?: string|null }} [row]
- * @returns {{ id: string, label: string, group: 'activos'|'planeados'|'concluidos', pill: string, aside?: 'pausado'|'rechazado'|'cancelado' }}
+ * @param {{ status?: string|null, code?: string|null, commercialApprovedAt?: string|null, workflowState?: string|null }} [row]
+ * @returns {{ id: string, label: string, group: 'activos'|'planeados'|'concluidos', pill: string, aside?: 'pausado'|'rechazado'|'cancelado', draft?: boolean }}
  *   `id` es el paso del LifecycleStepper (o 'legado'/'ninguno'); `pill` es el estado visual de StatusPill.
  */
 export const lifecycleOf = (row) => {
-  const { status, code, commercialApprovedAt } = row ?? {};
+  const { status, code, commercialApprovedAt, workflowState } = row ?? {};
   switch (status) {
     case 'planificacion':
+      if (workflowState === 'BORRADOR') return { id: 'planeacion', label: 'Borrador', group: 'planeados', pill: 'pending', draft: true };
       return commercialApprovedAt
         ? { id: 'aprobado', label: 'Aprobado comercial', group: 'planeados', pill: 'alert' }
         : { id: 'planeacion', label: 'Planeación', group: 'planeados', pill: 'planning' };

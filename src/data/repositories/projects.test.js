@@ -3,7 +3,7 @@ import { getProjectsRepository } from './projectsRepository';
 import { isProjectLocked } from './projectLifecycle';
 
 // Cliente falso encadenable: registra cada llamada y responde según la tabla consultada.
-const state = vi.hoisted(() => ({ calls: [], responses: {}, rpc: vi.fn() }));
+const state = vi.hoisted(() => ({ calls: [], responses: {}, rpc: vi.fn(), remove: vi.fn(), buckets: [] }));
 vi.mock('@/lib/supabase', () => {
   const builder = (table) => {
     const call = { table, ops: [] };
@@ -25,7 +25,7 @@ vi.mock('@/lib/supabase', () => {
     });
     return chain;
   };
-  return { supabase: { from: builder, rpc: (...a) => state.rpc(...a) } };
+  return { supabase: { from: builder, rpc: (...a) => state.rpc(...a), storage: { from: (b) => { state.buckets.push(b); return { remove: (...a) => state.remove(...a) }; } } } };
 });
 
 const repo = getProjectsRepository();
@@ -49,6 +49,8 @@ beforeEach(() => {
   state.calls.length = 0;
   state.responses = {};
   state.rpc.mockReset();
+  state.remove.mockReset();
+  state.buckets.length = 0;
 });
 
 describe('listProjects', () => {
@@ -226,6 +228,27 @@ describe('listProjects', () => {
     await repo.listProjects({ group: 'activos', ownerEmail: 'yo@x.com' });
     const ids = opsOf(callsOf('projects_backoffice')[0], 'in').find((o) => o[1] === 'id')[2];
     expect(ids.sort()).toEqual(['p1', 'p2']);
+  });
+});
+
+describe('proyectos en borrador (lista y detalle)', () => {
+  const ID = '11111111-1111-4111-8111-111111111111';
+  it('el detalle trae workflowState y su ciclo de vida dice Borrador', async () => {
+    state.responses.projects_backoffice = { data: row({ status: 'planificacion', workflow_state: 'BORRADOR' }), error: null };
+    const p = await repo.getProject(ID);
+    expect(p.workflowState).toBe('BORRADOR');
+    expect(p.lifecycle).toMatchObject({ id: 'planeacion', label: 'Borrador', draft: true });
+    expect(opsOf(callsOf('projects_backoffice')[0], 'select')[0][1]).toMatch(/workflow_state/);
+  });
+
+  it('la lista pide workflow_state y marca el borrador; EN_PLANEACION sigue en Planeación', async () => {
+    state.responses.projects_backoffice = {
+      data: [row({ id: 'a', status: 'planificacion', workflow_state: 'BORRADOR' }), row({ id: 'b', status: 'planificacion', workflow_state: 'EN_PLANEACION' })],
+      count: 2, error: null,
+    };
+    const { rows } = await repo.listProjects({ group: 'planeados' });
+    expect(rows.map((r) => r.lifecycle.label)).toEqual(['Borrador', 'Planeación']);
+    expect(opsOf(callsOf('projects_backoffice')[0], 'select')[0][1]).toMatch(/workflow_state/);
   });
 });
 
@@ -563,6 +586,64 @@ describe('createProject', () => {
     state.responses.projects_backoffice = { data: { id: 'new-id' }, error: null };
     await repo.createProject({ ...draft, technicianIds: [] });
     expect(callsOf('project_technicians')).toHaveLength(0);
+  });
+
+  it('con asDraft inserta el proyecto en BORRADOR; sin la opción, en EN_PLANEACION', async () => {
+    state.responses.projects_backoffice = { data: { id: 'new-id' }, error: null };
+    await repo.createProject({ ...draft, technicianIds: [] }, { asDraft: true });
+    await repo.createProject({ ...draft, technicianIds: [] });
+    await repo.createProject({ ...draft, technicianIds: [] }, { asDraft: false });
+    const states = callsOf('projects_backoffice').map((c) => opsOf(c, 'insert')[0][1].workflow_state);
+    expect(states).toEqual(['BORRADOR', 'EN_PLANEACION', 'EN_PLANEACION']);
+  });
+});
+
+describe('finishDraft y discardDraft', () => {
+  it('finishDraft pasa a EN_PLANEACION solo donde sigue en BORRADOR', async () => {
+    state.responses.projects_backoffice = { data: [], error: null };
+    await expect(repo.finishDraft('p-1')).resolves.toBeUndefined();
+    const call = callsOf('projects_backoffice')[0];
+    expect(opsOf(call, 'update')[0][1]).toEqual({ workflow_state: 'EN_PLANEACION' });
+    expect(opsOf(call, 'eq')).toEqual([['eq', 'id', 'p-1'], ['eq', 'workflow_state', 'BORRADOR']]);
+  });
+
+  it('finishDraft propaga el error de la base', async () => {
+    state.responses.projects_backoffice = { data: null, error: { message: 'rls' } };
+    await expect(repo.finishDraft('p-1')).rejects.toThrow('rls');
+  });
+
+  it('discardDraft llama la RPC y, tras el éxito, borra del bucket damage-photos las rutas leídas antes', async () => {
+    const order = [];
+    state.responses.project_damage_photos = () => {
+      order.push('leer');
+      return { data: [{ storage_path: 'p-1/d-1/a.jpg' }, { storage_path: 'p-1/d-2/b.jpg' }], error: null };
+    };
+    state.rpc.mockImplementation(async () => { order.push('rpc'); return { data: null, error: null }; });
+    state.remove.mockImplementation(async () => { order.push('borrar'); return { data: [], error: null }; });
+    await repo.discardDraft('p-1');
+    expect(state.rpc).toHaveBeenCalledWith('discard_project_draft', { p_project: 'p-1' });
+    expect(opsOf(callsOf('project_damage_photos')[0], 'eq')[0]).toEqual(['eq', 'project_id', 'p-1']);
+    expect(state.buckets).toEqual(['damage-photos']);
+    expect(state.remove).toHaveBeenCalledWith(['p-1/d-1/a.jpg', 'p-1/d-2/b.jpg']);
+    expect(order).toEqual(['leer', 'rpc', 'borrar']);
+  });
+
+  it('si la RPC falla se propaga el error y no se borra ningún archivo', async () => {
+    state.responses.project_damage_photos = { data: [{ storage_path: 'p-1/d-1/a.jpg' }], error: null };
+    state.rpc.mockResolvedValue({ data: null, error: { code: '42501', message: 'El borrador ya tiene trabajo de campo' } });
+    await expect(repo.discardDraft('p-1')).rejects.toThrow('El borrador ya tiene trabajo de campo');
+    expect(state.remove).not.toHaveBeenCalled();
+  });
+
+  it('un fallo al borrar archivos tras descartar no es un error; sin fotos no toca Storage', async () => {
+    state.responses.project_damage_photos = { data: [{ storage_path: 'p-1/d-1/a.jpg' }], error: null };
+    state.rpc.mockResolvedValue({ data: null, error: null });
+    state.remove.mockRejectedValue(new Error('storage caído'));
+    await expect(repo.discardDraft('p-1')).resolves.toBeUndefined();
+    state.remove.mockReset();
+    state.responses.project_damage_photos = { data: [], error: null };
+    await repo.discardDraft('p-2');
+    expect(state.remove).not.toHaveBeenCalled();
   });
 });
 

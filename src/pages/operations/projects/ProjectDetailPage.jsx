@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { FolderKanban, Pencil } from 'lucide-react';
+import { FolderKanban, Pencil, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { tx } from '@/i18n/tx';
 import { getProjectsRepository } from '@/data/repositories/projectsRepository';
@@ -17,7 +17,11 @@ import EmptyState from '@/components/ui/EmptyState';
 import PageState from '@/components/feedback/PageState';
 import Skeleton from '@/components/feedback/Skeleton';
 import OfflineBanner from '@/components/feedback/OfflineBanner';
-import { BTN_SECONDARY } from '@/lib/classes';
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { ALERT_DESTRUCTIVE, BTN_SECONDARY } from '@/lib/classes';
 import { BackLink, ProjectAside, ProjectInfoTab, ProjectPendingTab } from './ProjectDetailParts';
 import ClientProjectDetail from './ClientProjectDetail';
 import { shortDate } from './projectView';
@@ -48,6 +52,22 @@ const StaffProjectDetail = ({ id, tab }) => {
   const [state, setState] = useState({ status: 'loading', project: null, error: '' });
   const [progress, setProgress] = useState(null);
   const [damageAccess, setDamageAccess] = useState('loading'); // 'loading' | 'read' | 'none' | 'error'
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [discarding, setDiscarding] = useState(false);
+  const [discardError, setDiscardError] = useState('');
+
+  // Descarta el borrador completo (la base se niega si ya tiene trabajo de campo) y vuelve a la lista.
+  const discard = async () => {
+    setDiscarding(true);
+    setDiscardError('');
+    try {
+      await getProjectsRepository().discardDraft(id);
+      navigate('/operaciones/proyectos');
+    } catch (e) {
+      setDiscardError(e?.message || tx('No se pudo descartar el borrador.'));
+      setDiscarding(false);
+    }
+  };
 
   const load = useCallback(() => {
     let cancelled = false;
@@ -126,6 +146,12 @@ const StaffProjectDetail = ({ id, tab }) => {
                         {tx('LEGADO')}
                       </Pill>
                     ) : null}
+                    {can('projects:write') && project.workflowState === 'BORRADOR' ? (
+                      <button type="button" onClick={() => setConfirmDiscard(true)} disabled={discarding} className={BTN_SECONDARY}>
+                        <Trash2 size={16} aria-hidden="true" />
+                        {tx('Descartar borrador')}
+                      </button>
+                    ) : null}
                     {can('projects:write') && !isProjectLocked(project.status) ? (
                       <Link to={`/operaciones/proyectos/${project.id}/editar`} className={BTN_SECONDARY}>
                         <Pencil size={16} aria-hidden="true" />
@@ -135,11 +161,33 @@ const StaffProjectDetail = ({ id, tab }) => {
                   </>
                 }
               />
+              {discardError ? (
+                <div role="alert" className="rounded-lg border border-error-border bg-error-bg px-4 py-3 text-sm text-error-text">
+                  {discardError}
+                </div>
+              ) : null}
+              <AlertDialog open={confirmDiscard} onOpenChange={setConfirmDiscard}>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>{tx('¿Descartar este borrador?')}</AlertDialogTitle>
+                    <AlertDialogDescription>
+                      {tx('Se borrará el proyecto con sus equipos, técnicos y daños capturados. No se puede deshacer.')}
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel>{tx('Cancelar')}</AlertDialogCancel>
+                    <AlertDialogAction onClick={discard} className={ALERT_DESTRUCTIVE}>
+                      {tx('Descartar borrador')}
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
             </div>
           }
           stepper={
             <LifecycleStepper
               current={life.id}
+              draft={life.draft}
               aside={life.aside}
               dates={{
                 planeacion: shortDate(project.planningApprovedAt),

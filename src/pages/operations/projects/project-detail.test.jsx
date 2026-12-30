@@ -6,7 +6,7 @@ import '@/i18n/i18n';
 import ProjectDetailPage from './ProjectDetailPage';
 
 const mocks = vi.hoisted(() => ({
-  repo: { getProject: vi.fn(), getProjectProgress: vi.fn() },
+  repo: { getProject: vi.fn(), getProjectProgress: vi.fn(), discardDraft: vi.fn() },
   damages: { getPermissions: vi.fn(), listDamages: vi.fn(), getCatalogs: vi.fn(), listPhotos: vi.fn() },
   ctx: {},
 }));
@@ -43,6 +43,7 @@ const renderAt = (path) =>
 beforeEach(() => {
   mocks.repo.getProject.mockReset().mockResolvedValue(project());
   mocks.repo.getProjectProgress.mockReset().mockResolvedValue({});
+  mocks.repo.discardDraft.mockReset().mockResolvedValue(undefined);
   mocks.damages.getPermissions.mockReset().mockResolvedValue({ canManage: false, canRead: true });
   mocks.damages.listDamages.mockReset().mockResolvedValue([]);
   mocks.damages.getCatalogs.mockReset().mockResolvedValue({ teams: [], turbines: [], locations: [], families: [], types: [], aliases: [] });
@@ -70,6 +71,73 @@ describe('botón Editar', () => {
     renderAt(`/operaciones/proyectos/${ID}`);
     await screen.findByRole('heading', { level: 1 });
     expect(screen.queryByRole('link', { name: /^Editar$/ })).toBeNull();
+  });
+});
+
+describe('borrador', () => {
+  const draft = (over = {}) => project({
+    status: 'planificacion', workflowState: 'BORRADOR', commercialApprovedAt: null, planningApprovedAt: null, actualStartDate: null,
+    lifecycle: { id: 'planeacion', label: 'Borrador', group: 'planeados', pill: 'pending', draft: true }, ...over,
+  });
+
+  it('muestra la etiqueta Borrador en el estado y en el paso Planeación del ciclo de vida', async () => {
+    mocks.repo.getProject.mockResolvedValue(draft());
+    renderAt(`/operaciones/proyectos/${ID}`);
+    await screen.findByRole('heading', { level: 1 });
+    expect(screen.getAllByText('Borrador').length).toBeGreaterThanOrEqual(2);
+    const steps = within(screen.getByRole('navigation', { name: 'Ciclo de vida' })).getAllByRole('listitem');
+    expect(steps[0]).toHaveTextContent('Borrador');
+    expect(steps[0]).not.toHaveTextContent('Planeación');
+  });
+
+  it('con projects:write ofrece «Descartar borrador»; confirmar llama discardDraft(id) y vuelve a la lista', async () => {
+    mocks.repo.getProject.mockResolvedValue(draft());
+    renderAt(`/operaciones/proyectos/${ID}`);
+    fireEvent.click(await screen.findByRole('button', { name: 'Descartar borrador' }));
+    expect(mocks.repo.discardDraft).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Descartar borrador' }));
+    await waitFor(() => expect(mocks.repo.discardDraft).toHaveBeenCalledWith(ID));
+    expect(await screen.findByText('lista')).toBeInTheDocument();
+  });
+
+  it('cancelar el diálogo no descarta nada', async () => {
+    mocks.repo.getProject.mockResolvedValue(draft());
+    renderAt(`/operaciones/proyectos/${ID}`);
+    fireEvent.click(await screen.findByRole('button', { name: 'Descartar borrador' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Cancelar' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(mocks.repo.discardDraft).not.toHaveBeenCalled();
+  });
+
+  it('si la base lo niega (42501) muestra el mensaje y se queda en el detalle', async () => {
+    mocks.repo.getProject.mockResolvedValue(draft());
+    mocks.repo.discardDraft.mockRejectedValue(new Error('El borrador ya tiene trabajo de campo: no se puede descartar'));
+    renderAt(`/operaciones/proyectos/${ID}`);
+    fireEvent.click(await screen.findByRole('button', { name: 'Descartar borrador' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Descartar borrador' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('El borrador ya tiene trabajo de campo');
+    expect(screen.queryByText('lista')).toBeNull();
+    expect(screen.getByTestId('where')).toHaveTextContent(`/operaciones/proyectos/${ID}`);
+  });
+
+  it('sin projects:write no hay botón', async () => {
+    mocks.ctx = { loading: false, can: () => false };
+    mocks.repo.getProject.mockResolvedValue(draft());
+    renderAt(`/operaciones/proyectos/${ID}`);
+    await screen.findByRole('heading', { level: 1 });
+    expect(screen.queryByRole('button', { name: 'Descartar borrador' })).toBeNull();
+  });
+
+  it('un proyecto que no es borrador no tiene el botón y su ciclo sigue diciendo Planeación', async () => {
+    mocks.repo.getProject.mockResolvedValue(project({
+      status: 'planificacion', workflowState: 'EN_PLANEACION', commercialApprovedAt: null,
+      lifecycle: { id: 'planeacion', label: 'Planeación', group: 'planeados', pill: 'planning' },
+    }));
+    renderAt(`/operaciones/proyectos/${ID}`);
+    await screen.findByRole('heading', { level: 1 });
+    expect(screen.queryByRole('button', { name: 'Descartar borrador' })).toBeNull();
+    expect(screen.queryByText('Borrador')).toBeNull();
   });
 });
 

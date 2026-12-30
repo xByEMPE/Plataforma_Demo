@@ -16,6 +16,8 @@ const LABELS = Object.freeze({
   concluido: 'Concluido',
 });
 
+const DRAFT_LABEL = 'Borrador';
+
 const ASIDE = Object.freeze({
   pausado: { label: 'Pausado', status: 'pending' },
   rechazado: { label: 'Rechazado', status: 'cancelled' },
@@ -26,10 +28,10 @@ const ASIDE = Object.freeze({
  * Ciclo de vida del proyecto: Planeación → Aprobado comercial → Carga documental → Movilización ≤15 días →
  * En ejecución → Concluido. Cada paso dice su estado con texto (Completado / Actual / Pendiente), no solo color.
  * Pausado, Rechazado y Cancelado van como estado lateral y no alteran el paso actual. Un `current` fuera de la
- * lista (p. ej. proyecto legado) deja todos los pasos pendientes.
- * @param {{ current?: string, dates?: Record<string,string>, aside?: 'pausado'|'rechazado'|'cancelado', className?: string }} props
+ * lista (p. ej. proyecto legado) deja todos los pasos pendientes. Con `draft` el paso Planeación dice «Borrador».
+ * @param {{ current?: string, draft?: boolean, dates?: Record<string,string>, aside?: 'pausado'|'rechazado'|'cancelado', className?: string }} props
  */
-const LifecycleStepper = ({ current, dates = {}, aside, className }) => {
+const LifecycleStepper = ({ current, dates = {}, aside, draft = false, className }) => {
   useTranslation();
   const currentIndex = LIFECYCLE_STEPS.indexOf(current);
   const side = ASIDE[aside];
@@ -54,7 +56,7 @@ const LifecycleStepper = ({ current, dates = {}, aside, className }) => {
                 <span aria-hidden="true" className="inline-flex w-4 justify-center">
                   {state === 'done' ? <Check size={14} /> : state === 'current' ? '●' : '○'}
                 </span>
-                <span className="min-w-0 truncate">{tx(LABELS[id])}</span>
+                <span className="min-w-0 truncate">{tx(draft && id === 'planeacion' ? DRAFT_LABEL : LABELS[id])}</span>
               </p>
               <p className="pl-[1.375rem] text-xs text-ink-muted">
                 {dates[id] ? <>{dates[id]} · </> : null}
