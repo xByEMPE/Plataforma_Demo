@@ -8,7 +8,7 @@ import { APP_ROUTES } from '../config/appRoutes';
 import { ROLE_BANNERS } from '../pages/operations/projects/projectView';
 import { PLACEHOLDER_TEXTS } from '../pages/panel/sections/PlaceholderSections';
 import { SEVERITY_LABEL, STATUS_LABEL } from '../pages/ti/ticketView';
-import { PENDING_LABEL, STATUS_LABEL as STATUS_LABEL_DAILY, STANDBY_LABEL } from '../components/dailyReports/dailyReportLabels';
+import { PENDING_LABEL, STATUS_LABEL as STATUS_LABEL_DAILY, STANDBY_LABEL, MILESTONE_LABEL, ROLE_LABEL } from '../components/dailyReports/dailyReportLabels';
 
 // Front-end por rol: todo texto fijo que pasa por tx() (literal en el archivo o dato de una constante)
 // debe tener su traducción al inglés en literals.en.json.
@@ -68,6 +68,9 @@ const FILES = [
   'src/pages/panel/sections/HsePendingSection.jsx',
   'src/pages/panel/sections/PlannerDailySection.jsx',
   'src/components/dailyReports/PendingProjectCard.jsx',
+  'src/components/dailyReports/DailyReportList.jsx',
+  'src/components/dailyReports/DailyReportDetail.jsx',
+  'src/components/dailyReports/StatusTag.jsx',
   'src/pages/panel/sections/WarehouseWeekSection.jsx',
   'src/pages/panel/sections/WarehouseTeamsSection.jsx',
   'src/pages/panel/sections/AssignMaterialDialog.jsx',
@@ -104,6 +107,10 @@ const FROM_CONSTANTS = [
   ...Object.values(ROLE_BANNERS),
   ...Object.values(PLACEHOLDER_TEXTS).flat(),
   ...Object.values(PENDING_LABEL), ...Object.values(STATUS_LABEL_DAILY), ...Object.values(STANDBY_LABEL),
+  ...Object.values(MILESTONE_LABEL), ...Object.values(ROLE_LABEL),
+  // DailyReportDetail: títulos de sección, conceptos y vacíos que llegan a tx() como variable
+  'Horas por concepto', 'Cuadrilla', 'Línea del día', 'Fotos', 'Traslado', 'Trabajo', 'Standby', 'Horas extra', 'Total',
+  'Sin horas registradas', 'Sin cuadrilla registrada', 'Sin hitos registrados', 'Sin fotos',
   ...Object.values(SEVERITY_LABEL), ...Object.values(STATUS_LABEL),
   'Severidad', 'Ticket', 'Módulo', 'Reportó', 'Estado', 'Creado', 'Pantalla', 'Rol al reportar', 'Todos',
   'Aún no hay tickets.', 'Ningún ticket coincide con los filtros.',

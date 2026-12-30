@@ -1923,5 +1923,14 @@
   "Descartar borrador": "Discard draft",
   "¿Descartar este borrador?": "Discard this draft?",
   "Se borrará el proyecto con sus equipos, técnicos y daños capturados. No se puede deshacer.": "The project will be deleted along with its teams, technicians and captured damages. This cannot be undone.",
-  "No se pudo descartar el borrador.": "The draft could not be discarded."
+  "No se pudo descartar el borrador.": "The draft could not be discarded.",
+  "Volver a los reportes": "Back to reports",
+  "Cerrado sin conexión": "Closed offline",
+  "Horas por concepto": "Hours by category",
+  "Horas extra": "Overtime",
+  "Cuadrilla": "Crew",
+  "Línea del día": "Day timeline",
+  "Sin horas registradas": "No hours recorded",
+  "Sin cuadrilla registrada": "No crew recorded",
+  "Foto de las {{hora}}": "Photo from {{hora}}"
 }

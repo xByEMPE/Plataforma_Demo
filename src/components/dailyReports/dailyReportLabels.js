@@ -1,4 +1,5 @@
 // Etiquetas (en español; se traducen con tx() al mostrarlas) y formatos de los reportes diarios.
+import { dateLocale } from '@/i18n/tx';
 
 export const STATUS_LABEL = Object.freeze({ OPEN: 'Abierto', CLOSED: 'Cerrado', INCOMPLETE: 'Incompleto' });
 export const PENDING_LABEL = Object.freeze({ FALTA: 'Falta', ABIERTO: 'Abierto', INCOMPLETO: 'Incompleto' });
@@ -16,6 +17,13 @@ const WEEKDAYS = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
 export const shortDay = (date) => {
   const [y, m, d] = String(date).split('-').map(Number);
   return `${WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]} ${d}`;
+};
+
+/** 'YYYY-MM-DD' → 'lun 28 de diciembre' (mes en el idioma activo, calculado en UTC). */
+export const dayHeading = (date) => {
+  const [y, m, d] = String(date).split('-').map(Number);
+  const month = new Date(Date.UTC(y, m - 1, d)).toLocaleDateString(dateLocale(), { month: 'long', timeZone: 'UTC' });
+  return `${shortDay(date)} ${month}`;
 };
 
 /** Minutos → '9.6 h'; sin dato → '—'. */
