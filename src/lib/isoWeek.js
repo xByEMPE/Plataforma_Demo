@@ -34,6 +34,9 @@ const isoWeekNumber = (monday) => {
   return Math.ceil(dayOfYear / 7);
 };
 
+/** Número de semana ISO del lunes `weekStart` ('YYYY-MM-DD'). */
+export const weekNumberOf = (weekStart) => isoWeekNumber(fromKey(weekStart));
+
 const monthShort = (d) => d.toLocaleDateString(dateLocale(), { month: 'short' }).replace('.', '');
 
 /** 'Semana 52 · 21–27 dic 2026' (si cruza de mes: '28 dic – 3 ene 2027'). */

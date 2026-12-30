@@ -18,7 +18,7 @@ const TH_WRAP = cn(TH, 'whitespace-normal text-right align-bottom');
 const dayLabel = (date) =>
   new Date(`${date}T12:00:00Z`).toLocaleDateString(dateLocale(), { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
 
-const TeamWeek = ({ team, onOpen }) => {
+export const TeamWeek = ({ team, onOpen }) => {
   const name = team.teamName ?? DASH;
   return (
     <section aria-label={name} className="space-y-2">

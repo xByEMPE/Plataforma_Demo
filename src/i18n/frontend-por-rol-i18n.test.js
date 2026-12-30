@@ -9,6 +9,7 @@ import { ROLE_BANNERS } from '../pages/operations/projects/projectView';
 import { PLACEHOLDER_TEXTS } from '../pages/panel/sections/PlaceholderSections';
 import { SEVERITY_LABEL, STATUS_LABEL } from '../pages/ti/ticketView';
 import { PENDING_LABEL, STATUS_LABEL as STATUS_LABEL_DAILY, STANDBY_LABEL, MILESTONE_LABEL, ROLE_LABEL } from '../components/dailyReports/dailyReportLabels';
+import { WEEK_STATE_LABEL, GAP_LABEL } from '../components/weeklyReports/weekLabels';
 import * as REPORT_LABELS from '../pages/operations/reports/reportLabels';
 
 // Front-end por rol: todo texto fijo que pasa por tx() (literal en el archivo o dato de una constante)
@@ -72,6 +73,14 @@ const FILES = [
   'src/components/dailyReports/DailyReportList.jsx',
   'src/components/dailyReports/DailyReportDetail.jsx',
   'src/components/dailyReports/StatusTag.jsx',
+  'src/components/weeklyReports/weekLabels.js',
+  'src/components/weeklyReports/WeekStateTag.jsx',
+  'src/components/weeklyReports/WeekRow.jsx',
+  'src/components/weeklyReports/WeekGaps.jsx',
+  'src/components/weeklyReports/WeekHours.jsx',
+  'src/components/weeklyReports/TechnicianBreakdown.jsx',
+  'src/components/weeklyReports/TeamNoteCard.jsx',
+  'src/components/weeklyReports/ReopenWeekButton.jsx',
   'src/pages/operations/projects/ProjectDailyReportsTab.jsx',
   'src/pages/panel/sections/RepairReviewsSection.jsx',
   'src/pages/panel/sections/WarehouseWeekSection.jsx',
@@ -122,6 +131,9 @@ const FROM_CONSTANTS = [
   ...Object.values(PLACEHOLDER_TEXTS).flat(),
   ...Object.values(PENDING_LABEL), ...Object.values(STATUS_LABEL_DAILY), ...Object.values(STANDBY_LABEL),
   ...Object.values(MILESTONE_LABEL), ...Object.values(ROLE_LABEL),
+  ...Object.values(WEEK_STATE_LABEL), ...Object.values(GAP_LABEL),
+  // WeekHours / TechnicianBreakdown: conceptos que llegan a tx() como variable
+  'Ordinarias', 'Extras', 'Standby fuera de jornada', 'No computable', 'Horas extra',
   // DailyReportDetail: títulos de sección, conceptos y vacíos que llegan a tx() como variable
   'Horas por concepto', 'Cuadrilla', 'Línea del día', 'Fotos', 'Traslado', 'Trabajo', 'Standby', 'Horas extra', 'Total',
   'Sin horas registradas', 'Sin cuadrilla registrada', 'Sin hitos registrados', 'Sin fotos',
