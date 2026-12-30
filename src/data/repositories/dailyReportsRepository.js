@@ -87,12 +87,21 @@ const repository = {
    */
   async listReports({ projectId, projectIds, from, to } = {}) {
     if (projectId != null && !UUID.test(String(projectId))) return [];
-    let query = supabase.from('daily_reports').select(REPORT_SELECT);
-    if (projectId) query = query.eq('project_id', projectId);
-    if (projectIds) query = query.in('project_id', projectIds);
-    if (from) query = query.gte('report_date', from);
-    if (to) query = query.lte('report_date', to);
-    const data = unwrap(await query.order('report_date', { ascending: false }).limit(PAGE)) ?? [];
+    // Con `projectIds` se consulta por lotes (la URL no crece sin límite); cada lote se pagina completo.
+    const scopes = projectIds ? chunks(projectIds, IN_CHUNK) : [null];
+    const data = [];
+    for (const ids of scopes) {
+      data.push(
+        ...(await fetchAll((a, b) => {
+          let query = supabase.from('daily_reports').select(REPORT_SELECT);
+          if (projectId) query = query.eq('project_id', projectId);
+          if (ids) query = query.in('project_id', ids);
+          if (from) query = query.gte('report_date', from);
+          if (to) query = query.lte('report_date', to);
+          return query.order('report_date', { ascending: false }).order('id').range(a, b);
+        })),
+      );
+    }
     if (data.length === 0) return [];
     const minutes = await totalMinutesOf(data.map((r) => r.id));
     return data
@@ -189,8 +198,17 @@ const repository = {
       (teamRows ?? []).forEach((t) =>
         teams.push({ id: t.id, projectId: t.project_id, name: t.name, mobilizedOn: t.mobilized_on ?? null, demobilizedOn: t.demobilized_on ?? null }),
       );
-      const holidayRows = unwrap(await supabase.from('project_non_working_days').select('project_id, non_working_on').in('project_id', ids));
-      (holidayRows ?? []).forEach((h) => holidays.push({ projectId: h.project_id, date: h.non_working_on }));
+      const holidayRows = await fetchAll((a, b) =>
+        supabase
+          .from('project_non_working_days')
+          .select('project_id, non_working_on')
+          .in('project_id', ids)
+          .gte('non_working_on', from)
+          .order('non_working_on')
+          .order('project_id')
+          .range(a, b),
+      );
+      holidayRows.forEach((h) => holidays.push({ projectId: h.project_id, date: h.non_working_on }));
       const reportRows = await fetchAll((a, b) =>
         supabase
           .from('daily_reports')

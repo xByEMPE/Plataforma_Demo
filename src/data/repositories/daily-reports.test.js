@@ -90,6 +90,25 @@ describe('listReports', () => {
     expect(opsOf(callsOf('daily_reports')[0], 'in')[0]).toEqual(['in', 'project_id', [PID]]);
   });
 
+  it('pide un segundo tramo si el primero viene lleno y concatena, con orden estable', async () => {
+    const full = Array.from({ length: 1000 }, (_, i) => dbReport({ id: `r${i}`, team: { name: 'Equipo' } }));
+    state.responses.daily_reports = (call) =>
+      ({ data: opsOf(call, 'range')[0][1] === 0 ? full : [dbReport({ id: 'ultimo', report_date: '2026-12-01' })], error: null });
+    const rows = await repo.listReports({ projectIds: [PID], from: '2026-12-01', to: '2026-12-30' });
+    expect(rows).toHaveLength(1001);
+    expect(rows[1000].id).toBe('ultimo');
+    const calls = callsOf('daily_reports');
+    expect(calls.map((c) => opsOf(c, 'range')[0])).toEqual([['range', 0, 999], ['range', 1000, 1999]]);
+    expect(opsOf(calls[0], 'order')).toEqual([['order', 'report_date', { ascending: false }], ['order', 'id']]);
+  });
+
+  it('divide una lista grande de projectIds en lotes', async () => {
+    state.responses.daily_reports = { data: [], error: null };
+    const ids = Array.from({ length: 250 }, (_, i) => `p${i}`);
+    await repo.listReports({ projectIds: ids, from: '2026-12-01', to: '2026-12-30' });
+    expect(callsOf('daily_reports').map((c) => opsOf(c, 'in')[0][2].length)).toEqual([100, 100, 50]);
+  });
+
   it('un projectId que no es UUID devuelve [] sin consultar', async () => {
     expect(await repo.listReports({ projectId: 'x', from: '2026-12-01', to: '2026-12-30' })).toEqual([]);
     expect(state.calls).toHaveLength(0);
@@ -228,6 +247,18 @@ describe('listPending', () => {
     expect(opsOf(reports, 'gte')[0]).toEqual(['gte', 'report_date', '2026-12-22']);
     expect(opsOf(reports, 'lte')[0]).toEqual(['lte', 'report_date', '2026-12-30']);
     expect(opsOf(callsOf('project_teams')[0], 'eq')).toContainEqual(['eq', 'is_active', true]);
+  });
+
+  it('los días no laborables se filtran desde el inicio de la ventana y se paginan', async () => {
+    state.responses.projects_backoffice = { data: [project], error: null };
+    state.responses.project_teams = { data: [], error: null };
+    state.responses.project_non_working_days = (call) =>
+      ({ data: opsOf(call, 'range')[0][1] === 0 ? Array.from({ length: 1000 }, () => ({ project_id: PID, non_working_on: '2026-12-25' })) : [], error: null });
+    state.responses.daily_reports = { data: [], error: null };
+    await repo.listPending({ line: 'Palas', now: NOW });
+    const calls = callsOf('project_non_working_days');
+    expect(opsOf(calls[0], 'gte')[0]).toEqual(['gte', 'non_working_on', '2026-12-22']);
+    expect(calls).toHaveLength(2);
   });
 
   it('un error de la base rechaza con su mensaje', async () => {
