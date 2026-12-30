@@ -12,10 +12,12 @@ const mocks = vi.hoisted(() => ({
   repo: { listProjects: vi.fn(), getProjectProgress: vi.fn(), getProject: vi.fn(), decideCommercialApproval: vi.fn() },
   access: { listPending: vi.fn(), setStatus: vi.fn() },
   hse: { listPendingMonth: vi.fn() },
+  daily: { listPending: vi.fn() },
   warehouse: { listTeamBalances: vi.fn(), listWeek: vi.fn(), listOveruse: vi.fn(), listProjects: vi.fn() },
 }));
 vi.mock('@/data/repositories/warehouseRepository', () => ({ getWarehouseRepository: () => mocks.warehouse }));
 vi.mock('@/data/repositories/hseRepository', () => ({ getHseRepository: () => mocks.hse }));
+vi.mock('@/data/repositories/dailyReportsRepository', () => ({ getDailyReportsRepository: () => mocks.daily }));
 vi.mock('@/data/repositories/accessRepository', () => ({ getAccessRepository: () => mocks.access }));
 vi.mock('@/contexts/PermissionsContext', () => ({ usePermissions: () => mocks.ctx }));
 vi.mock('./useToday', async (orig) => ({ ...(await orig()), useToday: () => mocks.today }));
@@ -51,6 +53,7 @@ beforeEach(() => {
   mocks.access.listPending.mockReset().mockResolvedValue([]);
   mocks.access.setStatus.mockReset().mockResolvedValue(undefined);
   mocks.hse.listPendingMonth.mockReset().mockResolvedValue([]);
+  mocks.daily.listPending.mockReset().mockResolvedValue([]);
   mocks.warehouse.listTeamBalances.mockReset().mockResolvedValue([]);
   mocks.warehouse.listWeek.mockReset().mockResolvedValue([]);
   mocks.warehouse.listOveruse.mockReset().mockResolvedValue([]);

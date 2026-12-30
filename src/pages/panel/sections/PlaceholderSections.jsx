@@ -9,7 +9,6 @@ import { BTN_INFO } from '@/lib/classes';
 
 // Qué mostrará cada sección que aún no tiene datos en la base (título y descripción en español).
 export const PLACEHOLDER_TEXTS = Object.freeze({
-  planner_daily: ['Reportes diarios pendientes', 'Proyectos con reportes diarios por entregar y el equipo asignado a cada uno.'],
   planner_weekly_monday: ['Reportes semanales por revisar', 'Los lunes: reportes semanales pendientes de revisión para compartirlos con el equipo.'],
   team_performance: ['Rendimiento por equipo', 'Avance de cada equipo en cada proyecto: si va a tiempo o con retraso, y el motivo.'],
   repair_reviews: ['Reparaciones por revisar', 'Reportes de reparación pendientes de tu revisión, con el técnico que concluyó y envió cada uno.'],

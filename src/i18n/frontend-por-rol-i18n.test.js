@@ -8,6 +8,7 @@ import { APP_ROUTES } from '../config/appRoutes';
 import { ROLE_BANNERS } from '../pages/operations/projects/projectView';
 import { PLACEHOLDER_TEXTS } from '../pages/panel/sections/PlaceholderSections';
 import { SEVERITY_LABEL, STATUS_LABEL } from '../pages/ti/ticketView';
+import { PENDING_LABEL, STATUS_LABEL as STATUS_LABEL_DAILY, STANDBY_LABEL } from '../components/dailyReports/dailyReportLabels';
 
 // Front-end por rol: todo texto fijo que pasa por tx() (literal en el archivo o dato de una constante)
 // debe tener su traducción al inglés en literals.en.json.
@@ -65,6 +66,8 @@ const FILES = [
   'src/pages/panel/sections/TiTicketsSection.jsx',
   'src/pages/panel/sections/DocEvidenceSection.jsx',
   'src/pages/panel/sections/HsePendingSection.jsx',
+  'src/pages/panel/sections/PlannerDailySection.jsx',
+  'src/components/dailyReports/PendingProjectCard.jsx',
   'src/pages/panel/sections/WarehouseWeekSection.jsx',
   'src/pages/panel/sections/WarehouseTeamsSection.jsx',
   'src/pages/panel/sections/AssignMaterialDialog.jsx',
@@ -100,6 +103,7 @@ const FILES = [
 const FROM_CONSTANTS = [
   ...Object.values(ROLE_BANNERS),
   ...Object.values(PLACEHOLDER_TEXTS).flat(),
+  ...Object.values(PENDING_LABEL), ...Object.values(STATUS_LABEL_DAILY), ...Object.values(STANDBY_LABEL),
   ...Object.values(SEVERITY_LABEL), ...Object.values(STATUS_LABEL),
   'Severidad', 'Ticket', 'Módulo', 'Reportó', 'Estado', 'Creado', 'Pantalla', 'Rol al reportar', 'Todos',
   'Aún no hay tickets.', 'Ningún ticket coincide con los filtros.',
