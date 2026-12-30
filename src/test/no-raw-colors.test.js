@@ -88,6 +88,7 @@ const MIGRATED_FILES = [
   'components/weeklyReports/TeamNoteCard.jsx',
   'components/weeklyReports/ReopenWeekButton.jsx',
   'pages/operations/projects/ProjectDailyReportsTab.jsx',
+  'pages/operations/projects/ProjectWeeklyTab.jsx',
   'pages/panel/sections/RepairReviewsSection.jsx',
   'pages/panel/sections/WarehouseWeekSection.jsx',
   'pages/panel/sections/WarehouseTeamsSection.jsx',

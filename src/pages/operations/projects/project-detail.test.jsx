@@ -292,7 +292,7 @@ describe('ProjectDetailPage', () => {
     expect(mocks.damages.getPermissions).not.toHaveBeenCalled();
   });
 
-  it.each(['semanal', 'docs', 'plan'])('la pestaña %s muestra En desarrollo', async (tab) => {
+  it.each(['docs', 'plan'])('la pestaña %s muestra En desarrollo', async (tab) => {
     renderAt(`/operaciones/proyectos/${ID}/${tab}`);
     expect(await screen.findByText(/se está desarrollando/)).toBeInTheDocument();
   });

@@ -82,6 +82,7 @@ const FILES = [
   'src/components/weeklyReports/TeamNoteCard.jsx',
   'src/components/weeklyReports/ReopenWeekButton.jsx',
   'src/pages/operations/projects/ProjectDailyReportsTab.jsx',
+  'src/pages/operations/projects/ProjectWeeklyTab.jsx',
   'src/pages/panel/sections/RepairReviewsSection.jsx',
   'src/pages/panel/sections/WarehouseWeekSection.jsx',
   'src/pages/panel/sections/WarehouseTeamsSection.jsx',

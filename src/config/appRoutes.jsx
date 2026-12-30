@@ -45,6 +45,8 @@ export const APP_ROUTES = Object.freeze([
   // Declarada antes de /:id/:tab; la prop `tab` gana al parámetro de la URL para mantener resaltada la pestaña.
   route('/operaciones/proyectos/:id/diarios/:reportId', SECTION_PERMISSIONS.proyectos, 'Reporte diario', 'Horas, cuadrilla, hitos y fotos de un reporte diario.',
     page(() => import('@/pages/operations/projects/ProjectDetailPage'), { tab: 'diarios' })),
+  route('/operaciones/proyectos/:id/semanal/:weekStart', SECTION_PERMISSIONS.proyectos, 'Reporte semanal', 'Estado, faltantes, horas y nota por equipo de una semana del proyecto.',
+    page(() => import('@/pages/operations/projects/ProjectDetailPage'), { tab: 'semanal' })),
   route('/operaciones/proyectos/:id/:tab', SECTION_PERMISSIONS.proyectos, 'Detalle de proyecto', 'Información, reportes, documentación y planeación del proyecto.',
     page(() => import('@/pages/operations/projects/ProjectDetailPage'))),
   route('/operaciones/planeacion', 'planning:read', 'Planeación (Gantt)', 'Barras por actividad y aerogenerador, con exportación a PDF.'),

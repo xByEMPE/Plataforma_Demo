@@ -2044,5 +2044,13 @@
   "Reabrir semana": "Reopen week",
   "¿Reabrir la semana?": "Reopen the week?",
   "Se borrará la firma de {{nombre}} del {{fecha}}. El cliente tendrá que firmar de nuevo. Esto no se puede deshacer.": "The signature of {{nombre}} from {{fecha}} will be deleted. The client will have to sign again. This cannot be undone.",
-  "No se pudo reabrir la semana.": "The week could not be reopened."
+  "No se pudo reabrir la semana.": "The week could not be reopened.",
+  "No tienes permiso para ver los reportes semanales.": "You don't have permission to view weekly reports.",
+  "Este proyecto aún no tiene semanas con reportes.": "This project doesn't have any weeks with reports yet.",
+  "Ver semanas anteriores": "Show earlier weeks",
+  "No encontramos esta semana.": "We couldn't find this week.",
+  "Volver a las semanas": "Back to weeks",
+  "Firmada por {{nombre}} el {{fecha}}": "Signed by {{nombre}} on {{fecha}}",
+  "Notas por equipo": "Notes by team",
+  "Estado, faltantes, horas y nota por equipo de una semana del proyecto.": "Status, gaps, hours and note per team for one week of the project."
 }
