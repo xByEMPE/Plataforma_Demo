@@ -180,6 +180,25 @@ sus piezas siguen en el código y este módulo se apoya en ellas en vez de dupli
   (Ordinarias, Extras, Standby, Standby fuera de jornada, No computable, Total) y su nota aclaratoria, no los cinco
   conceptos del detalle del diario; las horas se muestran con `hoursMinutes`.
 
+## Descargas en PDF y Excel — EN DEFINICIÓN (el usuario enviará los formatos)
+
+Pedido del usuario (30-dic): los reportes diarios y semanales de las planners se descargan en **PDF** y en **Excel**. Esto
+deja de ser «no meta» del módulo. Falta recibir los formatos para fijar columnas, encabezados y orden.
+
+Reglas del Excel de horas (diarias y semanales) ya dichas por el usuario:
+
+- Si el proyecto tiene **2 o más integrantes**, el libro lleva:
+  - el **concentrado total del equipo**; con **varios equipos, una hoja por equipo**;
+  - el **concentrado de horas por cada miembro del equipo**, con su **nombre completo**.
+- (Lectura mía, por confirmar con los formatos) el concentrado por miembro va en la misma hoja de su equipo, debajo del
+  total; con un solo integrante basta el concentrado del equipo.
+- (Por confirmar) **Horas de cada miembro:** la base guarda las horas por reporte de equipo y la cuadrilla de cada día
+  (`daily_report_crew`, con `name_snapshot`), no horas por persona. Propuesta: a cada integrante presente en la cuadrilla
+  de un día se le cuentan las horas del reporte de ese día.
+
+Estado técnico: el proyecto ya incluye `jspdf` (sin uso en `src`); no hay librería de Excel — se agrega una (decisión
+del constructor, con `npm audit` limpio).
+
 ## Lo que queda al constructor
 
 - Forma de las consultas y nombres internos; reutilizar o extender `computePending` frente a escribir una función hermana.
