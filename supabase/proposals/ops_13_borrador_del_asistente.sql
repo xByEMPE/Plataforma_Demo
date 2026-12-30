@@ -1,5 +1,6 @@
 -- ops_13_borrador_del_asistente.sql  (APLICADA en avances-norm-db el 2026-12-30; reaplicada con la corrección 1 —zonas, kits,
--- herramientas marcadas, firmas y material usado cuentan como trabajo de campo—; pruebas 102, 87, 91–95 y 101 en verde.
+-- herramientas marcadas, firmas y material usado cuentan como trabajo de campo—; pruebas 102, 87, 91–95 y 101 en verde;
+-- reaplicada el 2026-12-30 con la verificación previa de todas las tablas y el candado de los daños, mismas pruebas en verde.
 -- SOLO Docker; la nube de pruebas solo con aprobación del usuario)
 -- Correcciones del planner, 29-dic (docs/superpowers/specs/2026-12-29-correcciones-planner-design.md, secciones 3, 4 y 5).
 --
@@ -23,6 +24,8 @@
 --      - SELECT … FOR UPDATE del proyecto (dos descartes o un «Terminar» al mismo tiempo: el segundo espera y ve el cambio;
 --        un alta de trabajo de campo que apunta al proyecto espera su candado KEY SHARE y luego falla por la llave).
 --      - no BORRADOR → 22023.
+--      - SELECT … FOR UPDATE de los daños del proyecto antes de revisar el trabajo de campo: un alta de campo simultánea en
+--        un daño espera y luego falla por la llave, en vez de borrarse en cascada sin aviso.
 --      - trabajo de campo → 42501: damage_day_progress, repair_process_runs, repair_photos, daily_reports o photos del
 --        proyecto (o de sus daños). También process_runs, repair_material_consumptions, repair_blade_photos y
 --        hse_submissions: sus llaves (sin cascada) impedirían el borrado con un 23503 poco claro, y son trabajo de campo.
@@ -49,7 +52,42 @@ BEGIN;
 
 -- 0) Verificación previa ---------------------------------------------------------------------------------------------------------
 DO $$
+DECLARE
+  r record;
 BEGIN
+  -- Cada tabla que tocan el guard y discard_project_draft, con la propuesta o el script que la crea.
+  FOR r IN
+    SELECT * FROM (VALUES
+      ('public.projects_backoffice',          'prod_03_salvacon_structure'),
+      ('public.project_wind_farms',           'prod_03_salvacon_structure'),
+      ('public.project_turbines',             'prod_03_salvacon_structure'),
+      ('public.project_teams',                'prod_03_salvacon_structure'),
+      ('public.project_technicians',          'prod_03_salvacon_structure'),
+      ('public.project_team_turbines',        'ops_07_danos_del_proyecto'),
+      ('public.repair_damages',               'la normalización (docker/local-db/normalizacion/00_paridad_f5.sql) y ops_07'),
+      ('public.repair_process_runs',          'la normalización (docker/local-db/normalizacion/00_paridad_f5.sql)'),
+      ('public.repair_material_usage',        'la normalización (docker/local-db/normalizacion/00_paridad_f5.sql)'),
+      ('public.repair_photos',                'la normalización (docker/local-db/normalizacion/00_paridad_f5.sql)'),
+      ('public.repair_damage_signoffs',       'la normalización (docker/local-db/normalizacion/30_tablas_nuevas.sql)'),
+      ('public.repair_damage_photos',         'la normalización (docker/local-db/normalizacion/30_tablas_nuevas.sql)'),
+      ('public.repair_blade_photos',          'la normalización (docker/local-db/normalizacion/30_tablas_nuevas.sql)'),
+      ('public.daily_reports',                'app_02_tablas_que_escribe_la_app'),
+      ('public.photos',                       'app_02_tablas_que_escribe_la_app'),
+      ('public.process_runs',                 'app_02_tablas_que_escribe_la_app'),
+      ('public.repair_material_consumptions', 'app_02_tablas_que_escribe_la_app'),
+      ('public.damage_day_progress',          'app_04_avance_diario_de_danos'),
+      ('public.repair_damage_tools',          'app_07_herramientas_usadas'),
+      ('public.repair_damage_tool_kits',      'app_08_kits_de_herramientas'),
+      ('public.repair_damage_zones',          'app_09_zonas_de_un_dano'),
+      ('public.hse_submissions',              'hse_06_registros_hse_de_la_app'),
+      ('public.audit_logs',                   'la migración 20261124020000_audit_logs')
+    ) AS t(tbl, origin)
+  LOOP
+    IF to_regclass(r.tbl) IS NULL THEN
+      RAISE EXCEPTION 'ops_13: falta la tabla % (viene de %); aplícala antes', r.tbl, r.origin;
+    END IF;
+  END LOOP;
+
   IF to_regprocedure('private.has_permission(text,text)') IS NULL OR to_regprocedure('private.project_scope_all()') IS NULL
      OR to_regprocedure('private.my_project_lines()') IS NULL OR to_regprocedure('private.my_collaborator_id()') IS NULL
      OR to_regprocedure('private.my_team_project_ids()') IS NULL OR to_regprocedure('private.my_client_company_ids()') IS NULL
@@ -59,9 +97,8 @@ BEGIN
   IF to_regprocedure('private.guard_commercial_approval()') IS NULL THEN
     RAISE EXCEPTION 'ops_13: falta ops_05 (private.guard_commercial_approval)';
   END IF;
-  IF to_regprocedure('private.guard_project_turbine()') IS NULL OR to_regclass('public.repair_damage_zones') IS NULL
-     OR to_regclass('public.repair_damage_tool_kits') IS NULL OR to_regclass('public.damage_day_progress') IS NULL THEN
-    RAISE EXCEPTION 'ops_13: faltan ops_09/ops_11 o las tablas de la app (app_04, app_07, app_08, app_09)';
+  IF to_regprocedure('private.guard_project_turbine()') IS NULL THEN
+    RAISE EXCEPTION 'ops_13: faltan ops_09/ops_11 (private.guard_project_turbine)';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = 'projects_backoffice'
                                              AND policyname = 'projects_backoffice_admin_write') THEN
@@ -133,6 +170,11 @@ BEGIN
   IF v.workflow_state IS DISTINCT FROM 'BORRADOR' THEN
     RAISE EXCEPTION 'Solo se puede descartar un proyecto en borrador' USING ERRCODE = '22023';
   END IF;
+
+  -- Candado de los daños del proyecto antes de listar y revisar el trabajo de campo: un alta de campo que apunta a uno de
+  -- ellos (su llave toma KEY SHARE del daño) espera a este descarte y luego falla por la llave, en vez de entrar entre la
+  -- revisión y el borrado y caer en cascada sin aviso. Daños nuevos no entran: necesitan el candado del proyecto (arriba).
+  PERFORM 1 FROM public.repair_damages d WHERE d.project_id = p_project FOR UPDATE;
 
   SELECT coalesce(array_agg(d.id), '{}'::uuid[]) INTO v_damages FROM public.repair_damages d WHERE d.project_id = p_project;
 

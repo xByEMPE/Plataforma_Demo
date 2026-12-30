@@ -1,5 +1,7 @@
 -- ops_12_tecnicos_sin_choque_de_fechas.sql  (APLICADA en avances-norm-db el 2026-12-29; 19 choques previos en el NOTICE;
--- pruebas 101, 49, 50, 76, 78, 87 y 90–100 en verde. SOLO Docker; la nube de pruebas solo con aprobación del usuario)
+-- pruebas 101, 49, 50, 76, 78, 87 y 90–100 en verde; reaplicada el 2026-12-30 con el FOR SHARE del proyecto en el
+-- disparador de project_technicians, pruebas 101, 102, 87 y 91–95 en verde. SOLO Docker; la nube de pruebas solo con
+-- aprobación del usuario)
 -- Las pruebas 33, 37, 64, 72 y 87 meten a los técnicos demo (que ya tienen choques en el seed) en otro proyecto: apagan
 -- project_technicians_no_overlap solo alrededor de ese armado.
 -- Correcciones del planner, 29-dic (docs/superpowers/specs/2026-12-29-correcciones-planner-design.md, secciones 2 y 5).
@@ -24,9 +26,9 @@
 --    editan proyectos) → 42501. p_project nulo en el alta.
 -- 3) Disparador BEFORE INSERT OR UPDATE OF is_active, project_id, collaborator_id en project_technicians (solo si NEW está
 --    activo y es una asignación nueva: alta, reactivación o cambio de proyecto/colaborador; un upsert de una fila que ya
---    existe se revisa solo si la reactiva, en su rama UPDATE): candado por colaborador
---    (pg_advisory_xact_lock(hashtext('tecnico:' || colaborador))) para dos altas simultáneas; si el proyecto es vigente y
---    choca → 23P01 «{nombre} ya está en {código} del {inicio} al {fin}».
+--    existe se revisa solo si la reactiva, en su rama UPDATE): lee el proyecto con FOR SHARE (espera un cambio de fechas
+--    simultáneo y ve las nuevas), luego candado por colaborador (pg_advisory_xact_lock(hashtext('tecnico:' || colaborador)))
+--    para dos altas simultáneas; si el proyecto es vigente y choca → 23P01 «{nombre} ya está en {código} del {inicio} al {fin}».
 -- 4) Disparador AFTER UPDATE OF start_date, end_date, status, is_active, archived_type en projects_backoffice: para cada
 --    técnico activo del proyecto (con su candado, en orden), rechaza (23P01, mismo mensaje) solo los choques que existen
 --    con NEW y no existían con OLD. Los choques que ya había no bloquean ediciones que no los empeoran.
@@ -122,13 +124,16 @@ BEGIN
     RETURN NEW;
   END IF;
 
-  -- candado por colaborador: la segunda alta simultánea espera y ve la primera
-  PERFORM pg_advisory_xact_lock(hashtext('tecnico:' || NEW.collaborator_id::text));
-
-  SELECT * INTO v_p FROM public.projects_backoffice p WHERE p.id = NEW.project_id;
+  -- FOR SHARE: si otra transacción está cambiando las fechas (o el estado) de este proyecto, la asignación espera a que
+  -- termine y lee las fechas nuevas; mientras tanto nadie las cambia. Se toma ANTES del candado por colaborador: el mismo
+  -- orden (fila del proyecto → candado del técnico) que el disparador de projects_backoffice, para no cruzarse.
+  SELECT * INTO v_p FROM public.projects_backoffice p WHERE p.id = NEW.project_id FOR SHARE;
   IF NOT FOUND OR NOT private.project_holds_technicians(v_p.is_active, v_p.status, v_p.archived_type) THEN
     RETURN NEW;
   END IF;
+
+  -- candado por colaborador: la segunda alta simultánea espera y ve la primera
+  PERFORM pg_advisory_xact_lock(hashtext('tecnico:' || NEW.collaborator_id::text));
 
   SELECT c.project_code, c.start_date, c.end_date, co.full_name INTO v_c
     FROM private.technician_conflicts(NEW.collaborator_id, NEW.project_id, v_p.start_date, v_p.end_date) c
