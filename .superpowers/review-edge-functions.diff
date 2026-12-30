@@ -1,0 +1,1279 @@
+commit 8e0f5e4defc53328f8f7383492db805319449b21
+Author: dannymxm-24 <programacion@bo.vindgroup.com.mx>
+Date:   Tue Dec 29 11:14:22 2026 -0600
+
+    feat(funciones): admin-create-staff-user y admin-delete-user para la nube
+    
+    Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+diff --git a/docker/local-db/tests/99_fn_01_alta_y_baja_de_cuentas.sql b/docker/local-db/tests/99_fn_01_alta_y_baja_de_cuentas.sql
+new file mode 100644
+index 0000000..a43e514
+--- /dev/null
++++ b/docker/local-db/tests/99_fn_01_alta_y_baja_de_cuentas.sql
+@@ -0,0 +1,189 @@
++-- Pruebas de supabase/proposals/fn_01_alta_y_baja_de_cuentas.sql. Todo se revierte (ROLLBACK).
++-- En seco (antes de aplicar):
++--   (sed 's/^COMMIT;$/-- (en seco)/' supabase/proposals/fn_01_alta_y_baja_de_cuentas.sql; sed '' docker/local-db/tests/99_fn_01_alta_y_baja_de_cuentas.sql) \
++--     | docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f -
++-- Ya aplicada:
++--   docker exec -i avances-norm-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -f - < docker/local-db/tests/99_fn_01_alta_y_baja_de_cuentas.sql
++-- Cuentas del seed ficticio: RH = hr_admin@vindgroup.test (users: create, delete) · KEVIN = supervisor@vindgroup.test (sin
++-- permisos de usuarios) · MASTER = enrique.hernandez@bo.vindgroup.com.mx (ti_lead) · dev.local = ti_dev (create, sin delete).
++-- La Admin API de Auth se simula como GoTrue: INSERT/DELETE en auth.users SIN claims de JWT (auth.uid() = NULL).
++
++BEGIN;
++
++CREATE FUNCTION pg_temp.como(p_sub text, p_email text, p_role text DEFAULT 'authenticated') RETURNS void LANGUAGE sql AS $$
++  SELECT set_config('request.jwt.claims', json_build_object('sub', p_sub, 'email', p_email, 'role', p_role)::text, true);
++$$;
++CREATE FUNCTION pg_temp.sin_jwt() RETURNS void LANGUAGE sql AS $$
++  SELECT set_config('request.jwt.claims', '', true);
++$$;
++-- Ejecuta p_sql con el rol indicado; devuelve 'ok:<resultado>' o el SQLSTATE
++CREATE FUNCTION pg_temp.como_rol(p_rol text, p_sql text) RETURNS text LANGUAGE plpgsql AS $$
++DECLARE r text;
++BEGIN
++  EXECUTE format('SET LOCAL ROLE %I', p_rol);
++  BEGIN EXECUTE p_sql INTO r;
++  EXCEPTION WHEN OTHERS THEN EXECUTE 'RESET ROLE'; RETURN SQLSTATE; END;
++  EXECUTE 'RESET ROLE';
++  RETURN 'ok:' || coalesce(r, '');
++END $$;
++CREATE FUNCTION pg_temp.pre(p_actor uuid, p_email text, p_name text, p_key text) RETURNS text LANGUAGE sql AS $$
++  SELECT pg_temp.como_rol('service_role', format('SELECT public.admin_create_staff_precheck(%L, %L, %L, %L)::text', p_actor, p_email, p_name, p_key));
++$$;
++
++-- Actores
++CREATE TEMP TABLE t_ids AS SELECT
++  '9226b1cf-0aea-cfdf-4fa7-a5cc102cf4da'::uuid AS rh,
++  'f02b52cb-e48e-de69-90a1-8cb30b05495e'::uuid AS kevin,
++  (SELECT id FROM auth.users WHERE lower(email) = 'enrique.hernandez@bo.vindgroup.com.mx') AS master,
++  '00000000-0000-4000-8000-00000000d001'::uuid AS devlocal;
++GRANT SELECT ON t_ids TO service_role, authenticated;
++DO $$ BEGIN
++  ASSERT (SELECT master IS NOT NULL FROM t_ids), 'datos: falta la cuenta del Master Dev';
++  ASSERT EXISTS (SELECT 1 FROM public.user_roles ur, t_ids WHERE ur.user_id = t_ids.rh AND ur.role_key = 'hr_admin'), 'datos: falta RH';
++END $$;
++
++-- T1 solo service_role ejecuta las funciones nuevas ------------------------------------------------------------------------
++DO $$ BEGIN
++  ASSERT NOT has_function_privilege('authenticated', 'public.admin_create_staff_precheck(uuid,text,text,text)', 'EXECUTE'), 'T1 authenticated ejecuta el precheck';
++  ASSERT NOT has_function_privilege('anon', 'public.admin_create_staff_precheck(uuid,text,text,text)', 'EXECUTE'), 'T1 anon ejecuta el precheck';
++  ASSERT NOT has_function_privilege('authenticated', 'public.admin_create_staff_finalize(uuid,uuid,text,jsonb)', 'EXECUTE'), 'T1 authenticated ejecuta finalize';
++  ASSERT NOT has_function_privilege('authenticated', 'public.admin_delete_user_audit(uuid,text,uuid,jsonb,uuid,jsonb)', 'EXECUTE'), 'T1 authenticated audita bajas';
++  ASSERT NOT has_function_privilege('authenticated', 'private.actor_can(uuid,text,text)', 'EXECUTE'), 'T1 authenticated ejecuta actor_can';
++  ASSERT has_function_privilege('service_role', 'public.admin_create_staff_precheck(uuid,text,text,text)', 'EXECUTE'), 'T1 service_role sin precheck';
++  ASSERT has_function_privilege('service_role', 'public.admin_create_staff_finalize(uuid,uuid,text,jsonb)', 'EXECUTE'), 'T1 service_role sin finalize';
++  ASSERT has_function_privilege('service_role', 'public.admin_delete_user_audit(uuid,text,uuid,jsonb,uuid,jsonb)', 'EXECUTE'), 'T1 service_role sin auditoría';
++END $$;
++SELECT pg_temp.como((SELECT rh::text FROM t_ids), 'hr_admin@vindgroup.test');
++DO $$ BEGIN
++  ASSERT pg_temp.como_rol('authenticated', $q$SELECT public.admin_create_staff_precheck((SELECT rh FROM t_ids), 'x.fn01@vindgroup.test', 'X Fn01', 'repairer')::text$q$) = '42501',
++         'T1 authenticated llamó al precheck';
++END $$;
++SELECT pg_temp.sin_jwt();
++
++-- T2 precheck: mismas reglas, mensajes y SQLSTATE que register_staff_with_key ------------------------------------------------
++DO $$
++DECLARE r text; i t_ids%ROWTYPE;
++BEGIN
++  SELECT * INTO i FROM t_ids;
++  r := pg_temp.pre(i.rh, '  Nuevo.Fn01@VindGroup.test ', '  Nuevo Fn01 ', 'planner_mtto');
++  ASSERT r LIKE 'ok:%', 'T2 RH no pasó el precheck: ' || r;
++  ASSERT (substr(r, 4)::jsonb) = '{"ok": true, "email": "nuevo.fn01@vindgroup.test", "full_name": "Nuevo Fn01", "role_key": "planner_mtto"}'::jsonb,
++         'T2 el precheck no normalizó: ' || r;
++  ASSERT pg_temp.pre(i.devlocal, 'b.fn01@vindgroup.test', 'B Fn01', 'repairer') LIKE 'ok:%', 'T2 TI (ti_dev) no da de alta';
++  ASSERT pg_temp.pre(i.master, 'c.fn01@vindgroup.test', 'C Fn01', 'ti_dev') LIKE 'ok:%', 'T2 el Master no da de alta un dev';
++  ASSERT pg_temp.pre(i.kevin, 'd.fn01@vindgroup.test', 'D Fn01', 'repairer') = '42501', 'T2 un supervisor dio de alta';
++  ASSERT pg_temp.pre(NULL, 'd.fn01@vindgroup.test', 'D Fn01', 'repairer') = '42501', 'T2 sin actor pasó';
++  ASSERT pg_temp.pre(gen_random_uuid(), 'd.fn01@vindgroup.test', 'D Fn01', 'repairer') = '42501', 'T2 un actor inexistente pasó';
++  ASSERT pg_temp.pre(i.rh, 'd.fn01@vindgroup.test', 'D Fn01', 'ti_dev') = '42501', 'T2 RH dio de alta un dev';
++  ASSERT pg_temp.pre(i.rh, 'Enrique.Hernandez@bo.vindgroup.com.mx', 'Otro', 'repairer') = '42501', 'T2 se usó el correo del Master';
++  ASSERT pg_temp.pre(i.master, 'd.fn01@vindgroup.test', 'D Fn01', 'ti_lead') = '22023', 'T2 se dio de alta otro Master Dev';
++  ASSERT pg_temp.pre(i.rh, 'd.fn01@vindgroup.test', 'D Fn01', 'client') = '22023', 'T2 se dio de alta un cliente como personal';
++  ASSERT pg_temp.pre(i.rh, 'd.fn01@vindgroup.test', 'D Fn01', 'no_existe') = '22023', 'T2 rol inexistente';
++  ASSERT pg_temp.pre(i.rh, 'd.fn01@vindgroup.test', 'D Fn01', NULL) = '22023', 'T2 sin rol';
++  ASSERT pg_temp.pre(i.rh, 'd.fn01@vindgroup.test', 'D', 'repairer') = '22023', 'T2 nombre corto';
++  ASSERT pg_temp.pre(i.rh, 'sin-arroba', 'D Fn01', 'repairer') = '22023', 'T2 correo inválido';
++  ASSERT pg_temp.pre(i.rh, 'SUPERVISOR@vindgroup.test', 'D Fn01', 'repairer') = '23505', 'T2 correo que ya tiene cuenta';
++  -- el orden es el de la RPC: sin permiso -> 42501 aunque el resto también esté mal
++  ASSERT pg_temp.pre(i.kevin, 'sin-arroba', 'D', 'no_existe') = '42501', 'T2 el permiso no se revisó primero';
++END $$;
++
++-- T3 invitación pendiente: mismo rol pasa; otro rol se rechaza antes de crear la cuenta ---------------------------------------
++SELECT pg_temp.como((SELECT rh::text FROM t_ids), 'hr_admin@vindgroup.test');   -- guard_staff_invitation: RH invita
++INSERT INTO public.staff_invitations (email, full_name, role_key) VALUES ('inv.fn01@vindgroup.test', 'Inv Fn01', 'gestor_doc');
++SELECT pg_temp.sin_jwt();
++DO $$ BEGIN
++  ASSERT pg_temp.pre((SELECT rh FROM t_ids), 'inv.fn01@vindgroup.test', 'Inv Fn01', 'gestor_doc') LIKE 'ok:%', 'T3 invitación del mismo rol rechazada';
++  ASSERT pg_temp.pre((SELECT rh FROM t_ids), 'inv.fn01@vindgroup.test', 'Inv Fn01', 'repairer') = '23505', 'T3 invitación de otro rol aceptada';
++END $$;
++
++-- T4 alta completa: auth.admin.createUser (simulado) + finalize --------------------------------------------------------------
++SELECT pg_temp.sin_jwt();
++INSERT INTO auth.users (id, aud, role, email, email_confirmed_at, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
++VALUES ('f0010000-0000-4000-8000-000000000001', 'authenticated', 'authenticated', 'nuevo.fn01@vindgroup.test', now(),
++        '{"provider":"email","providers":["email"],"role_key":"planner_mtto"}', '{"full_name":"Nuevo Fn01"}', now(), now());
++DO $$
++DECLARE r text;
++BEGIN
++  ASSERT (SELECT assigned_by FROM public.user_roles WHERE user_id = 'f0010000-0000-4000-8000-000000000001' AND role_key = 'planner_mtto') IS NULL,
++         'datos: dentro de Auth el rol ya tenía quién lo asignó';
++  r := pg_temp.como_rol('service_role', $q$SELECT public.admin_create_staff_finalize((SELECT rh FROM t_ids), 'f0010000-0000-4000-8000-000000000001',
++                                                       'planner_mtto', '{"source":"admin-create-staff-user","request_id":"r-1"}')::text$q$);
++  ASSERT r = 'ok:f0010000-0000-4000-8000-000000000001', 'T4 finalize falló: ' || r;
++  ASSERT (SELECT invited_by FROM public.staff_members WHERE user_id = 'f0010000-0000-4000-8000-000000000001') = (SELECT rh FROM t_ids),
++         'T4 invited_by no es quien dio de alta';
++  ASSERT (SELECT assigned_by FROM public.user_roles WHERE user_id = 'f0010000-0000-4000-8000-000000000001' AND role_key = 'planner_mtto') = (SELECT rh FROM t_ids),
++         'T4 assigned_by no es quien dio de alta';
++  ASSERT (SELECT string_agg(role_key, ',') FROM public.user_roles WHERE user_id = 'f0010000-0000-4000-8000-000000000001') = 'planner_mtto',
++         'T4 el rol no quedó solo como planner_mtto';
++  ASSERT EXISTS (SELECT 1 FROM public.audit_logs l, t_ids
++                  WHERE l.action = 'STAFF_CREATE' AND l.user_id = t_ids.rh AND l.record_id = 'f0010000-0000-4000-8000-000000000001'
++                    AND l.user_role = 'hr_admin' AND l.new_data ->> 'role_key' = 'planner_mtto'
++                    AND l.metadata ->> 'actor_email' = 'hr_admin@vindgroup.test' AND l.metadata ->> 'request_id' = 'r-1'),
++         'T4 la alta no quedó auditada con el actor';
++  -- ya existe: el precheck lo rechaza
++  ASSERT pg_temp.pre((SELECT rh FROM t_ids), 'nuevo.fn01@vindgroup.test', 'Nuevo Fn01', 'planner_mtto') = '23505', 'T4 correo repetido aceptado';
++END $$;
++
++-- T5 finalize exige el alta completa y el permiso del actor ------------------------------------------------------------------
++SELECT pg_temp.sin_jwt();
++INSERT INTO auth.users (id, aud, role, email, email_confirmed_at, raw_app_meta_data, raw_user_meta_data, created_at, updated_at)
++VALUES ('f0010000-0000-4000-8000-000000000002', 'authenticated', 'authenticated', 'sinrol.fn01@vindgroup.test', now(),
++        '{"provider":"email","providers":["email"]}', '{"full_name":"Sin Rol"}', now(), now());   -- quedó como cliente
++DO $$ BEGIN
++  ASSERT pg_temp.como_rol('service_role', $q$SELECT public.admin_create_staff_finalize((SELECT rh FROM t_ids), 'f0010000-0000-4000-8000-000000000002', 'repairer')::text$q$) = 'P0001',
++         'T5 finalize aceptó una cuenta sin ficha de personal';
++  ASSERT pg_temp.como_rol('service_role', $q$SELECT public.admin_create_staff_finalize((SELECT rh FROM t_ids), 'f0010000-0000-4000-8000-000000000001', 'repairer')::text$q$) = 'P0001',
++         'T5 finalize aceptó un rol distinto al creado';
++  ASSERT pg_temp.como_rol('service_role', $q$SELECT public.admin_create_staff_finalize((SELECT kevin FROM t_ids), 'f0010000-0000-4000-8000-000000000001', 'planner_mtto')::text$q$) = '42501',
++         'T5 finalize con un actor sin permiso';
++  ASSERT pg_temp.como_rol('service_role', $q$SELECT public.admin_create_staff_finalize((SELECT rh FROM t_ids), gen_random_uuid(), 'planner_mtto')::text$q$) = 'P0002',
++         'T5 finalize con un usuario inexistente';
++END $$;
++
++-- T6 baja: precheck de siempre con el JWT de quien elimina + auditoría con el actor + DELETE de Auth (simulado) ---------------
++SELECT pg_temp.como((SELECT rh::text FROM t_ids), 'hr_admin@vindgroup.test');
++DO $$
++DECLARE r text;
++BEGIN
++  r := pg_temp.como_rol('authenticated', $q$SELECT public.admin_delete_user_precheck('f0010000-0000-4000-8000-000000000001')::text$q$);
++  ASSERT r LIKE 'ok:%' AND substr(r, 4)::jsonb ->> 'role' = 'planner_mtto', 'T6 RH no pasó el precheck de baja: ' || r;
++END $$;
++SELECT pg_temp.sin_jwt();
++DO $$
++DECLARE r text;
++BEGIN
++  r := pg_temp.como_rol('service_role', $q$SELECT public.admin_delete_user_audit((SELECT rh FROM t_ids), 'USER_DELETE_REQUESTED', 'f0010000-0000-4000-8000-000000000001',
++        '{"email":"nuevo.fn01@vindgroup.test","role":"planner_mtto"}', 'f0010000-0000-4000-8000-0000000000aa', '{"source":"admin-delete-user"}')::text$q$);
++  ASSERT r = 'ok:', 'T6 no se auditó la solicitud: ' || r;
++  ASSERT EXISTS (SELECT 1 FROM public.audit_logs l, t_ids
++                  WHERE l.action = 'USER_DELETE_REQUESTED' AND l.user_id = t_ids.rh AND l.record_id = 'f0010000-0000-4000-8000-000000000001'
++                    AND l.old_data ->> 'role_key' = 'planner_mtto' AND l.metadata ->> 'target_email' = 'nuevo.fn01@vindgroup.test'
++                    AND l.metadata ->> 'request_id' = 'f0010000-0000-4000-8000-0000000000aa' AND l.metadata ->> 'source' = 'admin-delete-user'),
++         'T6 la auditoría de la baja no tiene actor, objetivo o request_id';
++  ASSERT pg_temp.como_rol('service_role', $q$SELECT public.admin_delete_user_audit((SELECT kevin FROM t_ids), 'USER_DELETE', 'f0010000-0000-4000-8000-000000000001')::text$q$) = '42501',
++         'T6 auditó la baja de un actor sin permiso';
++  ASSERT pg_temp.como_rol('service_role', $q$SELECT public.admin_delete_user_audit((SELECT devlocal FROM t_ids), 'USER_DELETE', 'f0010000-0000-4000-8000-000000000001')::text$q$) = '42501',
++         'T6 TI (sin users.delete) auditó una baja';
++  ASSERT pg_temp.como_rol('service_role', $q$SELECT public.admin_delete_user_audit((SELECT rh FROM t_ids), 'USER_DELETE', (SELECT rh FROM t_ids))::text$q$) = '42501',
++         'T6 auditó la baja de uno mismo';
++  ASSERT pg_temp.como_rol('service_role', $q$SELECT public.admin_delete_user_audit((SELECT rh FROM t_ids), 'OTRA_COSA', 'f0010000-0000-4000-8000-000000000001')::text$q$) = '22023',
++         'T6 aceptó un evento inválido';
++  ASSERT pg_temp.como_rol('service_role', $q$SELECT public.admin_delete_user_audit((SELECT master FROM t_ids), 'USER_DELETE', 'f0010000-0000-4000-8000-000000000001')::text$q$) = 'ok:',
++         'T6 el Master no auditó una baja';
++END $$;
++-- auth.admin.deleteUser: DELETE en auth.users sin JWT; cascadas y triggers limpian igual que delete_user_account
++DELETE FROM auth.users WHERE id = 'f0010000-0000-4000-8000-000000000001';
++DO $$ BEGIN
++  ASSERT NOT EXISTS (SELECT 1 FROM public.staff_members WHERE user_id = 'f0010000-0000-4000-8000-000000000001'), 'T6 quedó la ficha de personal';
++  ASSERT NOT EXISTS (SELECT 1 FROM public.user_roles WHERE user_id = 'f0010000-0000-4000-8000-000000000001'), 'T6 quedó el rol';
++END $$;
++
++-- T7 las RPC locales siguen igual (las usa el gateway) -----------------------------------------------------------------------
++DO $$ BEGIN
++  ASSERT has_function_privilege('authenticated', 'public.register_staff_with_key(text,text,text,text)', 'EXECUTE'), 'T7 se tocó register_staff_with_key';
++  ASSERT has_function_privilege('authenticated', 'public.delete_user_account(uuid)', 'EXECUTE'), 'T7 se tocó delete_user_account';
++END $$;
++
++SELECT 'OK: todas las pruebas de fn_01 (alta y baja de cuentas para las Edge Functions) pasaron' AS resultado;
++
++ROLLBACK;
+diff --git a/src/test/admin-create-staff-user.test.js b/src/test/admin-create-staff-user.test.js
+new file mode 100644
+index 0000000..994a90f
+--- /dev/null
++++ b/src/test/admin-create-staff-user.test.js
+@@ -0,0 +1,282 @@
++// @vitest-environment node
++import { describe, it, expect, vi } from 'vitest';
++import { createHandler, isValidInitialPassword } from '../../supabase/functions/admin-create-staff-user/handler.js';
++
++const ACTOR = '11111111-1111-4111-8111-111111111111';
++const NEW_ID = '22222222-2222-4222-8222-222222222222';
++const REQUEST_ID = '33333333-3333-4333-8333-333333333333';
++const ORIGIN = 'https://app.example.com';
++
++const ENV = {
++  SUPABASE_URL: 'https://proj.supabase.co',
++  SUPABASE_SERVICE_ROLE_KEY: 'service',
++  ALLOWED_ORIGINS: `${ORIGIN}, https://otro.example.com`,
++};
++
++// Cliente simulado (service role): registra cada llamada en orden y se configura por prueba.
++const setup = (overrides = {}) => {
++  const calls = [];
++  const state = {
++    getUser: { data: { user: { id: ACTOR } }, error: null },
++    precheck: {
++      data: { ok: true, email: 'nuevo@vindgroup.test', full_name: 'Nuevo Ingreso', role_key: 'planner_mtto' },
++      error: null,
++    },
++    create: { data: { user: { id: NEW_ID } }, error: null },
++    finalize: { data: NEW_ID, error: null },
++    del: { data: {}, error: null },
++    ...overrides,
++  };
++  const createClient = (url, key, options = {}) => {
++    calls.push(['createClient', key]);
++    return {
++      auth: {
++        getUser: async (token) => {
++          calls.push(['getUser', token]);
++          return state.getUser;
++        },
++        admin: {
++          createUser: async (attrs) => {
++            calls.push(['createUser', attrs]);
++            return state.create;
++          },
++          deleteUser: async (id) => {
++            calls.push(['deleteUser', id]);
++            return state.del;
++          },
++        },
++      },
++      rpc: async (name, args) => {
++        calls.push(['rpc', name, args]);
++        return name === 'admin_create_staff_precheck' ? state.precheck : state.finalize;
++      },
++    };
++  };
++  const log = { error: vi.fn() };
++  const handler = createHandler({ env: ENV, createClient, randomUUID: () => REQUEST_ID, log });
++  return { handler, calls, log };
++};
++
++const req = (body, { method = 'POST', token = 'jwt-de-rh', headers = {} } = {}) =>
++  new Request('https://proj.supabase.co/functions/v1/admin-create-staff-user', {
++    method,
++    headers: {
++      'Content-Type': 'application/json',
++      ...(token ? { Authorization: `Bearer ${token}` } : {}),
++      'x-forwarded-for': '203.0.113.9, 10.0.0.1',
++      ...headers,
++    },
++    body: method === 'POST' ? (typeof body === 'string' ? body : JSON.stringify(body)) : undefined,
++  });
++
++const valid = { email: ' Nuevo@VindGroup.test ', full_name: ' Nuevo Ingreso ', role_key: 'planner_mtto', password: 'Temp-Pass1!' };
++const names = (calls) => calls.filter((c) => c[0] !== 'createClient').map((c) => (c[0] === 'rpc' ? c[1] : c[0]));
++
++describe('admin-create-staff-user: acceso y cuerpo', () => {
++  it('OPTIONS responde el preflight solo a orígenes permitidos y no consulta nada', async () => {
++    const { handler, calls } = setup();
++    const ok = await handler(req(null, { method: 'OPTIONS', headers: { Origin: ORIGIN } }));
++    expect(ok.status).toBe(200);
++    expect(ok.headers.get('Access-Control-Allow-Origin')).toBe(ORIGIN);
++    const bad = await handler(req(null, { method: 'OPTIONS', headers: { Origin: 'https://malo.example.com' } }));
++    expect(bad.headers.get('Access-Control-Allow-Origin')).toBeNull();
++    expect(calls).toEqual([]);
++  });
++
++  it('solo acepta POST', async () => {
++    const { handler } = setup();
++    expect((await handler(req(null, { method: 'GET' }))).status).toBe(405);
++  });
++
++  it('sin token -> 401 sin tocar nada', async () => {
++    const { handler, calls } = setup();
++    const res = await handler(req(valid, { token: '' }));
++    expect(res.status).toBe(401);
++    expect(calls).toEqual([]);
++  });
++
++  it('token inválido -> 401 sin llegar a la base', async () => {
++    const { handler, calls } = setup({ getUser: { data: { user: null }, error: { message: 'bad jwt' } } });
++    expect((await handler(req(valid))).status).toBe(401);
++    expect(names(calls)).toEqual(['getUser']);
++  });
++
++  it.each([['{no json'], ['[1,2]'], ['null']])('cuerpo %s -> 400', async (raw) => {
++    const { handler, calls } = setup();
++    expect((await handler(req(raw))).status).toBe(400);
++    expect(names(calls)).toEqual(['getUser']);
++  });
++
++  it('faltan variables de entorno -> 500 sin filtrar detalles', async () => {
++    const handler = createHandler({ env: { SUPABASE_URL: 'x' }, createClient: () => ({}), log: { error: vi.fn() } });
++    const res = await handler(req(valid));
++    expect(res.status).toBe(500);
++    expect(await res.json()).toEqual({ error: 'Internal error' });
++  });
++
++  it('usa solo la service key (nunca una clave en el código)', async () => {
++    const { handler, calls } = setup();
++    await handler(req(valid));
++    expect(calls.filter((c) => c[0] === 'createClient').map((c) => c[1])).toEqual(['service']);
++  });
++});
++
++describe('admin-create-staff-user: reglas de la base (precheck) -> códigos HTTP', () => {
++  it.each([
++    ['42501', 403],
++    ['23505', 409],
++    ['22023', 400],
++    ['P0002', 404],
++  ])('SQLSTATE %s -> %s con el mensaje de la base, sin crear la cuenta', async (code, status) => {
++    const { handler, calls } = setup({ precheck: { data: null, error: { code, message: 'mensaje de la base' } } });
++    const res = await handler(req(valid));
++    expect(res.status).toBe(status);
++    expect(await res.json()).toEqual({ error: 'mensaje de la base' });
++    expect(names(calls)).toEqual(['getUser', 'admin_create_staff_precheck']);
++  });
++
++  it('un error inesperado es 500 y no filtra su mensaje', async () => {
++    const { handler, log } = setup({ precheck: { data: null, error: { code: 'XX000', message: 'detalle interno' } } });
++    const res = await handler(req(valid));
++    expect(res.status).toBe(500);
++    expect(await res.json()).toEqual({ error: 'No se pudo registrar al usuario' });
++    expect(log.error).toHaveBeenCalled();
++  });
++
++  it('el actor del precheck es el del JWT aunque el cuerpo intente suplantarlo', async () => {
++    const { handler, calls } = setup();
++    await handler(req({ ...valid, p_actor: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', actor_id: 'x' }));
++    const pre = calls.find((c) => c[1] === 'admin_create_staff_precheck');
++    expect(pre[2]).toEqual({
++      p_actor: ACTOR,
++      p_email: ' Nuevo@VindGroup.test ',
++      p_full_name: ' Nuevo Ingreso ',
++      p_role_key: 'planner_mtto',
++    });
++  });
++
++  it('campos ausentes llegan como null (la base responde el error, como la RPC)', async () => {
++    const { handler, calls } = setup({ precheck: { data: null, error: { code: '22023', message: 'Rol no valido: <NULL>' } } });
++    const res = await handler(req({}));
++    expect(res.status).toBe(400);
++    expect(calls.find((c) => c[1] === 'admin_create_staff_precheck')[2]).toEqual({
++      p_actor: ACTOR, p_email: null, p_full_name: null, p_role_key: null,
++    });
++  });
++});
++
++describe('admin-create-staff-user: contraseña inicial', () => {
++  it.each([
++    ['ausente', undefined],
++    ['corta', 'Ab-1'],
++    ['sin mayúscula', 'temp-pass1!'],
++    ['sin minúscula', 'TEMP-PASS1!'],
++    ['sin especial', 'TempPass12'],
++    ['no es texto', 12345678],
++  ])('%s -> 400 con el mensaje de la RPC y sin crear la cuenta', async (_n, password) => {
++    const { handler, calls } = setup();
++    const res = await handler(req({ ...valid, password }));
++    expect(res.status).toBe(400);
++    expect((await res.json()).error).toMatch(/8\+ caracteres, mayuscula, minuscula y un caracter especial/);
++    expect(names(calls)).toEqual(['getUser', 'admin_create_staff_precheck']);
++  });
++
++  it('sin permiso responde 403 antes que la contraseña (mismo orden que la RPC)', async () => {
++    const { handler } = setup({ precheck: { data: null, error: { code: '42501', message: 'Solo Recursos Humanos y TI dan de alta accesos' } } });
++    const res = await handler(req({ ...valid, password: 'x' }));
++    expect(res.status).toBe(403);
++  });
++
++  it('isValidInitialPassword sigue la regla de la base', () => {
++    expect(isValidInitialPassword('Temp-Pass1!')).toBe(true);
++    expect(isValidInitialPassword('Abcdefg_')).toBe(true);
++    expect(isValidInitialPassword('Abcdefgh')).toBe(false);
++    expect(isValidInitialPassword(null)).toBe(false);
++  });
++});
++
++describe('admin-create-staff-user: alta con la Admin API', () => {
++  it('orden: precheck -> createUser -> finalize, y responde { user_id }', async () => {
++    const { handler, calls } = setup();
++    const res = await handler(req(valid, { headers: { Origin: ORIGIN } }));
++    expect(res.status).toBe(200);
++    expect(await res.json()).toEqual({ user_id: NEW_ID });
++    expect(res.headers.get('Access-Control-Allow-Origin')).toBe(ORIGIN);
++    expect(names(calls)).toEqual(['getUser', 'admin_create_staff_precheck', 'createUser', 'admin_create_staff_finalize']);
++  });
++
++  it('crea la cuenta confirmada con los datos NORMALIZADOS por la base y el rol fino en app_metadata', async () => {
++    const { handler, calls } = setup();
++    await handler(req(valid));
++    expect(calls.find((c) => c[0] === 'createUser')[1]).toEqual({
++      email: 'nuevo@vindgroup.test',
++      password: 'Temp-Pass1!',
++      email_confirm: true,
++      app_metadata: { role_key: 'planner_mtto' },
++      user_metadata: { full_name: 'Nuevo Ingreso' },
++    });
++  });
++
++  it('finalize recibe el actor del JWT, la cuenta nueva y el rol', async () => {
++    const { handler, calls } = setup();
++    await handler(req(valid));
++    const fin = calls.find((c) => c[1] === 'admin_create_staff_finalize');
++    expect(fin[2]).toEqual({
++      p_actor: ACTOR,
++      p_user: NEW_ID,
++      p_role_key: 'planner_mtto',
++      p_meta: { source: 'admin-create-staff-user', request_id: REQUEST_ID, ip: '203.0.113.9' },
++    });
++  });
++
++  it('Auth dice que el correo ya existe -> 409', async () => {
++    const { handler, calls } = setup({ create: { data: { user: null }, error: { code: 'email_exists', message: 'A user with this email address has already been registered' } } });
++    const res = await handler(req(valid));
++    expect(res.status).toBe(409);
++    expect(names(calls)).not.toContain('admin_create_staff_finalize');
++  });
++
++  it('Auth rechaza la contraseña -> 400', async () => {
++    const { handler } = setup({ create: { data: { user: null }, error: { code: 'weak_password', message: 'Password is known to be weak' } } });
++    expect((await handler(req(valid))).status).toBe(400);
++  });
++
++  it('Auth falla por otra razón -> 502 sin filtrar el detalle', async () => {
++    const { handler, log } = setup({ create: { data: { user: null }, error: { message: 'upstream down' } } });
++    const res = await handler(req(valid));
++    expect(res.status).toBe(502);
++    expect(await res.json()).toEqual({ error: 'No se pudo registrar al usuario' });
++    expect(log.error).toHaveBeenCalled();
++  });
++});
++
++describe('admin-create-staff-user: si la base falla después de crear la cuenta, se borra', () => {
++  it('finalize P0001 -> se borra la cuenta creada y responde 500', async () => {
++    const { handler, calls, log } = setup({ finalize: { data: null, error: { code: 'P0001', message: 'No se pudo crear la ficha de personal con su rol' } } });
++    const res = await handler(req(valid));
++    expect(res.status).toBe(500);
++    expect(await res.json()).toEqual({ error: 'No se pudo registrar al usuario' });
++    expect(names(calls).slice(-2)).toEqual(['admin_create_staff_finalize', 'deleteUser']);
++    expect(calls.at(-1)).toEqual(['deleteUser', NEW_ID]);
++    expect(log.error).toHaveBeenCalled();
++  });
++
++  it('finalize 42501 -> se borra la cuenta y responde 403 con el mensaje de la base', async () => {
++    const { handler, calls } = setup({ finalize: { data: null, error: { code: '42501', message: 'Solo Recursos Humanos y TI dan de alta accesos' } } });
++    const res = await handler(req(valid));
++    expect(res.status).toBe(403);
++    expect(await res.json()).toEqual({ error: 'Solo Recursos Humanos y TI dan de alta accesos' });
++    expect(calls.at(-1)).toEqual(['deleteUser', NEW_ID]);
++  });
++
++  it('si tampoco se puede borrar la cuenta: 500, lo registra y avisa rolled_back=false', async () => {
++    const { handler, log } = setup({
++      finalize: { data: null, error: { code: 'P0001', message: 'x' } },
++      del: { data: null, error: { message: 'boom' } },
++    });
++    const res = await handler(req(valid));
++    expect(res.status).toBe(500);
++    expect(await res.json()).toEqual({ error: 'No se pudo registrar al usuario', user_id: NEW_ID, rolled_back: false });
++    expect(log.error).toHaveBeenCalled();
++  });
++});
+diff --git a/src/test/admin-delete-user.test.js b/src/test/admin-delete-user.test.js
+new file mode 100644
+index 0000000..6998331
+--- /dev/null
++++ b/src/test/admin-delete-user.test.js
+@@ -0,0 +1,232 @@
++// @vitest-environment node
++import { describe, it, expect, vi } from 'vitest';
++import { createHandler } from '../../supabase/functions/admin-delete-user/handler.js';
++
++const ACTOR = '11111111-1111-4111-8111-111111111111';
++const TARGET = '22222222-2222-4222-8222-222222222222';
++const REQUEST_ID = '33333333-3333-4333-8333-333333333333';
++const ORIGIN = 'https://app.example.com';
++
++const ENV = {
++  SUPABASE_URL: 'https://proj.supabase.co',
++  SUPABASE_SERVICE_ROLE_KEY: 'service',
++  SUPABASE_ANON_KEY: 'anon',
++  ALLOWED_ORIGINS: `${ORIGIN}, https://otro.example.com`,
++};
++
++// Clientes simulados: registran cada llamada en orden y se configuran por prueba.
++const setup = (overrides = {}) => {
++  const calls = [];
++  const state = {
++    getUser: { data: { user: { id: ACTOR } }, error: null },
++    precheck: { data: { ok: true, target_id: TARGET, email: 'tecnico@x.com', role: 'repairer' }, error: null },
++    audit: () => ({ error: null }),
++    del: { data: {}, error: null },
++    ...overrides,
++  };
++  const createClient = (url, key, options = {}) => {
++    if (key === 'service') {
++      return {
++        auth: {
++          getUser: async (token) => {
++            calls.push(['getUser', token]);
++            return state.getUser;
++          },
++          admin: {
++            deleteUser: async (id) => {
++              calls.push(['deleteUser', id]);
++              return state.del;
++            },
++          },
++        },
++        rpc: async (name, args) => {
++          calls.push(['service.rpc', name, args]);
++          return state.audit(args);
++        },
++      };
++    }
++    return {
++      rpc: async (name, args) => {
++        calls.push(['user.rpc', name, args, options.global?.headers?.Authorization]);
++        return state.precheck;
++      },
++    };
++  };
++  const log = { error: vi.fn() };
++  const handler = createHandler({ env: ENV, createClient, randomUUID: () => REQUEST_ID, log });
++  return { handler, calls, log };
++};
++
++const req = (body, { method = 'POST', token = 'jwt-de-rh', headers = {} } = {}) =>
++  new Request('https://proj.supabase.co/functions/v1/admin-delete-user', {
++    method,
++    headers: {
++      'Content-Type': 'application/json',
++      ...(token ? { Authorization: `Bearer ${token}` } : {}),
++      'x-forwarded-for': '203.0.113.9, 10.0.0.1',
++      'user-agent': 'UA-Test/1.0',
++      ...headers,
++    },
++    body: method === 'POST' ? (typeof body === 'string' ? body : JSON.stringify(body)) : undefined,
++  });
++
++const valid = { target_user_id: TARGET };
++const names = (calls) =>
++  calls.map((c) => (c[0] === 'service.rpc' ? `${c[1]}:${c[2].p_event}` : c[0] === 'user.rpc' ? `user:${c[1]}` : c[0]));
++
++describe('admin-delete-user: acceso y cuerpo', () => {
++  it('OPTIONS responde el preflight solo a orígenes permitidos', async () => {
++    const { handler, calls } = setup();
++    const ok = await handler(req(null, { method: 'OPTIONS', headers: { Origin: ORIGIN } }));
++    expect(ok.status).toBe(200);
++    expect(ok.headers.get('Access-Control-Allow-Origin')).toBe(ORIGIN);
++    const bad = await handler(req(null, { method: 'OPTIONS', headers: { Origin: 'https://malo.example.com' } }));
++    expect(bad.headers.get('Access-Control-Allow-Origin')).toBeNull();
++    expect(calls).toEqual([]);
++  });
++
++  it('solo acepta POST', async () => {
++    const { handler } = setup();
++    expect((await handler(req(null, { method: 'DELETE' }))).status).toBe(405);
++  });
++
++  it('sin token -> 401 sin tocar nada', async () => {
++    const { handler, calls } = setup();
++    expect((await handler(req(valid, { token: '' }))).status).toBe(401);
++    expect(calls).toEqual([]);
++  });
++
++  it('token inválido -> 401 sin llegar al precheck', async () => {
++    const { handler, calls } = setup({ getUser: { data: { user: null }, error: { message: 'bad jwt' } } });
++    expect((await handler(req(valid))).status).toBe(401);
++    expect(names(calls)).toEqual(['getUser']);
++  });
++
++  it.each([
++    ['sin target_user_id', {}],
++    ['target_user_id que no es uuid', { target_user_id: 'abc' }],
++    ['no es JSON', '{no json'],
++  ])('%s -> 400 sin tocar la base', async (_n, body) => {
++    const { handler, calls } = setup();
++    expect((await handler(req(body))).status).toBe(400);
++    expect(names(calls)).toEqual(['getUser']);
++  });
++
++  it('faltan variables de entorno -> 500 sin filtrar detalles', async () => {
++    const handler = createHandler({ env: { SUPABASE_URL: 'x', SUPABASE_SERVICE_ROLE_KEY: 's' }, createClient: () => ({}), log: { error: vi.fn() } });
++    const res = await handler(req(valid));
++    expect(res.status).toBe(500);
++    expect(await res.json()).toEqual({ error: 'Internal error' });
++  });
++});
++
++describe('admin-delete-user: reglas de la base (precheck) -> códigos HTTP', () => {
++  it.each([
++    ['42501', 403],
++    ['P0002', 404],
++    ['22023', 400],
++    ['23505', 409],
++  ])('SQLSTATE %s -> %s, sin auditar ni borrar', async (code, status) => {
++    const { handler, calls } = setup({ precheck: { data: null, error: { code, message: 'mensaje de la base' } } });
++    const res = await handler(req(valid));
++    expect(res.status).toBe(status);
++    expect(await res.json()).toEqual({ error: 'mensaje de la base' });
++    expect(names(calls)).toEqual(['getUser', 'user:admin_delete_user_precheck']);
++  });
++
++  it('un error inesperado es 500 y no filtra su mensaje', async () => {
++    const { handler, log } = setup({ precheck: { data: null, error: { code: 'XX000', message: 'detalle interno' } } });
++    const res = await handler(req(valid));
++    expect(res.status).toBe(500);
++    expect(await res.json()).toEqual({ error: 'No se pudo eliminar al usuario' });
++    expect(log.error).toHaveBeenCalled();
++  });
++
++  it('el precheck corre con el JWT de quien elimina (no con la service key)', async () => {
++    const { handler, calls } = setup();
++    await handler(req(valid, { token: 'jwt-de-rh' }));
++    const pre = calls.find((c) => c[0] === 'user.rpc');
++    expect(pre[3]).toBe('Bearer jwt-de-rh');
++    expect(pre[2]).toEqual({ p_target: TARGET });
++  });
++});
++
++describe('admin-delete-user: borrado y auditoría', () => {
++  it('orden: precheck -> REQUESTED -> deleteUser -> USER_DELETE; responde como el gateway', async () => {
++    const { handler, calls } = setup();
++    const res = await handler(req(valid, { headers: { Origin: ORIGIN } }));
++    expect(res.status).toBe(200);
++    expect(await res.json()).toEqual({
++      ok: true,
++      target_id: TARGET,
++      email: 'tecnico@x.com',
++      role: 'repairer',
++      request_id: REQUEST_ID,
++    });
++    expect(res.headers.get('Access-Control-Allow-Origin')).toBe(ORIGIN);
++    expect(names(calls)).toEqual([
++      'getUser',
++      'user:admin_delete_user_precheck',
++      'admin_delete_user_audit:USER_DELETE_REQUESTED',
++      'deleteUser',
++      'admin_delete_user_audit:USER_DELETE',
++    ]);
++    expect(calls.find((c) => c[0] === 'deleteUser')[1]).toBe(TARGET);
++  });
++
++  it('el actor auditado es el del JWT aunque el cuerpo intente suplantarlo', async () => {
++    const { handler, calls } = setup();
++    await handler(req({ ...valid, p_actor: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }));
++    const audits = calls.filter((c) => c[0] === 'service.rpc').map((c) => c[2]);
++    expect(audits).toHaveLength(2);
++    for (const a of audits) {
++      expect(a.p_actor).toBe(ACTOR);
++      expect(a.p_target).toBe(TARGET);
++      expect(a.p_info).toEqual({ target_id: TARGET, email: 'tecnico@x.com', role: 'repairer' });
++      expect(a.p_request_id).toBe(REQUEST_ID);
++      expect(a.p_meta).toMatchObject({ ip: '203.0.113.9', user_agent: 'UA-Test/1.0', source: 'admin-delete-user' });
++    }
++  });
++
++  it('si no se puede auditar la solicitud, NO se borra la cuenta', async () => {
++    const { handler, calls, log } = setup({
++      audit: (a) => (a.p_event === 'USER_DELETE_REQUESTED' ? { error: { code: 'XX000', message: 'boom' } } : { error: null }),
++    });
++    const res = await handler(req(valid));
++    expect(res.status).toBe(500);
++    expect(calls.some((c) => c[0] === 'deleteUser')).toBe(false);
++    expect(log.error).toHaveBeenCalled();
++  });
++
++  it('si la auditoría rechaza al actor (42501), responde 403 y no borra', async () => {
++    const { handler, calls } = setup({ audit: () => ({ error: { code: '42501', message: 'Solo el Master Dev o RH pueden eliminar usuarios' } }) });
++    const res = await handler(req(valid));
++    expect(res.status).toBe(403);
++    expect(calls.some((c) => c[0] === 'deleteUser')).toBe(false);
++  });
++
++  it('si la Admin API falla: audita USER_DELETE_FAILED y responde 502', async () => {
++    const { handler, calls } = setup({ del: { data: null, error: { message: 'Database error deleting user' } } });
++    const res = await handler(req(valid));
++    expect(res.status).toBe(502);
++    expect(await res.json()).toEqual({ error: 'No se pudo eliminar al usuario', request_id: REQUEST_ID });
++    expect(names(calls).slice(-2)).toEqual(['deleteUser', 'admin_delete_user_audit:USER_DELETE_FAILED']);
++    expect(names(calls)).not.toContain('admin_delete_user_audit:USER_DELETE');
++    expect(calls.at(-1)[2].p_meta.error).toBe('Database error deleting user');
++  });
++
++  it('si Auth ya no tiene la cuenta: 404', async () => {
++    const { handler } = setup({ del: { data: null, error: { status: 404, message: 'User not found' } } });
++    expect((await handler(req(valid))).status).toBe(404);
++  });
++
++  it('si el borrado ocurrió pero falla la auditoría final: 200 con audit_recorded=false', async () => {
++    const { handler, log } = setup({
++      audit: (a) => (a.p_event === 'USER_DELETE' ? { error: { message: 'boom' } } : { error: null }),
++    });
++    const res = await handler(req(valid));
++    expect(res.status).toBe(200);
++    expect(await res.json()).toMatchObject({ ok: true, audit_recorded: false });
++    expect(log.error).toHaveBeenCalled();
++  });
++});
+diff --git a/supabase/functions/admin-create-staff-user/deno.json b/supabase/functions/admin-create-staff-user/deno.json
+new file mode 100644
+index 0000000..758d070
+--- /dev/null
++++ b/supabase/functions/admin-create-staff-user/deno.json
+@@ -0,0 +1,5 @@
++{
++  "imports": {
++    "@supabase/functions-js": "jsr:@supabase/functions-js@^2"
++  }
++}
+diff --git a/supabase/functions/admin-create-staff-user/handler.js b/supabase/functions/admin-create-staff-user/handler.js
+new file mode 100644
+index 0000000..6884aba
+--- /dev/null
++++ b/supabase/functions/admin-create-staff-user/handler.js
+@@ -0,0 +1,149 @@
++// Lógica de la Edge Function `admin-create-staff-user`: RH o TI dan de alta una cuenta de personal con su rol fino.
++// En Docker la imita el gateway local con la RPC register_staff_with_key; en la nube la cuenta la crea Auth (Admin API).
++//
++// Sin dependencias de Deno (los clientes llegan inyectados) para poder probarla con vitest.
++//
++// Reglas (en la BASE DE DATOS, supabase/proposals/fn_01_alta_y_baja_de_cuentas.sql; esta función solo orquesta):
++//   - quién da de alta (Usuarios · Dar de alta, solo el Master Dev da de alta TI), rol, nombre, correo y correo repetido
++//     -> public.admin_create_staff_precheck (las mismas validaciones, mensajes y SQLSTATE de register_staff_with_key)
++//   - la contraseña inicial: 8+ caracteres, mayúscula, minúscula y un caracter especial (mismo mensaje que la RPC)
++//   - handle_new_user crea staff_members y user_roles a partir de app_metadata.role_key (solo lo escribe el service role)
++//   - public.admin_create_staff_finalize exige el alta completa, anota quién la hizo y la audita
++//
++// Orden: JWT -> cuerpo -> precheck -> contraseña -> auth.admin.createUser -> finalize (si falla: se borra la cuenta)
++// Contrato (igual que el gateway local): POST { email, full_name, role_key, password } -> 200 { user_id } | 4xx { error }
++
++// SQLSTATE que lanza la base -> estado HTTP (el mismo mapa que docker/local-db/api/gateway.mjs)
++const STATUS_BY_SQLSTATE = {
++  '42501': 403, // sin permiso, rol de TI sin ser el Master, correo reservado
++  '23505': 409, // el correo ya tiene cuenta o invitación de otro rol
++  '22023': 400, // dato inválido (rol, nombre, correo, contraseña)
++  P0002: 404, // no encontrado
++};
++
++const PASSWORD_ERROR = 'La contrasena inicial debe tener 8+ caracteres, mayuscula, minuscula y un caracter especial';
++const FAIL = 'No se pudo registrar al usuario';
++
++// Igual que register_staff_with_key: length >= 8, [A-Z], [a-z] y [^A-Za-z0-9]
++export const isValidInitialPassword = (p) =>
++  typeof p === 'string' && p.length >= 8 && /[A-Z]/.test(p) && /[a-z]/.test(p) && /[^A-Za-z0-9]/.test(p);
++
++const str = (v) => (v === undefined || v === null ? null : String(v));
++
++/**
++ * @param {{
++ *   env: Record<string, string|undefined>,
++ *   createClient: (url: string, key: string, options?: object) => any,
++ *   randomUUID?: () => string,
++ *   log?: { error: (...a: any[]) => void },
++ * }} deps
++ */
++export const createHandler = ({ env, createClient, randomUUID = () => crypto.randomUUID(), log = console }) => {
++  const allowedOrigins = (env.ALLOWED_ORIGINS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
++
++  const cors = (req) => {
++    const headers = {
++      'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
++      'Access-Control-Allow-Methods': 'POST, OPTIONS',
++      Vary: 'Origin',
++    };
++    const origin = req.headers.get('Origin') ?? '';
++    if (allowedOrigins.includes(origin)) headers['Access-Control-Allow-Origin'] = origin;
++    return headers;
++  };
++
++  const json = (req, body, status) =>
++    new Response(JSON.stringify(body), { status, headers: { ...cors(req), 'Content-Type': 'application/json' } });
++
++  const dbError = (req, where, error) => {
++    const status = STATUS_BY_SQLSTATE[error?.code] ?? 500;
++    if (status === 500) log.error(`[admin-create-staff-user] ${where}:`, error);
++    return json(req, { error: status === 500 ? FAIL : error.message }, status);
++  };
++
++  return async (req) => {
++    if (req.method === 'OPTIONS') return new Response('ok', { status: 200, headers: cors(req) });
++    if (req.method !== 'POST') return json(req, { error: 'Method not allowed' }, 405);
++
++    const url = env.SUPABASE_URL;
++    const serviceKey = env.SUPABASE_SERVICE_ROLE_KEY;
++    if (!url || !serviceKey) {
++      log.error('[admin-create-staff-user] faltan SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY');
++      return json(req, { error: 'Internal error' }, 500);
++    }
++
++    // 1) Identidad: quien da de alta sale del JWT validado por Auth, NUNCA del cuerpo de la petición
++    const token = (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '').trim();
++    if (!token) return json(req, { error: 'Sesión no válida' }, 401);
++
++    const admin = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
++    const { data: userData, error: authError } = await admin.auth.getUser(token);
++    const actor = userData?.user;
++    if (authError || !actor?.id) return json(req, { error: 'Sesión no válida' }, 401);
++
++    // 2) Cuerpo
++    let body;
++    try {
++      body = await req.json();
++    } catch {
++      return json(req, { error: 'Cuerpo JSON invalido' }, 400);
++    }
++    if (!body || typeof body !== 'object' || Array.isArray(body)) return json(req, { error: 'Cuerpo JSON invalido' }, 400);
++
++    // 3) Reglas de la base (permiso de quien da de alta, rol, nombre, correo, correo repetido)
++    const { data: pre, error: preError } = await admin.rpc('admin_create_staff_precheck', {
++      p_actor: actor.id,
++      p_email: str(body.email),
++      p_full_name: str(body.full_name),
++      p_role_key: str(body.role_key),
++    });
++    if (preError) return dbError(req, 'precheck', preError);
++
++    // 4) Contraseña inicial (la RPC la validaba al final; aquí también, para no mandarla a la base)
++    const password = body.password;
++    if (!isValidInitialPassword(password)) return json(req, { error: PASSWORD_ERROR }, 400);
++
++    // 5) La cuenta la crea Auth: confirmada, con el rol fino en app_metadata (handle_new_user crea la ficha y el rol)
++    const { data: created, error: createError } = await admin.auth.admin.createUser({
++      email: pre.email,
++      password,
++      email_confirm: true,
++      app_metadata: { role_key: pre.role_key },
++      user_metadata: { full_name: pre.full_name },
++    });
++    const newId = created?.user?.id;
++    if (createError || !newId) {
++      const msg = createError?.message ?? '';
++      if (createError?.code === 'email_exists' || /already|registered|exists|duplicate/i.test(msg)) {
++        return json(req, { error: 'Ese correo ya tiene cuenta' }, 409);
++      }
++      if (createError?.code === 'weak_password' || /password/i.test(msg)) {
++        return json(req, { error: PASSWORD_ERROR }, 400);
++      }
++      log.error('[admin-create-staff-user] createUser:', createError);
++      return json(req, { error: FAIL }, 502);
++    }
++
++    // 6) Lo que queda en la base: alta completa, quién la hizo y auditoría. Si falla, la cuenta no se queda a medias.
++    const { error: finError } = await admin.rpc('admin_create_staff_finalize', {
++      p_actor: actor.id,
++      p_user: newId,
++      p_role_key: pre.role_key,
++      p_meta: {
++        source: 'admin-create-staff-user',
++        request_id: randomUUID(),
++        ip: (req.headers.get('x-forwarded-for') ?? '').split(',')[0].trim() || undefined,
++      },
++    });
++    if (finError) {
++      const { error: delError } = await admin.auth.admin.deleteUser(newId);
++      if (delError) {
++        log.error('[admin-create-staff-user] la base falló y NO se pudo borrar la cuenta creada', newId, delError);
++        return json(req, { error: FAIL, user_id: newId, rolled_back: false }, 500);
++      }
++      return dbError(req, 'finalize', finError);
++    }
++
++    return json(req, { user_id: newId }, 200);
++  };
++};
+diff --git a/supabase/functions/admin-create-staff-user/index.ts b/supabase/functions/admin-create-staff-user/index.ts
+new file mode 100644
+index 0000000..de4286a
+--- /dev/null
++++ b/supabase/functions/admin-create-staff-user/index.ts
+@@ -0,0 +1,13 @@
++import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
++import { createClient } from "https://esm.sh/@supabase/supabase-js@2.38.4"
++import { createHandler } from "./handler.js"
++
++// Alta de personal (RH y TI) con la Admin API de Auth. Toda la lógica está en handler.js (probado con vitest) y en la
++// base (admin_create_staff_precheck / admin_create_staff_finalize de fn_01, trigger handle_new_user).
++//
++// Secretos: SUPABASE_URL y SUPABASE_SERVICE_ROLE_KEY los inyecta Supabase.
++// Opcional: ALLOWED_ORIGINS (orígenes de navegador permitidos, separados por comas).
++serve(createHandler({
++  env: Deno.env.toObject(),
++  createClient,
++}))
+diff --git a/supabase/functions/admin-delete-user/deno.json b/supabase/functions/admin-delete-user/deno.json
+new file mode 100644
+index 0000000..758d070
+--- /dev/null
++++ b/supabase/functions/admin-delete-user/deno.json
+@@ -0,0 +1,5 @@
++{
++  "imports": {
++    "@supabase/functions-js": "jsr:@supabase/functions-js@^2"
++  }
++}
+diff --git a/supabase/functions/admin-delete-user/handler.js b/supabase/functions/admin-delete-user/handler.js
+new file mode 100644
+index 0000000..a9b066c
+--- /dev/null
++++ b/supabase/functions/admin-delete-user/handler.js
+@@ -0,0 +1,143 @@
++// Lógica de la Edge Function `admin-delete-user`: el Master Dev o RH eliminan OTRA cuenta (personal o cliente).
++// En Docker la imita el gateway local con la RPC delete_user_account; en la nube la borra Auth (Admin API).
++//
++// Sin dependencias de Deno (los clientes llegan inyectados) para poder probarla con vitest.
++//
++// Reglas (en la BASE DE DATOS; esta función solo orquesta):
++//   - public.admin_delete_user_precheck con el JWT de quien elimina (staff_04 / rol_03): Master Dev o «Usuarios ·
++//     Eliminar», nadie se elimina a sí mismo, el Master Dev no se elimina, una cuenta de TI solo la elimina el Master
++//   - public.admin_delete_user_audit (solo service_role, fn_01): bitácora con el actor
++//   - auth.admin.deleteUser borra auth.users; cascadas y triggers (staff_list, user_roles...) limpian como el DELETE de
++//     delete_user_account
++//
++// Orden: JWT -> cuerpo -> precheck (con el JWT de quien elimina) -> auditar REQUESTED -> deleteUser
++//        -> auditar USER_DELETE | USER_DELETE_FAILED
++// Contrato (igual que el gateway local): POST { target_user_id } -> 200 { ok: true, target_id, email, role } | 4xx { error }
++
++const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
++
++// SQLSTATE que lanza la base -> estado HTTP (el mismo mapa que docker/local-db/api/gateway.mjs)
++const STATUS_BY_SQLSTATE = {
++  '42501': 403, // sin permiso, uno mismo, Master Dev, cuenta de TI sin ser el Master
++  '23505': 409,
++  '22023': 400,
++  P0002: 404, // usuario no encontrado
++};
++
++const FAIL = 'No se pudo eliminar al usuario';
++const oneLine = (s, max = 300) => String(s ?? '').replace(/[\r\n]+/g, ' ').slice(0, max);
++
++/**
++ * @param {{
++ *   env: Record<string, string|undefined>,
++ *   createClient: (url: string, key: string, options?: object) => any,
++ *   randomUUID?: () => string,
++ *   log?: { error: (...a: any[]) => void },
++ * }} deps
++ */
++export const createHandler = ({ env, createClient, randomUUID = () => crypto.randomUUID(), log = console }) => {
++  const allowedOrigins = (env.ALLOWED_ORIGINS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
++
++  const cors = (req) => {
++    const headers = {
++      'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
++      'Access-Control-Allow-Methods': 'POST, OPTIONS',
++      Vary: 'Origin',
++    };
++    const origin = req.headers.get('Origin') ?? '';
++    if (allowedOrigins.includes(origin)) headers['Access-Control-Allow-Origin'] = origin;
++    return headers;
++  };
++
++  const json = (req, body, status) =>
++    new Response(JSON.stringify(body), { status, headers: { ...cors(req), 'Content-Type': 'application/json' } });
++
++  return async (req) => {
++    if (req.method === 'OPTIONS') return new Response('ok', { status: 200, headers: cors(req) });
++    if (req.method !== 'POST') return json(req, { error: 'Method not allowed' }, 405);
++
++    const url = env.SUPABASE_URL;
++    const serviceKey = env.SUPABASE_SERVICE_ROLE_KEY;
++    const anonKey = env.SUPABASE_ANON_KEY;
++    if (!url || !serviceKey || !anonKey) {
++      log.error('[admin-delete-user] faltan SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY / SUPABASE_ANON_KEY');
++      return json(req, { error: 'Internal error' }, 500);
++    }
++
++    // 1) Identidad: quien elimina sale del JWT validado por Auth, NUNCA del cuerpo de la petición
++    const token = (req.headers.get('Authorization') ?? '').replace(/^Bearer\s+/i, '').trim();
++    if (!token) return json(req, { error: 'Sesión no válida' }, 401);
++
++    const admin = createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
++    const { data: userData, error: authError } = await admin.auth.getUser(token);
++    const actor = userData?.user;
++    if (authError || !actor?.id) return json(req, { error: 'Sesión no válida' }, 401);
++
++    // 2) Cuerpo
++    let body;
++    try {
++      body = await req.json();
++    } catch {
++      return json(req, { error: 'Cuerpo JSON invalido' }, 400);
++    }
++    const targetId = String(body?.target_user_id ?? '');
++    if (!UUID_RE.test(targetId)) return json(req, { error: 'target_user_id invalido' }, 400);
++
++    // 3) Reglas de la base con el JWT de quien elimina (auth.uid() / auth.jwt() son los suyos)
++    const asUser = createClient(url, anonKey, {
++      global: { headers: { Authorization: `Bearer ${token}` } },
++      auth: { persistSession: false, autoRefreshToken: false },
++    });
++    const { data: pre, error: preError } = await asUser.rpc('admin_delete_user_precheck', { p_target: targetId });
++    if (preError) {
++      const status = STATUS_BY_SQLSTATE[preError.code] ?? 500;
++      if (status === 500) log.error('[admin-delete-user] precheck:', preError);
++      return json(req, { error: status === 500 ? FAIL : preError.message }, status);
++    }
++    const info = { target_id: pre?.target_id ?? targetId, email: pre?.email ?? null, role: pre?.role ?? null };
++
++    // 4) Auditoría ANTES de actuar: sin rastro no hay borrado
++    const requestId = randomUUID();
++    const meta = {
++      ip: (req.headers.get('x-forwarded-for') ?? '').split(',')[0].trim() || undefined,
++      user_agent: oneLine(req.headers.get('user-agent'), 200) || undefined,
++      source: 'admin-delete-user',
++    };
++    const audit = (event, extra = {}) =>
++      admin.rpc('admin_delete_user_audit', {
++        p_actor: actor.id,
++        p_event: event,
++        p_target: targetId,
++        p_info: info,
++        p_request_id: requestId,
++        p_meta: { ...meta, ...extra },
++      });
++
++    const { error: reqAuditError } = await audit('USER_DELETE_REQUESTED');
++    if (reqAuditError) {
++      const status = STATUS_BY_SQLSTATE[reqAuditError.code];
++      if (status) return json(req, { error: reqAuditError.message }, status);
++      log.error('[admin-delete-user] no se pudo auditar la solicitud:', reqAuditError);
++      return json(req, { error: 'No se pudo registrar la auditoria; no se elimino la cuenta', request_id: requestId }, 500);
++    }
++
++    // 5) Borrado con la Admin API (cascadas y triggers hacen la limpieza en la base)
++    const { error: delError } = await admin.auth.admin.deleteUser(targetId);
++    if (delError) {
++      const { error: failAuditError } = await audit('USER_DELETE_FAILED', { error: oneLine(delError.message) });
++      if (failAuditError) log.error('[admin-delete-user] no se pudo auditar el fallo:', failAuditError);
++      log.error('[admin-delete-user] deleteUser:', delError);
++      const notFound = delError.status === 404 || /not.?found/i.test(delError.message ?? '');
++      return json(req, { error: notFound ? 'Usuario no encontrado' : FAIL, request_id: requestId }, notFound ? 404 : 502);
++    }
++
++    // 6) Éxito
++    const { error: doneAuditError } = await audit('USER_DELETE');
++    if (doneAuditError) {
++      // El borrado ya ocurrió y la solicitud sí quedó auditada; se avisa en lugar de fingir un fallo
++      log.error('[admin-delete-user] cuenta eliminada pero no se pudo auditar el resultado:', doneAuditError);
++    }
++
++    return json(req, { ok: true, ...info, request_id: requestId, ...(doneAuditError ? { audit_recorded: false } : {}) }, 200);
++  };
++};
+diff --git a/supabase/functions/admin-delete-user/index.ts b/supabase/functions/admin-delete-user/index.ts
+new file mode 100644
+index 0000000..bde6652
+--- /dev/null
++++ b/supabase/functions/admin-delete-user/index.ts
+@@ -0,0 +1,13 @@
++import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
++import { createClient } from "https://esm.sh/@supabase/supabase-js@2.38.4"
++import { createHandler } from "./handler.js"
++
++// Eliminar una cuenta (Master Dev o RH) con la Admin API de Auth. Toda la lógica está en handler.js (probado con
++// vitest) y en la base (admin_delete_user_precheck de staff_04 / rol_03, admin_delete_user_audit de fn_01).
++//
++// Secretos: SUPABASE_URL, SUPABASE_ANON_KEY y SUPABASE_SERVICE_ROLE_KEY los inyecta Supabase.
++// Opcional: ALLOWED_ORIGINS (orígenes de navegador permitidos, separados por comas).
++serve(createHandler({
++  env: Deno.env.toObject(),
++  createClient,
++}))
+diff --git a/supabase/proposals/fn_01_alta_y_baja_de_cuentas.sql b/supabase/proposals/fn_01_alta_y_baja_de_cuentas.sql
+new file mode 100644
+index 0000000..cec98d5
+--- /dev/null
++++ b/supabase/proposals/fn_01_alta_y_baja_de_cuentas.sql
+@@ -0,0 +1,180 @@
++-- fn_01_alta_y_baja_de_cuentas.sql
++-- La parte de BASE DE DATOS de las Edge Functions de la nube `admin-create-staff-user` y `admin-delete-user`
++-- (supabase/functions/). En la nube las cuentas las crea y borra Auth (GoTrue) con la Admin API; las RPC locales
++-- register_staff_with_key y delete_user_account escriben auth.users por SQL y se revocan allá (paso 110 de
++-- docs/MIGRACION_NUBE_PRUEBAS.md). Estas funciones hacen SOLO lo que queda en la base, con las mismas reglas.
++-- Destino: Docker (avances-norm-db) y, cuando se apruebe, la nube de pruebas (después de la lista, antes del paso 110).
++-- Solo AGREGA funciones; no cambia tablas, datos ni las RPC locales.
++--
++-- Todas son SECURITY DEFINER y SOLO las ejecuta service_role (la Edge Function). El actor llega como parámetro: la
++-- función lo saca del JWT validado por Auth (getUser), nunca del cuerpo de la petición.
++--
++--   • admin_create_staff_precheck(actor, correo, nombre, rol)  las validaciones de register_staff_with_key (mismo orden,
++--     mismos mensajes y SQLSTATE) salvo la contraseña, que valida la función con el mismo mensaje (así la contraseña no
++--     pasa por la base). Devuelve el correo y el nombre normalizados. Además rechaza (23505) un correo con invitación
++--     pendiente de OTRO rol: handle_new_user usaría el rol de la invitación y el alta fallaría después (la RPC local lo
++--     revertía todo; en la nube la invitación quedaría marcada como aceptada).
++--   • admin_create_staff_finalize(actor, usuario, rol)  después de auth.admin.createUser({ app_metadata: { role_key } }):
++--     handle_new_user ya creó staff_members y user_roles; aquí se exige que el alta quede completa (P0001 si no, y la
++--     función borra la cuenta), se anota quién la dio de alta (invited_by, assigned_by) y se audita con el actor.
++--   • admin_delete_user_audit(actor, evento, usuario, info)  bitácora con el actor del borrado (USER_DELETE_REQUESTED /
++--     USER_DELETE / USER_DELETE_FAILED). La validación es la de siempre, admin_delete_user_precheck (staff_04 / rol_03),
++--     con el JWT de quien elimina; el borrado lo hace auth.admin.deleteUser y las cascadas y triggers hacen el resto,
++--     igual que el DELETE de delete_user_account.
++--
++-- Pruebas: docker/local-db/tests/99_fn_01_alta_y_baja_de_cuentas.sql
++
++BEGIN;
++
++-- 0) ¿El actor puede dar de alta / eliminar? Igual que has_permission + Master Dev, pero para un actor dado ---------------
++CREATE OR REPLACE FUNCTION private.actor_can(p_actor uuid, p_module text, p_action text)
++ RETURNS boolean
++ LANGUAGE sql
++ STABLE SECURITY DEFINER
++ SET search_path TO ''
++AS $function$
++  SELECT p_actor IS NOT NULL AND EXISTS (
++    SELECT 1 FROM public.user_roles ur JOIN public.role_permissions rp ON rp.role_key = ur.role_key
++     WHERE ur.user_id = p_actor AND rp.module_code = p_module AND rp.action = p_action);
++$function$;
++
++CREATE OR REPLACE FUNCTION private.actor_is_master(p_actor uuid)
++ RETURNS boolean
++ LANGUAGE sql
++ STABLE SECURITY DEFINER
++ SET search_path TO ''
++AS $function$
++  SELECT p_actor IS NOT NULL AND EXISTS (
++    SELECT 1 FROM auth.users u WHERE u.id = p_actor AND lower(coalesce(u.email, '')) = 'enrique.hernandez@bo.vindgroup.com.mx');
++$function$;
++
++REVOKE ALL ON FUNCTION private.actor_can(uuid, text, text) FROM PUBLIC, anon, authenticated;
++REVOKE ALL ON FUNCTION private.actor_is_master(uuid) FROM PUBLIC, anon, authenticated;
++
++-- 1) Alta: validaciones de register_staff_with_key ----------------------------------------------------------------------
++CREATE OR REPLACE FUNCTION public.admin_create_staff_precheck(p_actor uuid, p_email text, p_full_name text, p_role_key text)
++ RETURNS jsonb
++ LANGUAGE plpgsql
++ STABLE SECURITY DEFINER
++ SET search_path TO ''
++AS $function$
++DECLARE
++  master_email     constant text := 'enrique.hernandez@bo.vindgroup.com.mx';
++  caller_is_master boolean := private.actor_is_master(p_actor);
++  v_email          text := lower(btrim(coalesce(p_email, '')));
++  v_name           text := btrim(coalesce(p_full_name, ''));
++BEGIN
++  -- RN-CTA-03: dar de alta accesos es un permiso de RH y TI
++  IF NOT caller_is_master AND NOT private.actor_can(p_actor, 'users', 'create') THEN
++    RAISE EXCEPTION 'Solo Recursos Humanos y TI dan de alta accesos' USING ERRCODE = '42501';
++  END IF;
++  IF v_email = master_email THEN
++    RAISE EXCEPTION 'Ese correo esta reservado para el Master Dev' USING ERRCODE = '42501';
++  END IF;
++  IF p_role_key IS NULL OR p_role_key IN ('client', 'ti_lead') OR NOT EXISTS (SELECT 1 FROM public.role_keys k WHERE k.key = p_role_key) THEN
++    RAISE EXCEPTION 'Rol no valido: %', p_role_key USING ERRCODE = '22023';
++  END IF;
++  IF p_role_key = 'ti_dev' AND NOT caller_is_master THEN
++    RAISE EXCEPTION 'Solo % puede registrar el rol dev', master_email USING ERRCODE = '42501';
++  END IF;
++  IF length(v_name) NOT BETWEEN 2 AND 120 THEN
++    RAISE EXCEPTION 'Nombre no valido (2 a 120 caracteres)' USING ERRCODE = '22023';
++  END IF;
++  IF length(v_email) > 254 OR v_email !~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$' THEN
++    RAISE EXCEPTION 'Correo no valido' USING ERRCODE = '22023';
++  END IF;
++  IF EXISTS (SELECT 1 FROM auth.users AS u WHERE lower(u.email) = v_email) THEN
++    RAISE EXCEPTION 'Ese correo ya tiene cuenta' USING ERRCODE = '23505';
++  END IF;
++  -- fn_01: handle_new_user tomaría el rol de la invitación pendiente; con otro rol el alta no puede quedar como se pidió
++  IF EXISTS (SELECT 1 FROM public.staff_invitations AS i
++              WHERE i.email = v_email AND i.accepted_at IS NULL AND i.role_key IS DISTINCT FROM p_role_key) THEN
++    RAISE EXCEPTION 'Ese correo tiene una invitacion pendiente con otro rol' USING ERRCODE = '23505';
++  END IF;
++  -- La contraseña (8+, mayúscula, minúscula y especial) la valida la Edge Function con el mismo mensaje.
++  RETURN jsonb_build_object('ok', true, 'email', v_email, 'full_name', v_name, 'role_key', p_role_key);
++END $function$;
++
++-- 2) Alta: lo que hacía register_staff_with_key después de insertar en auth.users ---------------------------------------
++CREATE OR REPLACE FUNCTION public.admin_create_staff_finalize(p_actor uuid, p_user uuid, p_role_key text, p_meta jsonb DEFAULT '{}'::jsonb)
++ RETURNS uuid
++ LANGUAGE plpgsql
++ SECURITY DEFINER
++ SET search_path TO ''
++AS $function$
++DECLARE
++  v_actor_staff boolean;
++  v_email       text;
++BEGIN
++  IF NOT private.actor_is_master(p_actor) AND NOT private.actor_can(p_actor, 'users', 'create') THEN
++    RAISE EXCEPTION 'Solo Recursos Humanos y TI dan de alta accesos' USING ERRCODE = '42501';
++  END IF;
++  SELECT u.email INTO v_email FROM auth.users u WHERE u.id = p_user;
++  IF NOT FOUND THEN
++    RAISE EXCEPTION 'Usuario no encontrado' USING ERRCODE = 'P0002';
++  END IF;
++  -- handle_new_user atrapa sus errores para no bloquear a Auth: aquí sí exigimos que el alta haya quedado completa.
++  IF NOT EXISTS (SELECT 1 FROM public.staff_members sm WHERE sm.user_id = p_user)
++     OR NOT EXISTS (SELECT 1 FROM public.user_roles ur WHERE ur.user_id = p_user AND ur.role_key = p_role_key) THEN
++    RAISE EXCEPTION 'No se pudo crear la ficha de personal con su rol' USING ERRCODE = 'P0001';
++  END IF;
++
++  UPDATE public.staff_members SET invited_by = p_actor WHERE user_id = p_user;
++  -- set_account_role anota a quien asigna solo si es personal (en la nube, dentro de Auth, auth.uid() es NULL)
++  v_actor_staff := EXISTS (SELECT 1 FROM public.staff_members s WHERE s.user_id = p_actor);
++  IF v_actor_staff THEN
++    UPDATE public.user_roles SET assigned_by = p_actor
++     WHERE user_id = p_user AND role_key = p_role_key AND assigned_by IS NULL;
++  END IF;
++
++  INSERT INTO public.audit_logs (user_id, user_role, action, table_name, record_id, old_data, new_data, metadata)
++  SELECT p_actor, a.role, 'STAFF_CREATE', 'auth.users', p_user::text, NULL,
++         jsonb_build_object('email', v_email, 'role_key', p_role_key),
++         jsonb_strip_nulls(coalesce(p_meta, '{}'::jsonb) || jsonb_build_object('actor_email', a.email, 'txid', txid_current()))
++    FROM (SELECT 1) AS one LEFT JOIN private.actor_identity(p_actor) AS a ON true;
++  RETURN p_user;
++END $function$;
++
++-- 3) Baja: bitácora con el actor (la validación es admin_delete_user_precheck con el JWT de quien elimina) ----------------
++CREATE OR REPLACE FUNCTION public.admin_delete_user_audit(p_actor uuid, p_event text, p_target uuid, p_info jsonb DEFAULT '{}'::jsonb,
++                                                          p_request_id uuid DEFAULT NULL, p_meta jsonb DEFAULT '{}'::jsonb)
++ RETURNS void
++ LANGUAGE plpgsql
++ SECURITY DEFINER
++ SET search_path TO ''
++AS $function$
++BEGIN
++  IF p_event IS NULL OR p_event NOT IN ('USER_DELETE_REQUESTED', 'USER_DELETE', 'USER_DELETE_FAILED') THEN
++    RAISE EXCEPTION 'Evento de auditoria no valido: %', p_event USING ERRCODE = '22023';
++  END IF;
++  -- RN-CTA-08: igual que admin_delete_user_precheck (Master Dev o «Usuarios · Eliminar»)
++  IF NOT private.actor_is_master(p_actor) AND NOT private.actor_can(p_actor, 'users', 'delete') THEN
++    RAISE EXCEPTION 'Solo el Master Dev o RH pueden eliminar usuarios' USING ERRCODE = '42501';
++  END IF;
++  IF p_target IS NULL OR p_target = p_actor THEN
++    RAISE EXCEPTION 'No puedes eliminar tu propia cuenta' USING ERRCODE = '42501';
++  END IF;
++
++  INSERT INTO public.audit_logs (user_id, user_role, action, table_name, record_id, old_data, new_data, metadata)
++  SELECT p_actor, a.role, p_event, 'auth.users', p_target::text,
++         jsonb_strip_nulls(jsonb_build_object('email', p_info ->> 'email', 'role_key', p_info ->> 'role')), NULL,
++         jsonb_strip_nulls(coalesce(p_meta, '{}'::jsonb) || jsonb_build_object(
++           'actor_email', a.email, 'target_email', p_info ->> 'email', 'request_id', p_request_id, 'txid', txid_current()))
++    FROM (SELECT 1) AS one LEFT JOIN private.actor_identity(p_actor) AS a ON true;
++END $function$;
++
++-- 4) Solo service_role (en Supabase las funciones nuevas de public se conceden por defecto a anon y authenticated) --------
++REVOKE ALL ON FUNCTION public.admin_create_staff_precheck(uuid, text, text, text) FROM PUBLIC, anon, authenticated;
++REVOKE ALL ON FUNCTION public.admin_create_staff_finalize(uuid, uuid, text, jsonb) FROM PUBLIC, anon, authenticated;
++REVOKE ALL ON FUNCTION public.admin_delete_user_audit(uuid, text, uuid, jsonb, uuid, jsonb) FROM PUBLIC, anon, authenticated;
++GRANT EXECUTE ON FUNCTION public.admin_create_staff_precheck(uuid, text, text, text) TO service_role;
++GRANT EXECUTE ON FUNCTION public.admin_create_staff_finalize(uuid, uuid, text, jsonb) TO service_role;
++GRANT EXECUTE ON FUNCTION public.admin_delete_user_audit(uuid, text, uuid, jsonb, uuid, jsonb) TO service_role;
++
++NOTIFY pgrst, 'reload schema';
++
++COMMIT;
++
++-- Reversa: DROP FUNCTION public.admin_delete_user_audit(uuid, text, uuid, jsonb, uuid, jsonb),
++--   public.admin_create_staff_finalize(uuid, uuid, text, jsonb), public.admin_create_staff_precheck(uuid, text, text, text),
++--   private.actor_is_master(uuid), private.actor_can(uuid, text, text);
