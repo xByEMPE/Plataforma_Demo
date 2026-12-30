@@ -40,6 +40,11 @@ const DRAFT_SELECT = `
   turbines_involved, supervisor_id, planner_id, coordinator_id, workflow_state, return_reason,
   field_app, daily_work_minutes, work_weekdays,
   technicians:project_technicians(collaborator_id, is_active, team_id)`;
+// Proyectos con la app de campo (reportes diarios pendientes): columnas mínimas y tamaño del tramo.
+const FIELD_SELECT = `
+  id, code, name, start_date, end_date, work_weekdays, time_zone,
+  farm:wind_farms!projects_backoffice_wind_farm_id_fkey(name)`;
+const FIELD_PAGE = 200;
 const NOT_FOUND = 'No encontramos este proyecto.';
 
 // Códigos con los que la base avisa que una función aún no existe (PGRST202 en PostgREST v12; 42883 en Postgres).
@@ -798,6 +803,40 @@ const repository = {
       if (!busy[r.collaborator_id]) busy[r.collaborator_id] = { code: r.project_code, start: r.start_date, end: r.end_date };
     });
     return busy;
+  },
+
+  /**
+   * Proyectos activos con la app de campo encendida (`field_app` no nulo), de una línea o de todas, con lo que necesita el
+   * cálculo de reportes diarios pendientes. Recorre TODAS las páginas (tramos de 200). `projectId` con formato inválido → [].
+   * @returns {Promise<{ id: string, code: string, name: string, parkName: string, startDate: string|null, endDate: string|null,
+   *   workWeekdays: number[]|null, timeZone: string|null }[]>}
+   */
+  async listActiveFieldProjects({ line, projectId } = {}) {
+    if (projectId != null && !UUID.test(String(projectId))) return [];
+    const lineFilter = DB_LINE[line] ? lineCondition(line, await palasServiceIds()) : null;
+    const rows = [];
+    for (let from = 0; ; from += FIELD_PAGE) {
+      let query = supabase
+        .from('projects_backoffice')
+        .select(FIELD_SELECT)
+        .in('status', GROUP_STATUSES.activos)
+        .not('field_app', 'is', null);
+      if (lineFilter) query = query.or(lineFilter);
+      if (projectId) query = query.eq('id', projectId);
+      const { data } = unwrap(await query.order('code').order('id').range(from, from + FIELD_PAGE - 1));
+      rows.push(...(data ?? []));
+      if ((data ?? []).length < FIELD_PAGE) break;
+    }
+    return rows.map((r) => ({
+      id: r.id,
+      code: r.code ?? DASH,
+      name: r.name ?? DASH,
+      parkName: r.farm?.name ?? DASH,
+      startDate: r.start_date ?? null,
+      endDate: r.end_date ?? null,
+      workWeekdays: r.work_weekdays ?? null,
+      timeZone: r.time_zone ?? null,
+    }));
   },
 
   /** Equipos activos del proyecto (para asignar técnicos al editar), por su orden. Un id que no es UUID → []. */

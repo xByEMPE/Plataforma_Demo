@@ -1409,3 +1409,51 @@ describe('lo que pide la app: aerogeneradores del proyecto, jornada, zona horari
     });
   });
 });
+
+describe('listActiveFieldProjects', () => {
+  const PID = '11111111-1111-4111-8111-111111111111';
+  const field = (i) => ({
+    id: `p${i}`, code: `PE-${i}-26`, name: `Proyecto ${i}`, start_date: '2026-11-03', end_date: null,
+    work_weekdays: [1, 2, 3], time_zone: 'America/Hermosillo', farm: { name: 'P.E. Sierra' },
+  });
+
+  it('pide field_app no nulo y los estados activos, y mapea la fila', async () => {
+    state.responses.services = { data: [{ id: 's1' }], error: null };
+    state.responses.projects_backoffice = { data: [field(1)], error: null };
+    const rows = await repo.listActiveFieldProjects({ line: 'Palas' });
+    expect(rows).toEqual([{
+      id: 'p1', code: 'PE-1-26', name: 'Proyecto 1', parkName: 'P.E. Sierra', startDate: '2026-11-03', endDate: null,
+      workWeekdays: [1, 2, 3], timeZone: 'America/Hermosillo',
+    }]);
+    const call = callsOf('projects_backoffice')[0];
+    expect(opsOf(call, 'in')[0]).toEqual(['in', 'status', ['en_ejecucion', 'pausado']]);
+    expect(opsOf(call, 'not')[0]).toEqual(['not', 'field_app', 'is', null]);
+    expect(opsOf(call, 'or')[0][1]).toContain('service_line.eq.');
+  });
+
+  it('con 200 filas en el primer tramo pide un segundo tramo y concatena', async () => {
+    state.responses.services = { data: [], error: null };
+    state.responses.projects_backoffice = (call) => {
+      const [, from] = opsOf(call, 'range')[0];
+      return { data: from === 0 ? Array.from({ length: 200 }, (_, i) => field(i)) : [field(200)], error: null };
+    };
+    const rows = await repo.listActiveFieldProjects({ line: 'Mantenimiento' });
+    expect(rows).toHaveLength(201);
+    const ranges = callsOf('projects_backoffice').map((c) => opsOf(c, 'range')[0]);
+    expect(ranges).toEqual([['range', 0, 199], ['range', 200, 399]]);
+  });
+
+  it('con projectId válido añade eq por id; uno inválido devuelve [] sin consultar', async () => {
+    state.responses.projects_backoffice = { data: [], error: null };
+    await repo.listActiveFieldProjects({ projectId: PID });
+    expect(opsOf(callsOf('projects_backoffice')[0], 'eq')).toContainEqual(['eq', 'id', PID]);
+    state.calls.length = 0;
+    expect(await repo.listActiveFieldProjects({ projectId: 'x' })).toEqual([]);
+    expect(state.calls).toHaveLength(0);
+  });
+
+  it('un error de la base rechaza con su mensaje', async () => {
+    state.responses.projects_backoffice = { data: null, error: { message: 'sin permiso' } };
+    await expect(repo.listActiveFieldProjects({})).rejects.toThrow('sin permiso');
+  });
+});

@@ -1,0 +1,238 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { getDailyReportsRepository } from './dailyReportsRepository';
+
+// Cliente falso encadenable: registra cada llamada y responde según la tabla consultada.
+const state = vi.hoisted(() => ({ calls: [], responses: {}, rpc: vi.fn(), sign: vi.fn() }));
+vi.mock('@/lib/supabase', () => {
+  const builder = (table) => {
+    const call = { table, ops: [] };
+    state.calls.push(call);
+    const chain = new Proxy({}, {
+      get: (_, prop) => {
+        if (prop === 'then') {
+          return (resolve, reject) => {
+            const r = state.responses[table];
+            const out = typeof r === 'function' ? r(call) : r;
+            return Promise.resolve(out ?? { data: [], error: null }).then(resolve, reject);
+          };
+        }
+        return (...args) => {
+          call.ops.push([prop, ...args]);
+          return chain;
+        };
+      },
+    });
+    return chain;
+  };
+  return {
+    supabase: {
+      from: builder,
+      storage: { from: (bucket) => ({ createSignedUrls: (...a) => state.sign(bucket, ...a) }) },
+    },
+  };
+});
+
+const repo = getDailyReportsRepository();
+const callsOf = (table) => state.calls.filter((c) => c.table === table);
+const opsOf = (call, name) => call.ops.filter((o) => o[0] === name);
+
+const PID = '11111111-1111-4111-8111-111111111111';
+const RID = '22222222-2222-4222-8222-222222222222';
+const TID = '33333333-3333-4333-8333-333333333333';
+
+const dbReport = (over = {}) => ({
+  id: RID, project_id: PID, team_id: TID, report_date: '2026-12-29', status: 'CLOSED', technician_count: 3,
+  is_non_working_day: false, closed_offline: false, opened_at: '2026-12-29T14:00:00Z', closed_at: '2026-12-29T23:00:00Z',
+  project: { code: 'PE-162-26', name: 'Supervisión PER I' }, team: { name: 'Equipo 1' },
+  ...over,
+});
+
+beforeEach(() => {
+  state.calls.length = 0;
+  state.responses = {};
+  state.sign.mockReset().mockResolvedValue({ data: [], error: null });
+});
+
+describe('listReports', () => {
+  it('mapea la fila a ReportRow, con minutos de la vista de totales vigentes', async () => {
+    state.responses.daily_reports = { data: [dbReport()], error: null };
+    state.responses.daily_report_time_totals_effective = { data: [{ report_id: RID, total_minutes: 540 }], error: null };
+    const rows = await repo.listReports({ projectId: PID, from: '2026-12-01', to: '2026-12-30' });
+    expect(rows).toEqual([{
+      id: RID, projectId: PID, projectCode: 'PE-162-26', projectName: 'Supervisión PER I', teamId: TID, teamName: 'Equipo 1',
+      date: '2026-12-29', status: 'CLOSED', technicianCount: 3, isNonWorkingDay: false, totalMinutes: 540,
+    }]);
+    const call = callsOf('daily_reports')[0];
+    expect(opsOf(call, 'eq')).toEqual([['eq', 'project_id', PID]]);
+    expect(opsOf(call, 'gte')[0]).toEqual(['gte', 'report_date', '2026-12-01']);
+    expect(opsOf(call, 'lte')[0]).toEqual(['lte', 'report_date', '2026-12-30']);
+    expect(opsOf(callsOf('daily_report_time_totals_effective')[0], 'in')[0]).toEqual(['in', 'report_id', [RID]]);
+  });
+
+  it('un reporte sin fila de totales queda con totalMinutes null', async () => {
+    state.responses.daily_reports = { data: [dbReport({ status: 'OPEN' })], error: null };
+    state.responses.daily_report_time_totals_effective = { data: [], error: null };
+    const [row] = await repo.listReports({ projectId: PID, from: '2026-12-01', to: '2026-12-30' });
+    expect(row.totalMinutes).toBeNull();
+  });
+
+  it('ordena por fecha descendente y luego por nombre de equipo', async () => {
+    state.responses.daily_reports = {
+      data: [
+        dbReport({ id: 'a', team: { name: 'Beta' } }),
+        dbReport({ id: 'b', team: { name: 'Alfa' } }),
+        dbReport({ id: 'c', report_date: '2026-12-30', team: { name: 'Zeta' } }),
+      ],
+      error: null,
+    };
+    const rows = await repo.listReports({ projectIds: [PID], from: '2026-12-01', to: '2026-12-30' });
+    expect(rows.map((r) => r.id)).toEqual(['c', 'b', 'a']);
+    expect(opsOf(callsOf('daily_reports')[0], 'in')[0]).toEqual(['in', 'project_id', [PID]]);
+  });
+
+  it('un projectId que no es UUID devuelve [] sin consultar', async () => {
+    expect(await repo.listReports({ projectId: 'x', from: '2026-12-01', to: '2026-12-30' })).toEqual([]);
+    expect(state.calls).toHaveLength(0);
+  });
+
+  it('sin reportes no consulta los totales', async () => {
+    state.responses.daily_reports = { data: [], error: null };
+    expect(await repo.listReports({ from: '2026-12-01', to: '2026-12-30' })).toEqual([]);
+    expect(callsOf('daily_report_time_totals_effective')).toHaveLength(0);
+  });
+
+  it('un error de la base rechaza con su mensaje', async () => {
+    state.responses.daily_reports = { data: null, error: { message: 'permission denied' } };
+    await expect(repo.listReports({ from: '2026-12-01', to: '2026-12-30' })).rejects.toThrow('permission denied');
+  });
+
+  it('un error en los totales también rechaza', async () => {
+    state.responses.daily_reports = { data: [dbReport()], error: null };
+    state.responses.daily_report_time_totals_effective = { data: null, error: { message: 'fallo de totales' } };
+    await expect(repo.listReports({ from: '2026-12-01', to: '2026-12-30' })).rejects.toThrow('fallo de totales');
+  });
+});
+
+describe('getReport', () => {
+  const totals = { travel_minutes: 30, work_minutes: 300, standby_minutes: 20, overtime_minutes: 10, total_minutes: 360 };
+  const fill = () => {
+    state.responses.daily_reports = { data: dbReport(), error: null };
+    state.responses.daily_report_time_totals_effective = { data: { report_id: RID, ...totals }, error: null };
+    state.responses.daily_report_crew = {
+      data: [
+        { name_snapshot: 'Beto', position_snapshot: 'Técnico', day_role: 'AYUDANTE', is_leader: false },
+        { name_snapshot: 'Ana', position_snapshot: 'Líder', day_role: 'PRINCIPAL', is_leader: true },
+      ],
+      error: null,
+    };
+    state.responses.daily_report_milestones = {
+      data: [{ seq: 1, milestone: 'LLEGADA_TORRE', occurred_at: '2026-12-29T15:00:00Z', standby_reason: null, photo_id: 'ph1', turbine: { name: 'WTG 3' } }],
+      error: null,
+    };
+    state.responses.photos = {
+      data: [
+        { id: 'ph1', storage_path: 'a/1.jpg', captured_at: '2026-12-29T15:00:00Z', comment: null },
+        { id: 'ph2', storage_path: 'a/2.jpg', captured_at: '2026-12-29T16:00:00Z', comment: 'Pala B' },
+      ],
+      error: null,
+    };
+    state.sign.mockResolvedValue({
+      data: [{ path: 'a/1.jpg', signedUrl: 'https://f/1', error: null }, { path: 'a/2.jpg', signedUrl: 'https://f/2', error: null }],
+      error: null,
+    });
+  };
+
+  it('un id que no es UUID devuelve null sin consultar', async () => {
+    expect(await repo.getReport('no-uuid')).toBeNull();
+    expect(state.calls).toHaveLength(0);
+  });
+
+  it('un reporte inexistente devuelve null', async () => {
+    state.responses.daily_reports = { data: null, error: null };
+    expect(await repo.getReport(RID)).toBeNull();
+  });
+
+  it('arma reporte, totales, equipo (líder primero), hitos y fotos firmadas', async () => {
+    fill();
+    const out = await repo.getReport(RID);
+    expect(out.report).toMatchObject({ id: RID, teamName: 'Equipo 1', closedOffline: false, openedAt: '2026-12-29T14:00:00Z', closedAt: '2026-12-29T23:00:00Z', totalMinutes: 360 });
+    expect(out.totals).toEqual({ travel: 30, work: 300, standby: 20, overtime: 10, total: 360 });
+    expect(out.crew).toEqual([
+      { name: 'Ana', position: 'Líder', dayRole: 'PRINCIPAL', isLeader: true },
+      { name: 'Beto', position: 'Técnico', dayRole: 'AYUDANTE', isLeader: false },
+    ]);
+    expect(out.milestones).toEqual([
+      { seq: 1, milestone: 'LLEGADA_TORRE', occurredAt: '2026-12-29T15:00:00Z', turbineName: 'WTG 3', standbyReason: null, photoUrl: 'https://f/1' },
+    ]);
+    expect(out.photos).toEqual([
+      { id: 'ph1', url: 'https://f/1', capturedAt: '2026-12-29T15:00:00Z', comment: null },
+      { id: 'ph2', url: 'https://f/2', capturedAt: '2026-12-29T16:00:00Z', comment: 'Pala B' },
+    ]);
+    const photos = callsOf('photos')[0];
+    expect(opsOf(photos, 'eq')).toEqual([['eq', 'report_id', RID], ['eq', 'context', 'DAILY_REPORT'], ['eq', 'is_active', true]]);
+    expect(state.sign).toHaveBeenCalledWith('field-photos', ['a/1.jpg', 'a/2.jpg'], 3600);
+  });
+
+  it('si firmar las fotos falla, photos queda [] y el resto del detalle sigue', async () => {
+    fill();
+    state.sign.mockResolvedValue({ data: null, error: { message: 'storage caído' } });
+    const out = await repo.getReport(RID);
+    expect(out.photos).toEqual([]);
+    expect(out.milestones[0].photoUrl).toBeNull();
+    expect(out.crew).toHaveLength(2);
+    expect(out.totals.total).toBe(360);
+  });
+
+  it('un reporte abierto sin totales ni fotos abre con totals null y photos []', async () => {
+    fill();
+    state.responses.daily_report_time_totals_effective = { data: null, error: null };
+    state.responses.photos = { data: [], error: null };
+    state.responses.daily_report_milestones = { data: [], error: null };
+    const out = await repo.getReport(RID);
+    expect(out.totals).toBeNull();
+    expect(out.report.totalMinutes).toBeNull();
+    expect(out.photos).toEqual([]);
+    expect(state.sign).not.toHaveBeenCalled();
+  });
+
+  it('un error de la base rechaza con su mensaje', async () => {
+    fill();
+    state.responses.daily_report_crew = { data: null, error: { message: 'fallo del equipo' } };
+    await expect(repo.getReport(RID)).rejects.toThrow('fallo del equipo');
+  });
+});
+
+describe('listPending', () => {
+  const NOW = new Date('2026-12-30T18:00:00Z');
+  const project = { id: PID, code: 'PE-162-26', name: 'Uno', start_date: null, end_date: null, work_weekdays: null, time_zone: 'America/Hermosillo', farm: { name: 'P.E. Sierra' } };
+
+  it('sin proyectos devuelve [] y no consulta daily_reports', async () => {
+    state.responses.projects_backoffice = { data: [], error: null };
+    expect(await repo.listPending({ line: 'Palas', now: NOW })).toEqual([]);
+    expect(callsOf('daily_reports')).toHaveLength(0);
+    expect(callsOf('project_teams')).toHaveLength(0);
+  });
+
+  it('un proyecto con un equipo y ningún reporte debe los 5 días laborables de la ventana', async () => {
+    state.responses.projects_backoffice = { data: [project], error: null };
+    state.responses.project_teams = {
+      data: [{ id: TID, project_id: PID, name: 'Equipo 1', mobilized_on: null, demobilized_on: null }],
+      error: null,
+    };
+    state.responses.project_non_working_days = { data: [], error: null };
+    state.responses.daily_reports = { data: [], error: null };
+    const out = await repo.listPending({ line: 'Palas', now: NOW });
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({ projectId: PID, code: 'PE-162-26', total: 5 });
+    const reports = callsOf('daily_reports')[0];
+    expect(opsOf(reports, 'gte')[0]).toEqual(['gte', 'report_date', '2026-12-22']);
+    expect(opsOf(reports, 'lte')[0]).toEqual(['lte', 'report_date', '2026-12-30']);
+    expect(opsOf(callsOf('project_teams')[0], 'eq')).toContainEqual(['eq', 'is_active', true]);
+  });
+
+  it('un error de la base rechaza con su mensaje', async () => {
+    state.responses.projects_backoffice = { data: [project], error: null };
+    state.responses.project_teams = { data: null, error: { message: 'sin permiso a equipos' } };
+    await expect(repo.listPending({ line: 'Palas', now: NOW })).rejects.toThrow('sin permiso a equipos');
+  });
+});
