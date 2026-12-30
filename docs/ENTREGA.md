@@ -227,7 +227,7 @@ Base: la propuesta **ops_04** (21-dic) dejó Docker igual al diagrama relacional
   - Asistente: búsqueda de servicio y de parque, sin distinguir acentos ni mayúsculas.
   - Un técnico no puede estar en dos proyectos con fechas cruzadas. En el paso 4 sale «En PE-… · fechas» y no se puede arrastrar; la base lo rechaza con 23P01. Los choques que ya existían solo se reportan.
   - Los proyectos de Palas quedan «Borrador» hasta «Terminar» o «Enviar a planeación» y no llegan a la cola de Comercial.
-  - Botón «Descartar borrador» en el detalle. Se niega si ya hay trabajo de campo y borra también las fotos del paso 5 en Storage.
+  - Botón «Descartar borrador» en el detalle. Se niega si ya hay trabajo de campo. Los archivos de las fotos del paso 5 se quedan en Storage (ya nadie puede leerlos, porque su fila se borró); limpiarlos queda pendiente del lado del servidor (Edge Function o cola), porque el navegador no tiene permiso para borrarlos una vez descartado el borrador.
 - Cambio de comportamiento a saber: el reemplazo de personal también respeta la regla. Si el reemplazo está ocupado en esas fechas, no se autoriza.
 - Base de datos: `supabase/proposals/ops_12_tecnicos_sin_choque_de_fechas.sql` (prueba 101) y `supabase/proposals/ops_13_borrador_del_asistente.sql` (prueba 102), aplicadas en Docker `avances-norm-db`. **Pendientes en la nube de pruebas**, solo con aprobación del usuario. En Docker, ops_12 reportó 19 choques previos de datos de prueba.
 - Prueba en el navegador (30-dic, Docker): búsqueda de servicio y parque; técnicos ocupados marcados y no arrastrables; alta como borrador PE-0014-26 y descarte con auditoría. Lista, cola de Comercial y «Terminar» quedan cubiertos por pruebas automáticas.

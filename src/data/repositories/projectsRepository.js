@@ -45,9 +45,6 @@ const FIELD_SELECT = `
   id, code, name, start_date, end_date, work_weekdays, time_zone,
   farm:wind_farms!projects_backoffice_wind_farm_id_fkey(name)`;
 const FIELD_PAGE = 200;
-const DAMAGE_PHOTOS_BUCKET = 'damage-photos';
-const DISCARD_PHOTO_LIMIT = 5000;
-const STORAGE_REMOVE_CHUNK = 100;
 const NOT_FOUND = 'No encontramos este proyecto.';
 
 // Códigos con los que la base avisa que una función aún no existe (PGRST202 en PostgREST v12; 42883 en Postgres).
@@ -690,27 +687,14 @@ const repository = {
 
   /**
    * Descarta un borrador completo (RPC `discard_project_draft`: la base se niega si no es borrador, si no hay permiso o si
-   * ya tiene trabajo de campo). Las fotos de daños quedarían huérfanas en Storage: se leen sus rutas ANTES de la RPC y,
-   * solo si esta tuvo éxito, se borran los archivos; si el borrado falla no es un error para el usuario.
+   * ya tiene trabajo de campo). Los archivos de las fotos del paso 5 quedan en el bucket `damage-photos` sin fila que
+   * permita leerlos: el navegador no puede borrarlos (la política de DELETE exige la fila del daño, que la RPC ya borró),
+   * así que su limpieza queda pendiente del lado del servidor (Edge Function o cola).
    * @returns {Promise<void>}
    */
   async discardDraft(id) {
-    let paths = [];
-    try {
-      const { data } = await supabase.from('project_damage_photos').select('storage_path').eq('project_id', id).limit(DISCARD_PHOTO_LIMIT);
-      paths = (data ?? []).map((r) => r.storage_path).filter(Boolean);
-    } catch {
-      // sin rutas: el descarte sigue y los archivos quedan huérfanos
-    }
     const { error } = await supabase.rpc('discard_project_draft', { p_project: id });
     if (error) throw new Error(error.message || 'No se pudo descartar el borrador');
-    for (let i = 0; i < paths.length; i += STORAGE_REMOVE_CHUNK) {
-      try {
-        await supabase.storage.from(DAMAGE_PHOTOS_BUCKET).remove(paths.slice(i, i + STORAGE_REMOVE_CHUNK));
-      } catch {
-        // el borrador ya no existe; un archivo huérfano no es un error del usuario
-      }
-    }
   },
 
   /**

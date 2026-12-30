@@ -612,37 +612,18 @@ describe('finishDraft y discardDraft', () => {
     await expect(repo.finishDraft('p-1')).rejects.toThrow('rls');
   });
 
-  it('discardDraft llama la RPC y, tras el éxito, borra del bucket damage-photos las rutas leídas antes', async () => {
-    const order = [];
-    state.responses.project_damage_photos = () => {
-      order.push('leer');
-      return { data: [{ storage_path: 'p-1/d-1/a.jpg' }, { storage_path: 'p-1/d-2/b.jpg' }], error: null };
-    };
-    state.rpc.mockImplementation(async () => { order.push('rpc'); return { data: null, error: null }; });
-    state.remove.mockImplementation(async () => { order.push('borrar'); return { data: [], error: null }; });
-    await repo.discardDraft('p-1');
+  it('discardDraft solo llama la RPC: no lee rutas de fotos ni toca Storage', async () => {
+    state.rpc.mockResolvedValue({ data: null, error: null });
+    await expect(repo.discardDraft('p-1')).resolves.toBeUndefined();
     expect(state.rpc).toHaveBeenCalledWith('discard_project_draft', { p_project: 'p-1' });
-    expect(opsOf(callsOf('project_damage_photos')[0], 'eq')[0]).toEqual(['eq', 'project_id', 'p-1']);
-    expect(state.buckets).toEqual(['damage-photos']);
-    expect(state.remove).toHaveBeenCalledWith(['p-1/d-1/a.jpg', 'p-1/d-2/b.jpg']);
-    expect(order).toEqual(['leer', 'rpc', 'borrar']);
-  });
-
-  it('si la RPC falla se propaga el error y no se borra ningún archivo', async () => {
-    state.responses.project_damage_photos = { data: [{ storage_path: 'p-1/d-1/a.jpg' }], error: null };
-    state.rpc.mockResolvedValue({ data: null, error: { code: '42501', message: 'El borrador ya tiene trabajo de campo' } });
-    await expect(repo.discardDraft('p-1')).rejects.toThrow('El borrador ya tiene trabajo de campo');
+    expect(callsOf('project_damage_photos')).toHaveLength(0);
+    expect(state.buckets).toEqual([]);
     expect(state.remove).not.toHaveBeenCalled();
   });
 
-  it('un fallo al borrar archivos tras descartar no es un error; sin fotos no toca Storage', async () => {
-    state.responses.project_damage_photos = { data: [{ storage_path: 'p-1/d-1/a.jpg' }], error: null };
-    state.rpc.mockResolvedValue({ data: null, error: null });
-    state.remove.mockRejectedValue(new Error('storage caído'));
-    await expect(repo.discardDraft('p-1')).resolves.toBeUndefined();
-    state.remove.mockReset();
-    state.responses.project_damage_photos = { data: [], error: null };
-    await repo.discardDraft('p-2');
+  it('si la RPC falla se propaga el error', async () => {
+    state.rpc.mockResolvedValue({ data: null, error: { code: '42501', message: 'El borrador ya tiene trabajo de campo' } });
+    await expect(repo.discardDraft('p-1')).rejects.toThrow('El borrador ya tiene trabajo de campo');
     expect(state.remove).not.toHaveBeenCalled();
   });
 });

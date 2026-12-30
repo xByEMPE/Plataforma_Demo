@@ -67,6 +67,16 @@ describe('SearchableSelect', () => {
     }
   });
 
+  it('un mousedown en la lista (p. ej. en su barra de scroll) no quita el foco ni la cierra', () => {
+    const { input } = setup();
+    fireEvent.focus(input);
+    const list = screen.getByRole('listbox');
+    // fireEvent devuelve false cuando el manejador llamó a preventDefault: el navegador no movería el foco
+    expect(fireEvent.mouseDown(list)).toBe(false);
+    expect(input).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getAllByRole('option')).toHaveLength(2);
+  });
+
   it('sin coincidencias lo dice', () => {
     const { input } = setup();
     fireEvent.focus(input);

@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils';
 export const normalize = (text) =>
   String(text ?? '')
     .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
+    .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .trim();
 
@@ -106,6 +106,8 @@ const SearchableSelect = ({ id, value, options, onChange, placeholder, disabled 
         id={listId}
         role="listbox"
         hidden={!open}
+        // mousedown (no click) en toda la lista: el campo no pierde el foco al elegir ni al arrastrar la barra de scroll
+        onMouseDown={(e) => e.preventDefault()}
         className="absolute z-20 mt-1 max-h-60 w-full overflow-auto rounded-md border border-line-subtle bg-surface-card py-1 shadow-lg"
       >
         {open && shown.length === 0 ? (
@@ -121,8 +123,6 @@ const SearchableSelect = ({ id, value, options, onChange, placeholder, disabled 
               role="option"
               aria-selected={o.value === value}
               data-value={o.value}
-              // mousedown (no click) para que el campo no pierda el foco antes de elegir
-              onMouseDown={(e) => e.preventDefault()}
               onClick={() => pick(o)}
               className={cn(
                 'cursor-pointer px-3 py-2 text-sm text-ink',

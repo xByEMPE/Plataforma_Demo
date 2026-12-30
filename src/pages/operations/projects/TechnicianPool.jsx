@@ -84,9 +84,14 @@ const TechnicianPool = ({ roster, teams, assignedIds, teamOf, busy = {} }) => {
                 <span title={p.label} className="min-w-0 flex-1 break-words text-sm text-ink">{p.label}</span>
               </div>
               <div className="flex items-center gap-2 pl-6">
+                {/* Ocupado: el texto «En PE-… · fechas» se ve completo (puede partirse en dos líneas) y repite en el title. */}
                 <span
-                  title={team ? team.label : undefined}
-                  className={cn('min-w-0 max-w-[10rem] truncate rounded-full border px-2 py-0.5 text-xs', team ? team.color : mine ? NO_TEAM_BADGE : FREE_BADGE)}
+                  title={team ? team.label : locked ? where : undefined}
+                  className={cn(
+                    'min-w-0 rounded-full border px-2 py-0.5 text-xs',
+                    locked && !team ? 'break-words' : 'max-w-[10rem] truncate',
+                    team ? team.color : mine ? NO_TEAM_BADGE : FREE_BADGE,
+                  )}
                 >
                   {team ? team.label : mine ? tx('Sin equipo') : locked ? where : tx('Disponible')}
                 </span>

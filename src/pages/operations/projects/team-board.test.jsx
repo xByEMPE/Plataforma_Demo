@@ -175,6 +175,13 @@ describe('TeamBoard', () => {
     expect(screen.getByRole('button', { name: 'Disponibles (2)' })).toBeInTheDocument();
   });
 
+  it('la etiqueta de ocupado se ve completa (sin recortar) y repite el texto en el title', () => {
+    setup(BASE, undefined, undefined, BUSY);
+    const badge = within(row('Beto Luna')).getByText('En PE-0001-26 · 1 mar – 31 mar');
+    expect(badge).toHaveAttribute('title', 'En PE-0001-26 · 1 mar – 31 mar');
+    expect(badge.className).not.toMatch(/truncate|max-w-/);
+  });
+
   it('soltar a un técnico ocupado en un equipo no lo agrega', () => {
     setup(BASE, undefined, undefined, BUSY);
     dropOn(row('Beto Luna'), card('Equipo 1'));
