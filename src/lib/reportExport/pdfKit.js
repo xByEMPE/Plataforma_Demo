@@ -7,13 +7,16 @@ export const MARGIN = { left: 12, right: 12, top: 18, bottom: 14 };
 export const COLORS = { ink: [31, 35, 40], gold: [176, 138, 30], line: [170, 170, 170], band: [232, 232, 232], muted: [110, 110, 110], alert: [180, 40, 40] };
 const PAD = 1.2;
 const DASH = '—';
-export const LOGO_URL = '/icons/vindReport.png';
-const LOGO_RATIO = 1536 / 2752; // alto / ancho del logo vindReport
+export const LOGO_URL = '/icons/vindgroup-pdf-logo.png';
+const LOGO_BOX_W = 38; // ancho que se reserva a la derecha del encabezado (logo + palabra VINDGROUP + nota)
+const LOGO_SIZE = 18; // el isotipo es cuadrado: se ajusta por alto dentro de este cuadro
+export const IMAGE_TIMEOUT_MS = 15000;
 
 /** Texto → cadena que la fuente estándar de jsPDF (WinAnsi) puede escribir: sustituye símbolos comunes y quita el resto. */
 export const pdfSafe = (value) => {
   if (typeof value === 'number' && !Number.isFinite(value)) return DASH;
   return String(value ?? '')
+    .normalize('NFC')
     .replace(/≤/g, '<=').replace(/≥/g, '>=').replace(/≠/g, '!=').replace(/→/g, '->').replace(/←/g, '<-')
     .replace(/[‘’‚′]/g, "'").replace(/[“”„″]/g, '"').replace(/…/g, '...').replace(/[‐‑‒―−]/g, '-')
     .replace(/[    ]/g, ' ')
@@ -241,17 +244,21 @@ export const drawImageFit = (doc, dataUrl, x, y, w, h) => {
 export const drawBanner = (c, { left, rightNote, logo }) => {
   const { doc } = c;
   const box = pageBox(doc);
-  const logoW = 38;
-  const logoH = logoW * LOGO_RATIO;
+  const leftWidth = box.width - LOGO_BOX_W - 4; // las líneas de la izquierda no pasan por debajo del logo
   let y = c.y;
   for (const line of left) {
-    put(doc, line.text, box.left, y, line);
-    y += lineHeight(line.size ?? 8) + 1.2;
+    const size = line.size ?? 8;
+    for (const piece of wrapText(doc, line.text, leftWidth, line)) {
+      put(doc, piece, box.left, y, { ...line, size });
+      y += lineHeight(size) + 1.2;
+    }
   }
   const rightX = box.right;
   let ry = c.y;
-  if (drawImageFit(doc, logo, rightX - logoW, ry, logoW, logoH)) {
-    ry += logoH + 1;
+  if (drawImageFit(doc, logo, rightX - LOGO_SIZE, ry, LOGO_SIZE, LOGO_SIZE)) {
+    ry += LOGO_SIZE + 1;
+    put(doc, 'VINDGROUP', rightX, ry, { size: 11, bold: true, align: 'right' });
+    ry += 6;
   } else {
     put(doc, 'VINDGROUP', rightX, ry, { size: 15, bold: true, align: 'right' });
     ry += 8;
@@ -300,10 +307,9 @@ const decodeImage = async (blob) => {
   }
 };
 
-/** URL → data-URL reducida a `maxSide` px (JPEG, o PNG si hace falta transparencia); cualquier fallo → null. */
-export const fetchImage = async (url, { maxSide = 600, png = false } = {}) => {
+const loadImage = async (url, { maxSide, png }, signal) => {
   try {
-    const response = await fetch(url);
+    const response = await fetch(url, { signal });
     if (!response.ok) return null;
     const bitmap = await decodeImage(await response.blob());
     const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
@@ -320,6 +326,26 @@ export const fetchImage = async (url, { maxSide = 600, png = false } = {}) => {
     return canvas.toDataURL(png ? 'image/png' : 'image/jpeg', 0.85) || null;
   } catch {
     return null;
+  }
+};
+
+/**
+ * URL → data-URL reducida a `maxSide` px (JPEG, o PNG si hace falta transparencia); cualquier fallo → null.
+ * A los 15 s se aborta la petición y devuelve null (una descarga colgada no deja el botón en «Generando…»).
+ */
+export const fetchImage = async (url, { maxSide = 600, png = false } = {}) => {
+  const controller = new AbortController();
+  let timer;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      resolve(null);
+    }, IMAGE_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([loadImage(url, { maxSide, png }, controller.signal), timeout]);
+  } finally {
+    clearTimeout(timer);
   }
 };
 

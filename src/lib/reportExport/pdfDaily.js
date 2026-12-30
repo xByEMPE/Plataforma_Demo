@@ -29,13 +29,33 @@ const operationPairs = (model, t) => [
   [null, `${t(T.OPERATION_TOWERS)}: ${model.operation.towers}`],
 ];
 
+const flagText = (model, t) => [
+  model.flags.open ? t(T.FLAG_OPEN) : null,
+  model.flags.incomplete ? t(T.FLAG_INCOMPLETE) : null,
+  model.flags.noTotals ? t(T.FLAG_NO_TOTALS) : null,
+].filter(Boolean).join(' · ');
+
+/** Encabezado de una línea de un día en el semanal: «{fecha} · {equipo}» y, a la derecha, la marca del reporte si la hay. */
+const drawDayHeading = (c, model, t) => {
+  const box = pageBox(c.doc);
+  ensureSpace(c, 40);
+  const flags = flagText(model, t);
+  put(c.doc, `${model.date} · ${model.team.name}`, box.left, c.y, { size: 10, bold: true });
+  if (flags) put(c.doc, flags, box.right, c.y + 0.6, { size: 8, bold: true, align: 'right', color: COLORS.alert });
+  c.y += 5;
+  c.doc.setDrawColor(...COLORS.gold);
+  c.doc.setLineWidth(0.5);
+  c.doc.line(box.left, c.y, box.right, c.y);
+  c.y += 2;
+};
+
 const drawHeader = (c, model, assets, t) => {
-  const flags = [model.flags.open ? t(T.FLAG_OPEN) : null, model.flags.noTotals ? t(T.FLAG_NO_TOTALS) : null].filter(Boolean);
+  const flags = flagText(model, t);
   const left = [
     { text: `${t(T.DAILY_HEADER).toUpperCase()} | ${model.date}`, size: 9, bold: true, color: COLORS.gold },
     { text: t(T.DAILY_TITLE), size: 20, bold: true },
     { text: model.projectName, size: 11 },
-    ...(flags.length ? [{ text: flags.join(' · '), size: 9, bold: true, color: COLORS.alert }] : []),
+    ...(flags ? [{ text: flags, size: 9, bold: true, color: COLORS.alert }] : []),
   ];
   drawBanner(c, { left, rightNote: [{ text: t(T.DAILY_TAGLINE), color: COLORS.muted }], logo: assets?.logo ?? null });
 };
@@ -70,19 +90,34 @@ const drawChronology = (c, model, t) => {
   const columns = [
     { label: t(T.COL_START), w: 11, align: 'center' },
     { label: t(T.COL_END), w: 11, align: 'center' },
-    { label: t(T.COL_ACTIVITY), w: 38 },
-    { label: t(T.COL_WTG), w: 8, align: 'center' },
+    { label: t(T.COL_ACTIVITY), w: 35 },
+    { label: t(T.COL_WTG), w: 11, align: 'center' },
     { label: t(T.COL_TRAVEL), w: 12, align: 'center' },
     { label: t(T.COL_WORK), w: 14, align: 'center' },
     { label: t(T.COL_OVERTIME), w: 11, align: 'center' },
   ];
   const body = model.chronology.map((r) => [r.start, r.end, r.activity, r.wtg, timeCell(r.travelSec), timeCell(r.workSec), timeCell(r.overtimeSec)]);
   const names = model.technicians.names.length ? model.technicians.names.join(', ') : DASH;
+  const keys = ['travelSec', 'workSec', 'overtimeSec'];
+  const figures = (totals) => keys.map((k) => ({ text: hhmmss(totals[k]), align: 'center' }));
+  // Dos renglones de pie alineados con las columnas de la cronología, como el formato entregado.
   const footer = [
-    { cells: [{ text: t(T.TECHNICIANS_COUNT), span: 4, bold: true }, { text: String(model.technicians.count), span: 3, align: 'center' }], fill: COLORS.band },
-    { cells: [{ text: names, span: 7 }] },
-    { cells: [{ text: t(T.TOTAL), span: 4, bold: true }, ...['travelSec', 'workSec', 'overtimeSec'].map((k) => ({ text: hhmmss(model.totals[k]), align: 'center' }))], bold: true },
-    { cells: [{ text: t(T.GRAND_TOTAL), span: 4, bold: true }, ...['travelSec', 'workSec', 'overtimeSec'].map((k) => ({ text: hhmmss(model.grandTotals[k]), align: 'center' }))], bold: true, fill: COLORS.band },
+    {
+      cells: [
+        { text: t(T.TECHNICIANS_COUNT), align: 'center' }, { text: t(T.FOOTER_TECHNICIANS, { nombres: names }), span: 2, align: 'left' },
+        { text: t(T.FOOTER_TOTAL), align: 'center' }, ...figures(model.totals),
+      ],
+      bold: true,
+      fill: COLORS.band,
+    },
+    {
+      cells: [
+        { text: String(model.technicians.count), align: 'center' }, { text: '', span: 2 },
+        { text: t(T.FOOTER_GRAND_TOTAL), align: 'center' }, ...figures(model.grandTotals),
+      ],
+      bold: true,
+      fill: COLORS.band,
+    },
   ];
   drawTable(c, { columns, rows: [...body, ...footer] });
 };
@@ -126,7 +161,8 @@ const drawAuthorizations = (c, model, assets, t) => {
   const cols = [0.2, 0.4, 0.4].map((r) => r * box.width);
   const xs = [box.left, box.left + cols[0], box.left + cols[0] + cols[1]];
   const labels = [t(T.AUTH_DATE), t(T.AUTH_SIGNER), t(T.AUTH_SIGNATURE)];
-  const values = [sig?.date ?? DASH, sig?.signer ?? DASH];
+  // Sin firma: fecha del reporte y responsable del cliente, con la caja de firma en blanco.
+  const values = [model.authorization?.date ?? DASH, model.authorization?.signer ?? DASH];
   c.doc.setDrawColor(...COLORS.line);
   c.doc.setLineWidth(0.2);
   labels.forEach((label, i) => {
@@ -145,11 +181,19 @@ const drawAuthorizations = (c, model, assets, t) => {
 /**
  * Pinta un reporte diario desde el inicio de la página actual del documento (quien llama abre la página si hace falta).
  * assets: `{ logo, photos: Map<url, dataUrl|null>, signature, signatures }` de `loadAssets`; `photos: false` omite las evidencias
- * fotográficas (así lo usa el semanal). No numera páginas: eso lo hace quien arma el documento.
+ * fotográficas. `compact` (el semanal) pinta solo conceptos y operación, cronología y autorizaciones bajo un encabezado de una
+ * línea, sin foto ni ficha; con `cursor` continúa en la página actual (varios días pueden compartirla). No numera páginas.
  */
 export const renderDaily = (doc, model, assets, options = {}) => {
-  const { photos = true, t = tx } = readOptions(options);
-  const c = startCursor(doc);
+  const { photos = true, t = tx, compact = false, cursor = null } = readOptions(options);
+  const c = cursor ?? startCursor(doc);
+  if (compact) {
+    drawDayHeading(c, model, t);
+    drawSummary(c, model, t);
+    drawChronology(c, model, t);
+    drawAuthorizations(c, model, assets, t);
+    return;
+  }
   drawHeader(c, model, assets, t);
   drawSummary(c, model, t);
   drawParagraph(c, t(T.DAILY_LEGEND), { size: 7, italic: true });

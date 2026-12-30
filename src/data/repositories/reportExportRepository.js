@@ -25,7 +25,7 @@ const readProgress = async (projectId) => {
   try {
     const entry = (await getProjectsRepository().getProjectProgress([projectId]))?.[projectId];
     if (!entry) return null;
-    return { done: Number(entry.done) || 0, total: Number(entry.total) || 0, worked: Number(entry.worked) || 0 };
+    return { done: Number(entry.done) || 0, total: Number(entry.total) || 0 };
   } catch {
     return null;
   }
@@ -50,7 +50,7 @@ const repository = {
   /**
    * Ficha del proyecto para el encabezado de los documentos; nulo si no existe o RLS no lo deja ver.
    * @returns {Promise<{ code, name, clientName, clientContactName, parkName, serviceName, category, accessMethod,
-   *   toolsOwnership, supervisorName, timeZone, progress: { done: number, total: number, worked: number }|null }|null>}
+   *   toolsOwnership, supervisorName, timeZone, progress: { done: number, total: number }|null }|null>}
    */
   async getProjectSheet(projectId) {
     const { data, error } = await supabase.from('projects_backoffice').select(SHEET_SELECT).eq('id', projectId).maybeSingle();
@@ -91,7 +91,8 @@ const repository = {
     const [sheet, reports] = await Promise.all([
       repository.getProjectSheet(projectId),
       mapLimited(ids, MAX_CONCURRENT, async (id) => {
-        const report = await getDailyReportsRepository().getDailyReport(id);
+        // El semanal no imprime fotos: no se consultan ni se firman sus URLs
+        const report = await getDailyReportsRepository().getDailyReport(id, { photos: false });
         if (!report) throw new Error('No se pudo leer un reporte diario de la semana');
         return report;
       }),

@@ -149,8 +149,15 @@ const fetchTurbineNames = async (ids) => {
   return new Map(pages.flatMap((rows) => rows ?? []).map((t) => [t.id, t.name ?? null]));
 };
 
-/** Detalle de un diario, o nulo si no existe o RLS no deja verlo. */
-const getDailyReport = async (id) => {
+// Tramos de la vista efectiva: con ajuste de la planner (`reclassified`) la vista reparte los minutos por columna de los totales.
+const SEGMENTS_SELECT = `seq, kind, activity_label, standby_reason, started_at, ended_at, minutes, bucket, turbine_id,
+  reclassified, travel_minutes, work_minutes, standby_minutes, overtime_minutes, offworkday_standby_minutes, non_computable_minutes`;
+
+/**
+ * Detalle de un diario, o nulo si no existe o RLS no deja verlo.
+ * `photos: false` no consulta las fotos ni firma sus URLs (devuelve `photos: []`); la firma del cliente sí se firma.
+ */
+const getDailyReport = async (id, { photos: withPhotos = true } = {}) => {
   const report = (unwrap(await supabase.from('daily_reports').select(REPORT_SELECT).eq('id', id)) ?? [])[0];
   if (!report) return null;
 
@@ -160,9 +167,11 @@ const getDailyReport = async (id) => {
     children('daily_report_crew', 'collaborator_id, day_role, is_leader, name_snapshot, position_snapshot')
       .order('is_leader', { ascending: false }).order('name_snapshot').then(unwrap),
     children('daily_report_milestones', 'id, seq, milestone, photo_id, occurred_at, standby_reason, turbine:wind_turbines(name)').order('seq').then(unwrap),
-    children('daily_report_segments_effective', 'seq, kind, activity_label, standby_reason, started_at, ended_at, minutes, bucket, turbine_id').order('seq').then(unwrap),
+    children('daily_report_segments_effective', SEGMENTS_SELECT).order('seq').then(unwrap),
     children('report_signatures', 'signer_name, signer_role, signed_at, signature_path, unsynced_items_count').then(unwrap),
-    children('photos', 'id, storage_path, captured_at, watermark_text, replaces_photo_id, comment').eq('is_active', true).then(unwrap),
+    withPhotos
+      ? children('photos', 'id, storage_path, captured_at, watermark_text, replaces_photo_id, comment').eq('is_active', true).then(unwrap)
+      : [],
   ])).map((rows) => rows ?? []);
 
   const [signature] = signatures;
@@ -183,6 +192,10 @@ const getDailyReport = async (id) => {
       seq: s.seq, kind: s.kind, activity: s.activity_label ?? null, standbyReason: s.standby_reason ?? null,
       startedAt: s.started_at, endedAt: s.ended_at, minutes: s.minutes, bucket: s.bucket ?? null,
       turbine: turbineNames.get(s.turbine_id) ?? null,
+      reclassified: s.reclassified === true,
+      travelMinutes: s.travel_minutes ?? 0, workMinutes: s.work_minutes ?? 0, standbyMinutes: s.standby_minutes ?? 0,
+      overtimeMinutes: s.overtime_minutes ?? 0, offworkdayStandbyMinutes: s.offworkday_standby_minutes ?? 0,
+      nonComputableMinutes: s.non_computable_minutes ?? 0,
     })),
     photos: photoItems,
     signature: signature ? {

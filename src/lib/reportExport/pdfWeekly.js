@@ -4,25 +4,16 @@ import { tx } from '@/i18n/tx';
 import { hhmm } from './exportModel';
 import { EXPORT_TEXTS as T } from './exportTexts';
 import { renderDaily } from './pdfDaily';
+import { hourColumns, dayMonth, projectRows, pendingDaysText } from './weeklyColumns';
 import {
-  COLORS, createDoc, startCursor, drawBanner, drawSectionTitle, drawParagraph, drawColumns, drawTable, kvBlock, stampPages, readOptions,
+  COLORS, createDoc, startCursor, ensureSpace, drawBanner, drawSectionTitle, drawParagraph, drawColumns, drawTable, kvBlock, stampPages, readOptions,
 } from './pdfKit';
 
 export { loadAssets, savePdf } from './pdfKit';
 
 const DASH = '—';
-
-/** Columnas de horas del concentrado: [clave en el modelo, texto]; «Standby otros» solo si hay minutos. */
-const hourColumns = (hasStandbyOther) => [
-  ['travelMin', T.WEEKLY_COL_TRAVEL],
-  ['workMin', T.WEEKLY_COL_WORK],
-  ['overtimeMin', T.WEEKLY_COL_OVERTIME],
-  ['standbyClientMin', T.WEEKLY_COL_STANDBY_CLIENT],
-  ['standbyWeatherMin', T.WEEKLY_COL_STANDBY_WEATHER],
-  ...(hasStandbyOther ? [['standbyOtherMin', T.WEEKLY_COL_STANDBY_OTHER]] : []),
-];
-
-const dayMonth = (date) => String(date).slice(0, 5);
+const DAY_GAP = 4;
+const MIN_DAY_BLOCK = 60; // alto mínimo (mm) para empezar otro día en la misma página
 
 const summaryColumns = (hours, t) => [
   { label: t(T.WEEKLY_COL_DATE), w: 13, align: 'center' },
@@ -56,8 +47,12 @@ const drawSheet = (c, model) => {
 };
 
 const drawProject = (c, model, hours, t) => {
-  drawSectionTitle(c, t(T.SECTION_PROJECT_SUMMARY), { keepWith: 14 });
-  drawTable(c, { columns: summaryColumns(hours, t), rows: [totalsRow(T.WEEKLY_TOTALS, model.projectTotals, hours, t)] });
+  drawSectionTitle(c, t(T.SECTION_PROJECT_SUMMARY), { keepWith: 20 });
+  // Una fila por fecha (suma de los equipos), como la hoja «Concentrado» del Excel, y su renglón de totales
+  const rows = projectRows(model.teams, hours).map((r) => [r.date, r.wtgs, String(r.technicians), ...hours.map(([key]) => hhmm(r[key]))]);
+  drawTable(c, { columns: summaryColumns(hours, t), rows: [...rows, totalsRow(T.WEEKLY_TOTALS, model.projectTotals, hours, t)] });
+  const pending = model.teams.reduce((sum, team) => sum + team.pendingDays, 0);
+  if (pending > 0) drawParagraph(c, pendingDaysText(pending, t), { size: 7.5, italic: true, color: COLORS.alert });
 };
 
 const drawTeam = (c, team, hours, multiple, t) => {
@@ -65,7 +60,7 @@ const drawTeam = (c, team, hours, multiple, t) => {
   drawSectionTitle(c, multiple ? title : `${t(T.SECTION_SUMMARY)} · ${title}`, { keepWith: 20 });
   const rows = team.rows.map((r) => [r.date, r.wtgs, String(r.technicians), ...hours.map(([key]) => hhmm(r[key]))]);
   drawTable(c, { columns: summaryColumns(hours, t), rows: [...rows, totalsRow(T.WEEKLY_TOTALS, team.totals, hours, t)] });
-  if (team.pendingDays > 0) drawParagraph(c, t(T.EXCEL_PENDING_DAYS, { n: team.pendingDays }), { size: 7.5, italic: true, color: COLORS.alert });
+  if (team.pendingDays > 0) drawParagraph(c, pendingDaysText(team.pendingDays, t), { size: 7.5, italic: true, color: COLORS.alert });
 
   if (team.members.length === 0) return;
   drawSectionTitle(c, t(T.SECTION_TECHNICIANS), { keepWith: 14 });
@@ -106,10 +101,18 @@ export const weeklyPdf = (model, assets, options) => {
   drawSignature(c, model, t);
   if (model.teams.length === 0) drawParagraph(c, DASH, { size: 8, color: COLORS.ink });
 
-  model.dailies.forEach((daily) => {
+  // Los días van compactos y comparten página mientras quepan (el salto lo decide ensureSpace)
+  if (model.dailies.length > 0) {
     doc.addPage('letter', 'portrait');
-    renderDaily(doc, daily, assets, { photos: false, t });
-  });
+    const days = startCursor(doc);
+    model.dailies.forEach((daily, i) => {
+      if (i > 0) {
+        days.y += DAY_GAP;
+        ensureSpace(days, MIN_DAY_BLOCK);
+      }
+      renderDaily(doc, daily, assets, { compact: true, cursor: days, t });
+    });
+  }
   stampPages(doc, t(T.WEEKLY_TITLE, { range: model.rangeLabel }));
   return doc;
 };

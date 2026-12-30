@@ -71,7 +71,7 @@ describe('getProjectSheet', () => {
     await expect(repo.getProjectSheet('p1')).resolves.toEqual({
       code: 'PE-64-29', name: 'Salitrillos', clientName: 'Cliente SA', clientContactName: 'Ana Torres', parkName: 'Parque Eólico',
       serviceName: 'Reparación de palas', category: 'Palas', accessMethod: 'Cuerdas', toolsOwnership: 'Propias',
-      supervisorName: 'Luis Pérez', timeZone: 'America/Tijuana', progress: { done: 3, total: 4, worked: 0 },
+      supervisorName: 'Luis Pérez', timeZone: 'America/Tijuana', progress: { done: 3, total: 4 },
     });
     expect(sheetCall().ops).toContainEqual(['eq', 'id', 'p1']);
     expect(state.progress).toHaveBeenCalledWith(['p1']);
@@ -95,12 +95,12 @@ describe('getProjectSheet', () => {
     await expect(repo.getProjectSheet('p1')).resolves.toMatchObject({ progress: null });
   });
 
-  it('toma worked del avance cuando existe y deja nulos los campos que faltan', async () => {
+  it('deja nulos los campos que faltan y el avance sin «trabajados»', async () => {
     state.responses.projects_backoffice = ok(projectRow({ contact: null, supervisor: null, access: null, farm: null }));
     state.progress.mockResolvedValue({ p1: { done: 1, total: 2, worked: 5 } });
-    await expect(repo.getProjectSheet('p1')).resolves.toMatchObject({
-      clientContactName: null, supervisorName: null, accessMethod: null, parkName: null, progress: { done: 1, total: 2, worked: 5 },
-    });
+    const sheet = await repo.getProjectSheet('p1');
+    expect(sheet).toMatchObject({ clientContactName: null, supervisorName: null, accessMethod: null, parkName: null, progress: { done: 1, total: 2 } });
+    expect(sheet.progress).not.toHaveProperty('worked');
   });
 
   it('propaga el error de la base y da nulo si el proyecto no existe', async () => {
@@ -140,6 +140,8 @@ describe('getWeeklyExport', () => {
     expect(state.week).toHaveBeenCalledWith('p1', '2026-12-14');
     expect(state.calls.filter((c) => c.table === 'projects_backoffice')).toHaveLength(1);
     expect(state.daily.mock.calls.map((c) => c[0])).toEqual(['r1', 'r2', 'r3']);
+    // El semanal no usa fotos: no se piden ni se firman
+    state.daily.mock.calls.forEach((call) => expect(call[1]).toEqual({ photos: false }));
     expect(model.dailies).toHaveLength(3);
     expect(model.teams).toHaveLength(1);
     expect(model.fileBase).toContain('2026-12-14');

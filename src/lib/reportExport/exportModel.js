@@ -102,6 +102,35 @@ const hourComponent = (kind, bucket) => {
   return { TRASLADO: 'travel', TRABAJO: 'work', STANDBY: 'standby' }[kind] ?? 'nonComputable';
 };
 
+const minutesToSec = (m) => (isNum(m) ? m * 60 : 0);
+
+/**
+ * Segundos de un tramo por columna de horas. Un tramo reclasificado por la planner (`reclassified`) ya viene repartido por la
+ * vista en minutos por columna (y puede cruzar el fin de la jornada, con `bucket` nulo): se toman esos minutos. El resto se
+ * calcula de sus instantes con la misma regla de la base (`hourComponent`).
+ */
+const componentSeconds = (s) => {
+  if (s.reclassified === true) {
+    return {
+      travel: minutesToSec(s.travelMinutes),
+      work: minutesToSec(s.workMinutes),
+      overtime: minutesToSec(s.overtimeMinutes),
+      standby: minutesToSec(s.standbyMinutes) + minutesToSec(s.offworkdayStandbyMinutes),
+    };
+  }
+  const sec = secondsOf(s);
+  const part = hourComponent(s.kind, s.bucket);
+  return {
+    travel: part === 'travel' ? sec : 0,
+    work: part === 'work' ? sec : 0,
+    overtime: part === 'overtime' ? sec : 0,
+    standby: part === 'standby' || part === 'offworkdayStandby' ? sec : 0,
+  };
+};
+
+/** Suma a una columna de la fila solo si el tramo aporta tiempo: sigue nula mientras nada la llene (no imprime ceros). */
+const addTime = (current, value) => (value > 0 ? (current ?? 0) + value : current);
+
 /** Cronología (una fila por tramo; TRABAJO consecutivo con igual actividad y torre se funde) y totales del equipo en segundos. */
 const readSegments = (segments, timeZone, t) => {
   const rows = [];
@@ -109,39 +138,37 @@ const readSegments = (segments, timeZone, t) => {
   const standby = { clientSec: 0, weatherSec: 0, otherSec: 0 };
   let workKey = null; // clave de la última fila si fue TRABAJO
   for (const s of segments) {
-    const sec = secondsOf(s);
-    const part = hourComponent(s.kind, s.bucket);
-    const wtg = text(s.turbine ?? null);
-    const start = clockIn(s.startedAt, timeZone);
-    const end = clockIn(s.endedAt, timeZone);
-    const travel = part === 'travel' ? sec : 0;
-    const work = part === 'work' ? sec : 0;
-    const overtime = part === 'overtime' ? sec : 0;
-    sums.travelSec += travel;
-    sums.workSec += work;
-    sums.overtimeSec += overtime;
-    if (part === 'standby' || part === 'offworkdayStandby') standby[standbyKey(s.standbyReason)] += sec;
+    const part = componentSeconds(s);
+    sums.travelSec += part.travel;
+    sums.workSec += part.work;
+    sums.overtimeSec += part.overtime;
+    standby[standbyKey(s.standbyReason)] += part.standby;
 
+    const end = clockIn(s.endedAt, timeZone);
     if (s.kind === 'TRABAJO') {
       const key = `${s.activity ?? ''}|${s.turbine ?? ''}`;
-      if (workKey === key) {
-        const last = rows[rows.length - 1];
+      const last = rows[rows.length - 1];
+      if (workKey === key && last) {
         last.end = end;
-        last.workSec += work;
-        last.overtimeSec += overtime;
+        last.travelSec = addTime(last.travelSec, part.travel);
+        last.workSec = addTime(last.workSec, part.work);
+        last.overtimeSec = addTime(last.overtimeSec, part.overtime);
       } else {
-        rows.push({ start, end, activity: s.activity ?? t(KIND_LABEL.TRABAJO), wtg, travelSec: null, workSec: work, overtimeSec: overtime });
+        rows.push({
+          start: clockIn(s.startedAt, timeZone), end, activity: s.activity ?? t(KIND_LABEL.TRABAJO), wtg: text(s.turbine ?? null),
+          travelSec: addTime(null, part.travel), workSec: addTime(null, part.work), overtimeSec: addTime(null, part.overtime),
+        });
       }
       workKey = key;
       continue;
     }
     workKey = null;
-    if (s.kind === 'TRASLADO') {
-      rows.push({ start, end, activity: s.activity ?? t(KIND_LABEL.TRASLADO), wtg, travelSec: part === 'travel' ? travel : null, workSec: null, overtimeSec: part === 'overtime' ? overtime : null });
-      continue;
-    }
     const reason = s.kind === 'STANDBY' && s.standbyReason ? ` - ${t(REASON_LABEL[s.standbyReason] ?? s.standbyReason)}` : '';
-    rows.push({ start, end, activity: s.activity ?? `${t(KIND_LABEL[s.kind] ?? String(s.kind ?? ''))}${reason}`, wtg, travelSec: null, workSec: null, overtimeSec: null });
+    const label = s.kind === 'TRASLADO' ? t(KIND_LABEL.TRASLADO) : `${t(KIND_LABEL[s.kind] ?? String(s.kind ?? ''))}${reason}`;
+    rows.push({
+      start: clockIn(s.startedAt, timeZone), end, activity: s.activity ?? label, wtg: text(s.turbine ?? null),
+      travelSec: addTime(null, part.travel), workSec: addTime(null, part.work), overtimeSec: addTime(null, part.overtime),
+    });
   }
   return { rows, sums, standby };
 };
@@ -157,11 +184,13 @@ const photoCaption = (photo, milestones, t) => {
   return photo.comment ? String(photo.comment) : t(T.PHOTO);
 };
 
-const progressText = (progress, t) => {
-  const num = (n) => (isNum(Number(n)) ? Number(n) : 0);
-  const [done, total, worked] = [num(progress.done), num(progress.total), num(progress.worked)];
-  const pct = total > 0 ? (done / total) * 100 : 0;
-  return t(T.SHEET_PROGRESS_VALUE, { pct: pct.toFixed(2), done, total, worked });
+const num = (n) => (isNum(Number(n)) ? Number(n) : 0);
+
+/** «% de avance»: solo con avance y un total mayor que 0 (sin total no hay porcentaje que mostrar). */
+const progressRows = (progress, t) => {
+  const [done, total] = [num(progress?.done), num(progress?.total)];
+  if (!progress || total <= 0) return [];
+  return [[T.SHEET_PROGRESS, t(T.SHEET_PROGRESS_VALUE, { pct: ((done / total) * 100).toFixed(2), done, total })]];
 };
 
 /**
@@ -205,7 +234,7 @@ export const buildDailyExport = ({ report, sheet, t = tx }) => {
     [T.SHEET_TOWERS, towers],
     [T.SHEET_CATEGORY, text(sheet?.category)],
     [T.SHEET_ACCESS, text(sheet?.accessMethod)],
-    ...(sheet?.progress ? [[T.SHEET_PROGRESS, progressText(sheet.progress, t)]] : []),
+    ...progressRows(sheet?.progress, t),
     [T.SHEET_TOOLS, text(sheet?.toolsOwnership)],
     [T.SHEET_LEADER, leader],
     [T.SHEET_SUPERVISOR, text(sheet?.supervisorName)],
@@ -214,6 +243,8 @@ export const buildDailyExport = ({ report, sheet, t = tx }) => {
   const signature = report.signature
     ? { date: dateIn(report.signature.at, timeZone), signer: text(report.signature.name), url: report.signature.url ?? null }
     : null;
+  // «Autorizaciones»: con firma, su firmante y fecha; sin ella, la fecha del reporte y el responsable del cliente (la firma queda en blanco).
+  const authorization = signature ? { date: signature.date, signer: signature.signer } : { date, signer: text(sheet?.clientContactName) };
 
   return {
     fileBase: safeFileName(`${t(T.DAILY_TITLE)} ${report.projectCode ?? sheet?.code ?? ''} ${String(report.date ?? '').slice(0, 10)} ${teamName ?? ''}`),
@@ -231,37 +262,48 @@ export const buildDailyExport = ({ report, sheet, t = tx }) => {
     standbySec,
     photos: (report.photos ?? []).map((p) => ({ url: p.url ?? null, caption: photoCaption(p, milestones, t) })),
     signature,
-    flags: { open: report.status === 'OPEN', noTotals: !report.totals },
+    authorization,
+    flags: { open: report.status === 'OPEN', incomplete: report.status === 'INCOMPLETE', noTotals: report.status === 'CLOSED' && !hasHours },
     members: crew.map((c) => ({ id: c.id ?? null, name: c.name, ...totals, totalSec: hasHours ? totals.travelSec + totals.workSec + totals.overtimeSec : null })),
   };
 };
 
 const MINUTE_KEYS = ['travelMin', 'workMin', 'overtimeMin', 'standbyClientMin', 'standbyWeatherMin', 'standbyOtherMin'];
 const zeroMinutes = () => Object.fromEntries([...MINUTE_KEYS, 'totalMin'].map((k) => [k, 0]));
+// El total de una fila es la suma de TODAS sus columnas de horas (traslado, trabajo, extra y los tres standby).
 const addMinutes = (target, source) => {
   for (const k of MINUTE_KEYS) target[k] += source[k] ?? 0;
-  target.totalMin = target.travelMin + target.workMin + target.overtimeMin;
+  target.totalMin = MINUTE_KEYS.reduce((sum, k) => sum + target[k], 0);
   return target;
 };
-const sec2min = (sec) => (isNum(sec) ? Math.round(sec / 60) : null);
+
+/** Reparte `total` (entero) entre `n` por mayor residuo: todos reciben el piso y los minutos que sobran van de uno en uno, en orden de cuadrilla. */
+const splitMinutes = (total, n) => {
+  const base = Math.floor(total / n);
+  const extra = total - base * n;
+  return Array.from({ length: n }, (_, i) => base + (i < extra ? 1 : 0));
+};
 
 /**
- * Minutos de un día. `team` son los del equipo (segundos redondeados a minuto una sola vez); `person` = team × integrantes.
- * Un día sin horas (abierto o sin totales) devuelve null: su fila muestra «—» y no suma.
+ * Minutos de un día. `person` (la celda del día) = round(segundos del equipo × integrantes / 60), que coincide al minuto con
+ * las cifras del PDF diario; `shares` reparte cada celda entre la cuadrilla del día (suman exactamente la celda).
+ * Un día sin horas (abierto, incompleto o sin totales) devuelve null: su fila muestra «—» y no suma.
  */
 const dayMinutes = (d) => {
   if (!isNum(d.totals.workSec)) return null;
-  const count = d.technicians.count;
-  const team = {
-    travelMin: sec2min(d.totals.travelSec),
-    workMin: sec2min(d.totals.workSec),
-    overtimeMin: sec2min(d.totals.overtimeSec),
-    standbyClientMin: sec2min(d.standbySec.clientSec / count),
-    standbyWeatherMin: sec2min(d.standbySec.weatherSec / count),
-    standbyOtherMin: sec2min(d.standbySec.otherSec / count),
+  const seconds = {
+    travelMin: d.grandTotals.travelSec,
+    workMin: d.grandTotals.workSec,
+    overtimeMin: d.grandTotals.overtimeSec,
+    standbyClientMin: d.standbySec.clientSec,
+    standbyWeatherMin: d.standbySec.weatherSec,
+    standbyOtherMin: d.standbySec.otherSec,
   };
-  const person = Object.fromEntries(MINUTE_KEYS.map((k) => [k, team[k] * count]));
-  return { team, person };
+  const person = Object.fromEntries(MINUTE_KEYS.map((k) => [k, Math.round(seconds[k] / 60)]));
+  const n = d.members.length;
+  const split = Object.fromEntries(MINUTE_KEYS.map((k) => [k, n > 0 ? splitMinutes(person[k], n) : []]));
+  const shares = d.members.map((_, i) => Object.fromEntries(MINUTE_KEYS.map((k) => [k, split[k][i]])));
+  return { person, shares };
 };
 
 const EMPTY_CELLS = Object.fromEntries(MINUTE_KEYS.map((k) => [k, null]));
@@ -270,8 +312,8 @@ const bySort = (a, b) => a.isoDate.localeCompare(b.isoDate) || a.team.name.local
 
 /**
  * Semana (forma de `getWeek`) + `DailyExport` de cada reporte → modelo del PDF/Excel semanal, en horas-persona (minutos enteros).
- * Cada celda del día = minutos del equipo (redondeados) × integrantes; cada integrante recibe los minutos del equipo de ese día;
- * todos los totales son sumas de esas celdas enteras. Equipos separados por id (o por nombre si falta); integrantes por id (o nombre).
+ * Cada celda del día = round(segundos del equipo × integrantes / 60); cada integrante recibe su parte de la celda (mayor residuo,
+ * en orden de cuadrilla) y todos los totales son sumas de esas celdas enteras. Equipos separados por id (o por nombre si falta); integrantes por id (o nombre).
  */
 export const buildWeeklyExport = ({ week, dailies, sheet, t = tx }) => {
   const sorted = [...dailies].sort(bySort);
@@ -290,13 +332,13 @@ export const buildWeeklyExport = ({ week, dailies, sheet, t = tx }) => {
       const minutes = dayMinutes(d);
       if (!minutes) pendingDays += 1;
       else addMinutes(totals, minutes.person);
-      for (const person of d.members) {
+      d.members.forEach((person, i) => {
         const key = person.id ?? `name:${person.name}`;
         const entry = members.get(key) ?? { name: person.name, days: [], ...zeroMinutes() };
         members.set(key, entry);
         entry.days.push(d.date);
-        if (minutes) addMinutes(entry, minutes.team);
-      }
+        if (minutes) addMinutes(entry, minutes.shares[i]);
+      });
       return { date: d.date, wtgs: d.operation.towers, technicians: d.technicians.count, ...(minutes?.person ?? EMPTY_CELLS) };
     });
     const leaders = distinct(days.map((d) => d.team.leader).filter((l) => l !== DASH));

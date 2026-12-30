@@ -167,7 +167,10 @@ describe('getDailyReport', () => {
     expect(d).toMatchObject({ id: 'r1', projectCode: 'PE-64-29', timeZone: 'America/Tijuana', totals: { ordinary: 576, total: 756 } });
     expect(d.crew).toEqual([{ id: 'c1', name: 'Luis', position: 'Técnico', role: 'PRINCIPAL', isLeader: true }]);
     expect(d.milestones[1]).toEqual({ id: 'm2', code: 'INICIO_STANDBY', at: '2026-12-16T15:00:00+00:00', standbyReason: 'CLIMA', turbine: '07' });
-    expect(d.segments).toEqual([{ seq: 1, kind: 'TRABAJO', activity: 'Trabajo 3', standbyReason: null, startedAt: 'a', endedAt: 'b', minutes: 60, bucket: null, turbine: null }]);
+    expect(d.segments).toEqual([{
+      seq: 1, kind: 'TRABAJO', activity: 'Trabajo 3', standbyReason: null, startedAt: 'a', endedAt: 'b', minutes: 60, bucket: null, turbine: null,
+      reclassified: false, travelMinutes: 0, workMinutes: 0, standbyMinutes: 0, overtimeMinutes: 0, offworkdayStandbyMinutes: 0, nonComputableMinutes: 0,
+    }]);
     expect(d.signature).toEqual({
       name: 'Luis', role: 'TECNICO_LIDER', at: '2026-12-16T22:36:00+00:00', unsyncedItems: 0, url: 'https://x/signatures/p1/r1/r1.png',
     });
@@ -202,6 +205,39 @@ describe('getDailyReport', () => {
     expect(opOf(callsOf('daily_report_segments_effective')[0], 'select')[1]).toContain('turbine_id');
     expect(d.photos[0].comment).toBe('Pala dañada');
     expect(opOf(callsOf('photos')[0], 'select')[1]).toContain('comment');
+  });
+
+  it('pide de la vista de tramos las columnas del reparto y las expone por tramo (reclasificados por la planner)', async () => {
+    setup();
+    state.responses.daily_report_segments_effective = ok([{
+      seq: 2, kind: 'TRABAJO', activity_label: 'a', standby_reason: null, started_at: 'a', ended_at: 'b', minutes: 90, bucket: null, turbine_id: null,
+      reclassified: true, travel_minutes: 0, work_minutes: 60, standby_minutes: 0, overtime_minutes: 30, offworkday_standby_minutes: 0, non_computable_minutes: 0,
+    }]);
+    const d = await repo.getDailyReport('r1');
+    const select = opOf(callsOf('daily_report_segments_effective')[0], 'select')[1];
+    ['reclassified', 'travel_minutes', 'work_minutes', 'standby_minutes', 'overtime_minutes', 'offworkday_standby_minutes', 'non_computable_minutes']
+      .forEach((column) => expect(select).toContain(column));
+    expect(d.segments[0]).toMatchObject({
+      reclassified: true, bucket: null, travelMinutes: 0, workMinutes: 60, standbyMinutes: 0, overtimeMinutes: 30, offworkdayStandbyMinutes: 0, nonComputableMinutes: 0,
+    });
+  });
+
+  it('con { photos: false } no consulta las fotos ni firma sus URLs, devuelve photos [] y sigue firmando la firma', async () => {
+    setup();
+    const d = await repo.getDailyReport('r1', { photos: false });
+    expect(callsOf('photos')).toHaveLength(0);
+    expect(state.signed).not.toHaveBeenCalledWith('field-photos', expect.anything(), expect.anything());
+    expect(state.signed).toHaveBeenCalledWith('signatures', 'p1/r1/r1.png', 3600);
+    expect(d.photos).toEqual([]);
+    expect(d.signature.url).toBe('https://x/signatures/p1/r1/r1.png');
+    expect(d.segments).toHaveLength(1);
+  });
+
+  it('sin opciones (o con photos: true) sigue trayendo y firmando las fotos', async () => {
+    setup();
+    expect((await repo.getDailyReport('r1')).photos).toHaveLength(2);
+    expect((await repo.getDailyReport('r1', { photos: true })).photos).toHaveLength(2);
+    expect(callsOf('photos')).toHaveLength(2);
   });
 
   it('sin aerogeneradores en los tramos no consulta wind_turbines; la foto sin comentario da null', async () => {

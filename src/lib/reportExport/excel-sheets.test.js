@@ -1,14 +1,14 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { act } from '@testing-library/react';
 import i18n from '@/i18n/i18n';
-import { buildDailyExport, buildWeeklyExport } from './exportModel';
+import { buildDailyExport, buildWeeklyExport, hhmmss } from './exportModel';
 import { dailySheets, weeklySheets } from './excelSheets';
 
 const TZ = 'America/Mexico_City';
 const sheet = {
   code: 'PE-0004-26', name: 'Reparación Parque Norte', clientName: 'Cliente SA', clientContactName: 'Ana Pérez',
   parkName: 'Parque Norte', serviceName: 'Reparación de palas', category: 'Pala', accessMethod: 'Cuerda',
-  toolsOwnership: 'Vindgroup', supervisorName: 'Luis Soto', timeZone: TZ, progress: { done: 0, total: 64, worked: 2 },
+  toolsOwnership: 'Vindgroup', supervisorName: 'Luis Soto', timeZone: TZ, progress: { done: 0, total: 64 },
 };
 
 const person = (id, name, isLeader = false) => ({ id, name, position: 'Técnico', role: 'AYUDANTE', isLeader });
@@ -47,6 +47,9 @@ const noBadCell = (sheets) => cells(sheets).forEach((c) => {
 const rowOf = (s, first) => s.rows.find((r) => r[0] === first);
 const rowsAfter = (s, title, count) => { const i = s.rows.findIndex((r) => r[0] === title); return s.rows.slice(i + 1, i + 1 + count); };
 const minutes = (text) => { const [h, m] = text.split(':').map(Number); return h * 60 + m; };
+const totalRow = (s) => s.rows.find((r) => r[3] === 'Total:');
+const grandRow = (s) => s.rows.find((r) => r[3] === 'Total Gral:' || r[3] === 'Grand total:');
+const members = (s, count) => rowsAfter(s, 'Nombre completo', count);
 
 describe('dailySheets', () => {
   const crew1 = [X];
@@ -65,25 +68,25 @@ describe('dailySheets', () => {
       'Hora inicio', 'Hora fin', 'Actividades realizadas', 'WTG', 'Tiempo traslado', 'Hrs. efectivas trabajadas', 'Hrs. extra',
     ]);
     const [travel, work] = rowsAfter(sheets[0], 'Hora inicio', 2);
-    expect(travel).toEqual(['08:00:00', '08:30:00', 'Traslado', 'T1', '00:30', null, null]);
-    expect(work).toEqual(['08:30:00', '12:30:00', 'Reparar', 'T1', null, '04:00', '00:00']);
-    expect(rowOf(sheets[0], 'Total')).toEqual(['Total', null, null, null, '00:30', '04:00', '00:00']);
-    expect(rowOf(sheets[0], 'Total Gral.')).toEqual(['Total Gral.', null, null, null, '00:30', '04:00', '00:00']);
-    expect(rowOf(sheets[0], 'Horas por integrante')).toBeUndefined();
+    expect(travel).toEqual(['08:00:00', '08:30:00', 'Traslado', 'T1', '00:30:00', null, null]);
+    expect(work).toEqual(['08:30:00', '12:30:00', 'Reparar', 'T1', null, '04:00:00', null]);
+    expect(totalRow(sheets[0])).toEqual(['# técnicos', 'Técnicos: Xavier Díaz', null, 'Total:', '00:30:00', '04:00:00', '00:00:00']);
+    expect(grandRow(sheets[0])).toEqual([1, null, null, 'Total Gral:', '00:30:00', '04:00:00', '00:00:00']);
+    expect(rowOf(sheets[0], 'Horas por técnico')).toBeUndefined();
     noBadCell(sheets);
   });
 
   it('con 3 integrantes: Total Gral. = Total × 3 y el bloque por integrante suma el Total Gral.', () => {
     const [s] = dailySheets(daily({ date: '2026-12-08', teamId: 'A', teamName: 'Equipo A', crew: crew3 }));
-    expect(rowOf(s, 'Total')).toEqual(['Total', null, null, null, '00:30', '04:00', '00:00']);
-    expect(rowOf(s, 'Total Gral.')).toEqual(['Total Gral.', null, null, null, '01:30', '12:00', '00:00']);
+    expect(totalRow(s)).toEqual(['# técnicos', 'Técnicos: Xavier Díaz, Yolanda Paz, Zeta Gómez', null, 'Total:', '00:30:00', '04:00:00', '00:00:00']);
+    expect(grandRow(s)).toEqual([3, null, null, 'Total Gral:', '01:30:00', '12:00:00', '00:00:00']);
     expect(rowOf(s, '# técnicos')).toEqual(['# técnicos', 3]);
-    expect(rowOf(s, 'Horas por integrante')).toEqual(['Horas por integrante']);
+    expect(rowOf(s, 'Horas por técnico')).toEqual(['Horas por técnico']);
     expect(rowOf(s, 'Nombre completo')).toEqual(['Nombre completo', 'Traslados', 'Trabajo efectivo', 'Tiempo extra', 'Total']);
     const members = rowsAfter(s, 'Nombre completo', 3);
     expect(members.map((r) => r[0])).toEqual(['Xavier Díaz', 'Yolanda Paz', 'Zeta Gómez']);
-    members.forEach((r) => expect(r.slice(1)).toEqual(['00:30', '04:00', '00:00', '04:30']));
-    const grand = rowOf(s, 'Total Gral.');
+    members.forEach((r) => expect(r.slice(1)).toEqual(['00:30:00', '04:00:00', '00:00:00', '04:30:00']));
+    const grand = grandRow(s);
     [4, 5].forEach((col) => expect(members.reduce((sum, r) => sum + minutes(r[col - 3]), 0)).toBe(minutes(grand[col])));
   });
 
@@ -91,11 +94,47 @@ describe('dailySheets', () => {
     const sheets = dailySheets(daily({ date: '2026-12-08', teamId: 'A', teamName: 'Equipo A', crew: crew3, status: 'OPEN', totals: null }));
     const [s] = sheets;
     expect(rowOf(s, 'Reporte abierto')).toEqual(['Reporte abierto']);
-    expect(rowOf(s, 'Sin totales')).toEqual(['Sin totales']);
-    expect(rowOf(s, 'Total')).toEqual(['Total', null, null, null, '—', '—', '—']);
-    expect(rowOf(s, 'Total Gral.')).toEqual(['Total Gral.', null, null, null, '—', '—', '—']);
+    expect(rowOf(s, 'Sin totales')).toBeUndefined();
+    expect(totalRow(s).slice(3)).toEqual(['Total:', '—', '—', '—']);
+    expect(grandRow(s).slice(3)).toEqual(['Total Gral:', '—', '—', '—']);
     expect(rowsAfter(s, 'Nombre completo', 1)[0].slice(1)).toEqual(['—', '—', '—', '—']);
     noBadCell(sheets);
+  });
+
+  it('reporte incompleto: marca «Reporte incompleto» y no «Reporte abierto»; cerrado sin totales: «Sin totales»', () => {
+    const [inc] = dailySheets(daily({ date: '2026-12-08', teamId: 'A', teamName: 'Equipo A', crew: crew3, status: 'INCOMPLETE', totals: null }));
+    expect(rowOf(inc, 'Reporte incompleto')).toEqual(['Reporte incompleto']);
+    expect(rowOf(inc, 'Reporte abierto')).toBeUndefined();
+    expect(totalRow(inc).slice(3)).toEqual(['Total:', '—', '—', '—']);
+    const [none] = dailySheets(daily({ date: '2026-12-08', teamId: 'A', teamName: 'Equipo A', crew: crew3, totals: null }));
+    expect(rowOf(none, 'Sin totales')).toEqual(['Sin totales']);
+  });
+
+  it('día cruzado: imprime las mismas HH:MM:SS que el PDF diario y el semanal da esas cifras al minuto', () => {
+    const at = (hms) => `2026-12-23T${hms}-06:00`;
+    const sample = {
+      ...dayReport({ date: '2026-12-23', teamId: 'A', teamName: 'Equipo A', crew: crew3, totals: { travel: 44, work: 551, overtime: 55 } }),
+      segments: [
+        seg(1, 'TRASLADO', at('08:18:39'), at('08:23:25')),
+        seg(2, 'TRASLADO', at('08:23:25'), at('08:43:17'), { turbine: '206' }),
+        seg(3, 'TRABAJO', at('08:43:17'), at('17:54:39'), { activity: 'Reparación', turbine: '206' }),
+        seg(4, 'TRABAJO', at('17:54:39'), at('18:49:25'), { activity: 'Reparación', turbine: '206', bucket: 'HORAS_EXTRAS' }),
+        seg(5, 'TRASLADO', at('18:49:25'), at('19:04:35')),
+        seg(6, 'TRASLADO', at('19:04:35'), at('19:08:29')),
+      ],
+    };
+    const model = buildDailyExport({ report: sample, sheet });
+    const [s] = dailySheets(model);
+    expect(hhmmss(model.grandTotals.travelSec)).toBe('02:11:06');
+    expect(grandRow(s)).toEqual([3, null, null, 'Total Gral:', '02:11:06', '27:34:06', '02:44:18']);
+    // Pie del dueño: dos renglones con las mismas celdas que el PDF diario
+    expect(totalRow(s)).toEqual(['# técnicos', 'Técnicos: Xavier Díaz, Yolanda Paz, Zeta Gómez', null, 'Total:', '00:43:42', '09:11:22', '00:54:46']);
+    members(s, 3).forEach((r) => expect(r.slice(1, 4)).toEqual(['00:43:42', '09:11:22', '00:54:46']));
+    const [row] = buildWeeklyExport({ week, dailies: [model], sheet }).teams[0].rows;
+    expect([row.travelMin, row.workMin, row.overtimeMin]).toEqual([131, 1654, 164]);
+    [[row.travelMin, model.grandTotals.travelSec], [row.workMin, model.grandTotals.workSec], [row.overtimeMin, model.grandTotals.overtimeSec]]
+      .forEach(([min, sec]) => expect(min).toBe(Math.round(sec / 60)));
+    expect(rowsAfter(weekly([model])[0], 'Fecha', 1)[0].slice(3, 6)).toEqual(['02:11', '27:34', '02:44']);
   });
 
   it('el nombre de la hoja es válido aunque el equipo tenga caracteres prohibidos o sea larguísimo', () => {
@@ -110,8 +149,9 @@ describe('dailySheets', () => {
       const [s] = dailySheets(daily({ date: '2026-12-08', teamId: 'A', teamName: 'Equipo A', crew: crew3 }));
       expect(s.rows[0]).toEqual(['OPERATIONS LOG']);
       expect(rowOf(s, 'Start time')).toBeDefined();
-      expect(rowOf(s, 'Grand total')).toBeDefined();
-      expect(rowOf(s, 'Hours per member')).toBeDefined();
+      expect(grandRow(s)).toBeDefined();
+      expect(totalRow(s)[1]).toBe('Technicians: Xavier Díaz, Yolanda Paz, Zeta Gómez');
+      expect(rowOf(s, 'Hours per technician')).toBeDefined();
       expect(rowOf(s, 'Full name')).toEqual(['Full name', 'Travel', 'Effective work', 'Overtime', 'Total']);
       noBadCell([s]);
     } finally {
@@ -143,7 +183,7 @@ describe('weeklySheets', () => {
     expect(rowsAfter(s, 'Fecha', 1)[0]).toEqual(['07/12/2026', 'T1', 2, '01:00', '08:00', '00:00', '00:00', '00:00']);
     const totals = rowOf(s, 'Totales semanales');
     expect(totals).toEqual(['Totales semanales', null, null, '05:00', '40:00', '00:00', '00:00', '00:00']);
-    expect(rowOf(s, 'Horas por integrante')).toEqual(['Horas por integrante']);
+    expect(rowOf(s, 'Horas por técnico')).toEqual(['Horas por técnico']);
     const header = rowOf(s, 'Nombre completo');
     expect(header).toEqual(['Nombre completo', 'Días que estuvo', ...HEAD.slice(3), 'Total']);
     const members = rowsAfter(s, 'Nombre completo', 3);
@@ -160,10 +200,10 @@ describe('weeklySheets', () => {
     noBadCell(sheets);
   });
 
-  it('con un solo integrante no hay bloque «Horas por integrante»', () => {
+  it('con un solo integrante no hay bloque «Horas por técnico»', () => {
     const sheets = weekly([daily({ date: '2026-12-07', teamId: 'A', teamName: 'Equipo A', crew: [X] })]);
     expect(sheets).toHaveLength(1);
-    expect(rowOf(sheets[0], 'Horas por integrante')).toBeUndefined();
+    expect(rowOf(sheets[0], 'Horas por técnico')).toBeUndefined();
     expect(rowOf(sheets[0], 'Nombre completo')).toBeUndefined();
   });
 
@@ -178,7 +218,7 @@ describe('weeklySheets', () => {
     const day8 = all.rows.find((r) => r[0] === '08/12/2026');
     expect(day8).toEqual(['08/12/2026', 'T1', 3, '01:30', '12:00', '00:00', '00:00', '00:00']);
     expect(rowOf(all, 'Totales semanales')).toEqual(['Totales semanales', null, null, '05:30', '44:00', '00:00', '00:00', '00:00']);
-    expect(rowOf(teamB, 'Horas por integrante')).toBeUndefined();
+    expect(rowOf(teamB, 'Horas por técnico')).toBeUndefined();
     noBadCell(sheets);
   });
 
@@ -190,6 +230,8 @@ describe('weeklySheets', () => {
     expect(rowOf(s, 'Fecha')).toEqual([...HEAD, 'Standby otros']);
     expect(rowOf(s, 'Totales semanales')).toEqual(['Totales semanales', null, null, '01:00', '08:00', '00:00', '00:00', '00:00', '02:00']);
     expect(rowOf(s, 'Nombre completo')).toEqual(['Nombre completo', 'Días que estuvo', ...HEAD.slice(3), 'Standby otros', 'Total']);
+    // El total del técnico suma todas las columnas de su fila: 00:30 + 04:00 + 01:00 de standby otros
+    rowsAfter(s, 'Nombre completo', 2).forEach((r) => expect(r.slice(2)).toEqual(['00:30', '04:00', '00:00', '00:00', '00:00', '01:00', '05:30']));
     noBadCell(withOther);
   });
 
@@ -208,10 +250,18 @@ describe('weeklySheets', () => {
     const [s] = sheets;
     expect(s.rows.find((r) => r[0] === '11/12/2026')).toEqual(['11/12/2026', 'T1', 2, '—', '—', '—', '—', '—']);
     const i = s.rows.findIndex((r) => r[0] === 'Totales semanales');
-    expect(s.rows[i + 1]).toEqual(['1 día(s) sin totales (reporte abierto)']);
+    expect(s.rows[i + 1]).toEqual(['1 día sin totales']);
     expect(rowOf(s, 'Totales semanales').slice(3, 5)).toEqual(['01:00', '08:00']);
     expect(rowOf(s, 'Nombre completo')).toBeDefined();
     noBadCell(sheets);
+  });
+
+  it('varios días pendientes (abiertos, incompletos o sin totales) usan «{{n}} día(s) sin totales»', () => {
+    const open = daily({ date: '2026-12-10', teamId: 'A', teamName: 'Equipo A', crew: [X, Z], status: 'OPEN', totals: null });
+    const incomplete = daily({ date: '2026-12-11', teamId: 'A', teamName: 'Equipo A', crew: [X, Z], status: 'INCOMPLETE', totals: null });
+    const [s] = weekly([open, incomplete]);
+    expect(s.rows.some((r) => r[0] === '2 día(s) sin totales')).toBe(true);
+    expect(JSON.stringify(s.rows)).not.toContain('reporte abierto');
   });
 
   it('sin días pendientes no hay nota; sin reportes sale una hoja «Concentrado» con la ficha', () => {
@@ -225,6 +275,16 @@ describe('weeklySheets', () => {
     const unsigned = weeklySheets(buildWeeklyExport({ week: { ...week, status: { signed: false } }, dailies: relevo, sheet }));
     expect(rowOf(unsigned[0], 'Sin firma del cliente')).toEqual(['Sin firma del cliente']);
     expect(rowOf(weekly(relevo)[0], 'Sin firma del cliente')).toBeUndefined();
+    expect(rowOf(unsigned[0], 'Firma del cliente')).toBeUndefined();
+  });
+
+  it('semana firmada muestra «Firma del cliente» con firmante y fecha, después de las filas del proyecto, en cada hoja', () => {
+    const b = daily({ date: '2026-12-08', teamId: 'B', teamName: 'Equipo B', crew: [person('w', 'Wendy Ortiz', true)] });
+    const sheets = weekly([...relevo, b]);
+    sheets.forEach((s) => {
+      expect(rowOf(s, 'Firma del cliente')).toEqual(['Firma del cliente', 'Cliente Firmante · 14/12/2026']);
+      expect(s.rows.findIndex((r) => r[0] === 'Firma del cliente')).toBeGreaterThan(s.rows.findIndex((r) => r[0] === 'Jefe de equipo'));
+    });
   });
 
   it('en inglés los encabezados y la nota salen traducidos', async () => {
@@ -235,7 +295,8 @@ describe('weeklySheets', () => {
     expect(rowOf(s, 'Date')).toEqual(['Date', 'WTGs', 'Technicians', 'Travel', 'Effective work', 'Overtime', 'Standby by client', 'Standby by weather']);
     expect(rowOf(s, 'Full name')).toEqual(['Full name', 'Days present', 'Travel', 'Effective work', 'Overtime', 'Standby by client', 'Standby by weather', 'Total']);
     expect(rowOf(s, 'Weekly totals')).toBeDefined();
-    expect(s.rows.some((r) => r[0] === '1 day(s) without totals (open report)')).toBe(true);
+    expect(s.rows.some((r) => r[0] === '1 day without totals')).toBe(true);
+    expect(rowOf(s, 'Client signature')).toEqual(['Client signature', 'Cliente Firmante · 14/12/2026']);
     noBadCell(sheets);
   });
 });

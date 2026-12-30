@@ -3,7 +3,7 @@ import { act } from '@testing-library/react';
 import { jsPDF } from 'jspdf';
 import i18n from '@/i18n/i18n';
 import { buildDailyExport, buildWeeklyExport } from './exportModel';
-import { pdfSafe, loadAssets, savePdf } from './pdfKit';
+import { pdfSafe, loadAssets, savePdf, fetchImage, createDoc, startCursor, drawBanner, pageBox, LOGO_URL } from './pdfKit';
 import { dailyPdf } from './pdfDaily';
 import { weeklyPdf } from './pdfWeekly';
 
@@ -15,7 +15,7 @@ const TINY_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAf
 const sheet = {
   code: 'PE-0004-26', name: 'Reparación Parque Norte', clientName: 'Cliente SA', clientContactName: 'Ana Pérez',
   parkName: 'Parque Norte', serviceName: 'Reparación de palas', category: 'Pala', accessMethod: 'Cuerda',
-  toolsOwnership: 'Vindgroup', supervisorName: 'Luis Soto', timeZone: TZ, progress: { done: 0, total: 64, worked: 2 },
+  toolsOwnership: 'Vindgroup', supervisorName: 'Luis Soto', timeZone: TZ, progress: { done: 0, total: 64 },
 };
 const seg = (seq, kind, from, to, extra = {}) => ({
   seq, kind, activity: null, standbyReason: null, startedAt: at(from), endedAt: at(to), minutes: 0, bucket: 'ORDINARIA', turbine: null, ...extra,
@@ -35,6 +35,7 @@ const sampleReport = (over = {}) => ({
     seg(3, 'TRABAJO', '08:43:17', '17:54:39', { activity: 'Reparación de borde de ataque', turbine: '206' }),
     seg(4, 'TRABAJO', '17:54:39', '18:49:25', { activity: 'Reparación de borde de ataque', turbine: '206', bucket: 'HORAS_EXTRAS' }),
     seg(5, 'TRASLADO', '18:49:25', '19:04:35'),
+    seg(6, 'TRASLADO', '19:04:35', '19:08:29'),
   ],
   photos: [
     { id: 'p1', url: 'https://x/p1.jpg', milestone: 'LLEGADA_TORRE', at: at('08:43:17') },
@@ -57,6 +58,11 @@ describe('pdfSafe', () => {
     expect(pdfSafe(null)).toBe('');
     expect(pdfSafe(Number.NaN)).toBe('—');
   });
+
+  it('un acento escrito con marca combinante (NFD) conserva la letra acentuada', () => {
+    expect(pdfSafe('José Muñoz')).toBe('José Muñoz');
+    expect(pdfSafe('José')).toBe('Jos\xe9');
+  });
 });
 
 describe('PDF del reporte diario', () => {
@@ -65,7 +71,7 @@ describe('PDF del reporte diario', () => {
     const out = text(doc);
     ['Reporte diario', 'BITÁCORA OPERATIVA | 23/12/2026', 'JORNADA POR CONCEPTO', 'DATOS DE OPERACIÓN', 'Documento operativo de Vindgroup',
       'CRONOLOGÍA Y TRAZABILIDAD', 'EVIDENCIAS FOTOGRÁFICAS', 'AUTORIZACIONES', '27:34:06', 'Carlos Ruiz', 'Beto Lima', 'Dora Vela',
-      'Total Gral.', 'Marta Gil', 'RESPONSABLE DE FIRMA', 'Operación en parque eólico', 'Torres: 206'].forEach((s) => expect(out, s).toContain(s));
+      'Total Gral:', 'Marta Gil', 'RESPONSABLE DE FIRMA', 'Operación en parque eólico', 'Torres: 206'].forEach((s) => expect(out, s).toContain(s));
     expect(out).not.toMatch(/NaN|undefined/);
   });
 
@@ -104,10 +110,83 @@ describe('PDF del reporte diario', () => {
     const model = daily({ status: 'OPEN', totals: null, signature: null });
     const out = text(dailyPdf(model, assetsWith(null), { compress: false }));
     expect(out).toContain('Reporte abierto');
-    expect(out).toContain('Sin totales');
+    expect(out).not.toContain('Sin totales');
     expect(out).toContain('\u0097'); // «—» en WinAnsi
     expect(out).not.toMatch(/NaN|undefined/);
     expect(out).not.toContain('27:34:06');
+  });
+
+  it('un reporte incompleto dice «Reporte incompleto» (no «abierto») y uno cerrado sin totales, «Sin totales»', () => {
+    const incomplete = text(dailyPdf(daily({ status: 'INCOMPLETE', totals: null }), assetsWith(null), { compress: false }));
+    expect(incomplete).toContain('Reporte incompleto');
+    expect(incomplete).not.toContain('Reporte abierto');
+    expect(incomplete).not.toContain('27:34:06');
+    const none = text(dailyPdf(daily({ totals: null }), assetsWith(null), { compress: false }));
+    expect(none).toContain('Sin totales');
+    expect(none).not.toContain('Reporte incompleto');
+  });
+
+  it('sin firma, AUTORIZACIONES muestra la fecha del reporte y el responsable del cliente; con firma, su firmante', () => {
+    const unsigned = daily({ signature: null });
+    expect(unsigned.authorization).toEqual({ date: '23/12/2026', signer: 'Ana Pérez' });
+    const count = (out, s) => out.split(s).length - 1;
+    const withSig = text(dailyPdf(daily(), assetsWith(null), { compress: false }));
+    const without = text(dailyPdf(unsigned, assetsWith(null), { compress: false }));
+    expect(count(without, 'Ana P\xe9rez')).toBe(count(withSig, 'Ana P\xe9rez') + 1);
+    expect(withSig).toContain('Marta Gil');
+    expect(without).not.toContain('Marta Gil');
+    const noContact = buildDailyExport({ report: sampleReport({ signature: null }), sheet: { ...sheet, clientContactName: null } });
+    expect(noContact.authorization).toEqual({ date: '23/12/2026', signer: '—' });
+  });
+
+  it('el pie de la cronología tiene dos renglones alineados con sus columnas (formato del dueño)', () => {
+    // Texto de cada celda de la tabla de la cronología, en orden de escritura
+    const cells = [];
+    const hook = ['initialized', function spy() {
+      const original = this.text.bind(this);
+      this.text = (value, ...rest) => {
+        cells.push(String(value));
+        return original(value, ...rest);
+      };
+    }];
+    jsPDF.API.events.push(hook);
+    try {
+      dailyPdf(daily(), assetsWith(null), { compress: false });
+    } finally {
+      jsPDF.API.events.splice(jsPDF.API.events.indexOf(hook), 1);
+    }
+    const i = cells.indexOf('# técnicos');
+    expect(i).toBeGreaterThan(-1);
+    expect(cells.slice(i, i + 6)).toEqual(['# técnicos', 'Técnicos: Carlos Ruiz, Beto Lima, Dora Vela', 'Total:', '00:43:42', '09:11:22', '00:54:46']);
+    const j = cells.indexOf('Total Gral:');
+    // número de técnicos, celda combinada vacía (Hora fin + Actividades), «Total Gral:» bajo WTG y las tres cifras
+    expect(cells.slice(j - 2, j + 4)).toEqual(['3', '', 'Total Gral:', '02:11:06', '27:34:06', '02:44:18']);
+    expect(cells.filter((c) => c === 'Total Gral:')).toHaveLength(1);
+  });
+
+  it('sin horas, los seis valores del pie imprimen «—»', () => {
+    const out = text(dailyPdf(daily({ status: 'OPEN', totals: null }), assetsWith(null), { compress: false }));
+    expect(out).toContain('Total Gral:');
+    expect(out).not.toContain('Total Gral.');
+  });
+
+  it('el logo es el isotipo nuevo y, si no carga, queda la palabra VINDGROUP', async () => {
+    expect(LOGO_URL).toBe('/icons/vindgroup-pdf-logo.png');
+    const out = text(dailyPdf(daily(), { ...assetsWith(null), logo: TINY_PNG }, { compress: false }));
+    expect(out).toContain('/Subtype /Image');
+    expect(out).toContain('VINDGROUP');
+    const none = text(dailyPdf(daily(), assetsWith(null), { compress: false }));
+    expect(none).toContain('VINDGROUP');
+    expect(none).not.toContain('/Subtype /Image');
+  });
+
+  it('una columna de la cronología que no aplica queda vacía, no «00:00:00»', () => {
+    const out = text(dailyPdf(daily({ segments: [
+      seg(1, 'TRASLADO', '08:00:00', '08:30:00'),
+      seg(2, 'TRABAJO', '08:30:00', '12:30:00', { activity: 'Reparar', turbine: '1' }),
+    ] }), assetsWith(null), { compress: false }));
+    // Solo «Jornada por concepto» y los dos renglones de totales imprimen 00:00:00 (extra); la cronología no
+    expect(out.split('(00:00:00)').length - 1).toBe(3);
   });
 
   it('sin assets y con texto problemático no falla', () => {
@@ -154,7 +233,9 @@ describe('PDF del reporte semanal', () => {
     const doc = weeklyPdf(weekly(), { logo: null, photos: new Map(), signature: null, signatures: new Map() }, { compress: false });
     const out = text(doc);
     ['VINDGROUP · CONTROL OPERATIVO', 'Reporte semanal · 07/12/2026', 'Consolidado semanal y detalle de jornadas', 'Totales semanales',
-      'Sin firma del cliente', 'Totales horas-persona', 'Xavier Díaz', 'Zeta Gómez', 'Reparación Parque Norte', 'HORAS POR TÉCNICO', '16:00'].forEach((s) => expect(out, s).toContain(s));
+      'Sin firma del cliente', 'Totales horas-persona', 'Xavier Díaz', 'Zeta Gómez', 'Reparación Parque Norte', 'HORAS POR TÉCNICO',
+      'NOMBRE COMPLETO', 'D\xcdAS QUE ESTUVO', '16:00'].forEach((s) => expect(out, s).toContain(s));
+    expect(out).not.toContain('D\xcdAS EN LA SEMANA');
     expect(out).not.toMatch(/NaN|undefined/);
   });
 
@@ -175,8 +256,32 @@ describe('PDF del reporte semanal', () => {
     expect(out).not.toContain('EVIDENCIAS FOTOGRÁFICAS');
     expect(out).not.toContain('/Subtype /Image');
     expect(out).not.toContain('Foto no disponible');
-    expect(doc.getNumberOfPages()).toBeGreaterThanOrEqual(1 + withPhotos.dailies.length);
     expect(out).toContain('CRONOLOGÍA Y TRAZABILIDAD');
+  });
+
+  it('cada jornada va compacta: solo conceptos, operación, cronología y autorizaciones, y los días comparten página si caben', () => {
+    const model = weekly({ days: ['2026-12-07', '2026-12-08', '2026-12-09'] });
+    const doc = weeklyPdf(model, null, { compress: false });
+    const out = text(doc);
+    const count = (s) => out.split(s).length - 1;
+    expect(count('JORNADA POR CONCEPTO')).toBe(3);
+    expect(count('DATOS DE OPERACIÓN')).toBe(3);
+    expect(count('CRONOLOGÍA Y TRAZABILIDAD')).toBe(3);
+    expect(count('AUTORIZACIONES')).toBe(3);
+    ['FICHA DEL PROYECTO', 'Documento operativo de Vindgroup', 'BITÁCORA OPERATIVA', 'EVIDENCIAS FOTOGRÁFICAS'].forEach((s) => expect(out, s).not.toContain(s));
+    expect(out).toContain('07/12/2026 · Equipo A');
+    expect(out).toContain('09/12/2026 · Equipo A');
+    // 1 página horizontal + al menos 1 vertical, y menos páginas que una por día más el consolidado
+    expect(doc.getNumberOfPages()).toBeGreaterThanOrEqual(2);
+    expect(doc.getNumberOfPages()).toBeLessThan(1 + model.dailies.length);
+  });
+
+  it('el encabezado compacto de un día abierto o incompleto lleva su marca', () => {
+    const open = buildDailyExport({ report: weekDay('2026-12-09', { status: 'OPEN', totals: null }), sheet });
+    const incomplete = buildDailyExport({ report: weekDay('2026-12-10', { status: 'INCOMPLETE', totals: null }), sheet });
+    const out = text(weeklyPdf(weekly({ days: [], extra: [open, incomplete] }), null, { compress: false }));
+    expect(out).toContain('Reporte abierto');
+    expect(out).toContain('Reporte incompleto');
   });
 
   it('la primera página es carta horizontal y las de los diarios, verticales', () => {
@@ -187,12 +292,38 @@ describe('PDF del reporte semanal', () => {
     expect(doc.internal.pageSize.getWidth()).toBeLessThan(doc.internal.pageSize.getHeight());
   });
 
-  it('un día abierto imprime «—» y la nota de días sin totales', () => {
+  it('un día abierto imprime «—» y la nota «1 día sin totales»; varios, «n día(s) sin totales»', () => {
     const open = buildDailyExport({ report: weekDay('2026-12-09', { status: 'OPEN', totals: null }), sheet });
     const out = text(weeklyPdf(weekly({ extra: [open] }), null, { compress: false }));
-    expect(out).toContain('1 día\\(s\\) sin totales \\(reporte abierto\\)');
+    expect(out).toContain('(1 d\xeda sin totales)');
+    expect(out).not.toContain('reporte abierto');
     expect(out).toContain('Reporte abierto');
     expect(out).not.toMatch(/NaN|undefined/);
+    const incomplete = buildDailyExport({ report: weekDay('2026-12-10', { status: 'INCOMPLETE', totals: null }), sheet });
+    const two = text(weeklyPdf(weekly({ extra: [open, incomplete] }), null, { compress: false }));
+    expect(two).toContain('2 d\xeda\\(s\\) sin totales');
+    expect(two).toContain('Reporte incompleto');
+  });
+
+  it('con 2+ equipos el concentrado del proyecto trae una fila por fecha (suma de los equipos)', () => {
+    const other = buildDailyExport({ report: weekDay('2026-12-08', { teamId: 't-b', teamName: 'Equipo B', crew: [person('w', 'Wendy Ortiz', true)], technicianCount: 1 }), sheet });
+    const dates = [];
+    const hook = ['initialized', function spy() {
+      const original = this.text.bind(this);
+      this.text = (value, ...rest) => {
+        if (this.internal.pageSize.getWidth() > this.internal.pageSize.getHeight()) dates.push(String(value));
+        return original(value, ...rest);
+      };
+    }];
+    jsPDF.API.events.push(hook);
+    try {
+      weeklyPdf(weekly({ extra: [other] }), null, { compress: false });
+    } finally {
+      jsPDF.API.events.splice(jsPDF.API.events.indexOf(hook), 1);
+    }
+    // 08/12: fila del concentrado del proyecto + equipo A + equipo B (en la primera página)
+    expect(dates.filter((v) => v === '08/12/2026')).toHaveLength(3);
+    expect(dates.filter((v) => v === '07/12/2026')).toHaveLength(2);
   });
 
   it('con dos equipos antepone el concentrado del proyecto', () => {
@@ -255,6 +386,35 @@ describe('nada se dibuja fuera de la página ni encima del pie', () => {
   });
 });
 
+describe('encabezado del documento', () => {
+  it('las líneas de la izquierda (título, proyecto de 120 caracteres) se envuelven al ancho que deja el logo', () => {
+    const calls = [];
+    const hook = ['initialized', function spy() {
+      const original = this.text.bind(this);
+      this.text = (value, x, y, opts, ...rest) => {
+        const align = opts?.align ?? 'left';
+        calls.push({ value: String(value), align, from: x, to: x + this.getTextWidth(String(value)) });
+        return original(value, x, y, opts, ...rest);
+      };
+    }];
+    jsPDF.API.events.push(hook);
+    try {
+      const doc = createDoc({});
+      const c = startCursor(doc);
+      const long = `Parque ${'Eólico del Norte '.repeat(7)}`.slice(0, 120);
+      drawBanner(c, { left: [{ text: 'BITÁCORA', size: 9, bold: true }, { text: 'Reporte diario', size: 20, bold: true }, { text: long, size: 11 }], logo: TINY_PNG });
+      const box = pageBox(doc);
+      const logoLeft = box.right - 38;
+      const left = calls.filter((k) => k.align === 'left');
+      expect(left.length).toBeGreaterThan(3); // la línea larga se partió
+      left.forEach((k) => expect(k.to, k.value).toBeLessThanOrEqual(logoLeft));
+      expect(left.map((k) => k.value).join(' ').replace(/\s+/g, ' ')).toContain('Parque');
+    } finally {
+      jsPDF.API.events.splice(jsPDF.API.events.indexOf(hook), 1);
+    }
+  });
+});
+
 describe('loadAssets y savePdf', () => {
   afterEach(() => { vi.unstubAllGlobals(); });
 
@@ -280,6 +440,44 @@ describe('loadAssets y savePdf', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, blob: async () => new Blob([]) }));
     const assets = await loadAssets(daily());
     expect([...assets.photos.values()]).toEqual([null, null]);
+  });
+
+  it('fetchImage: si la petición se cuelga, a los 15 s se aborta y la imagen es null', async () => {
+    vi.useFakeTimers();
+    try {
+      let signal = null;
+      vi.stubGlobal('fetch', vi.fn((url, options) => new Promise((_, reject) => {
+        signal = options?.signal ?? null;
+        signal?.addEventListener('abort', () => reject(new Error('abortado')));
+      })));
+      const result = fetchImage('https://x/colgada.jpg');
+      let settled = false;
+      result.then(() => { settled = true; });
+      await vi.advanceTimersByTimeAsync(14_000);
+      expect(settled).toBe(false);
+      expect(signal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1_100);
+      await expect(result).resolves.toBeNull();
+      expect(signal).not.toBeNull();
+      expect(signal.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('fetchImage: aunque la petición ignore la señal de aborto, a los 15 s devuelve null; loadAssets no se queda colgado', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})));
+      const assets = loadAssets(daily());
+      await vi.advanceTimersByTimeAsync(15_100);
+      const done = await assets;
+      expect(done.logo).toBeNull();
+      expect([...done.photos.values()]).toEqual([null, null]);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('savePdf guarda con la extensión .pdf', () => {
