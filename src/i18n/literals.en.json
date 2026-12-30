@@ -2052,5 +2052,9 @@
   "Volver a las semanas": "Back to weeks",
   "Firmada por {{nombre}} el {{fecha}}": "Signed by {{nombre}} on {{fecha}}",
   "Notas por equipo": "Notes by team",
+  "Nota de {{equipo}} guardada": "Note for {{equipo}} saved",
+  "No se guardó la nota de {{equipo}}: {{error}}": "The note for {{equipo}} was not saved: {{error}}",
+  "Semana reabierta: vuelve a firma del cliente": "Week reopened: it goes back to client signature",
+  "No se reabrió la semana: {{error}}": "The week was not reopened: {{error}}",
   "Estado, faltantes, horas y nota por equipo de una semana del proyecto.": "Status, gaps, hours and note per team for one week of the project."
 }

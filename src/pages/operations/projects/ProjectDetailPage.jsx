@@ -208,7 +208,7 @@ const StaffProjectDetail = ({ id, tab, reportId, weekStart }) => {
           {active === 'danos' ? <ProjectDamagesTab project={project} readOnly={realRoleKey !== 'coord_palas'} /> : null}
           {active === 'diarios' ? <ProjectDailyReportsTab project={project} reportId={reportId} /> : null}
           {active === 'semanal' ? <ProjectWeeklyTab project={project} weekStart={weekStart} /> : null}
-          {!['info', 'danos', 'diarios', 'semanal'].includes(active) ?<ProjectPendingTab tab={active} /> : null}
+          {!['info', 'danos', 'diarios', 'semanal'].includes(active) ? <ProjectPendingTab tab={active} /> : null}
         </DetailTemplate>
       ) : null}
     </PageState>

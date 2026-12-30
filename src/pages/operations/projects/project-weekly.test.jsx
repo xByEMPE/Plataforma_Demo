@@ -167,7 +167,44 @@ describe('pestaña Reporte semanal (detalle)', () => {
     fireEvent.change(await screen.findByRole('textbox', { name: 'Nota de Cuadrilla A' }), { target: { value: 'Tarde' } });
     fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
     await waitFor(() => expect(mocks.weekly.getWeek).toHaveBeenCalledTimes(2));
-    expect(await screen.findByRole('alert')).toHaveTextContent('La semana ya terminó');
+    const alerts = await screen.findAllByRole('alert');
+    expect(alerts.map((a) => a.textContent).join('|')).toContain('La semana ya terminó');
+  });
+
+  it('nota rechazada y la relectura trae una semana terminada: el aviso de la página queda y no hay textarea', async () => {
+    asPlanner();
+    mocks.weekly.getWeek.mockResolvedValueOnce(detail()).mockResolvedValue(detail({ state: 'FALTAN_DIARIOS' }));
+    mocks.weekly.saveTeamNote.mockRejectedValue(new Error('La semana ya terminó'));
+    renderTab({ weekStart: '2026-12-21' });
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Nota de Cuadrilla A' }), { target: { value: 'Tarde' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+    await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull());
+    expect(screen.getByRole('alert')).toHaveTextContent('No se guardó la nota de Cuadrilla A: La semana ya terminó');
+  });
+
+  it('nota guardada con writtenAt distinto: el estado de la página dice «Nota de … guardada»', async () => {
+    asPlanner();
+    mocks.weekly.getWeek
+      .mockResolvedValueOnce(detail())
+      .mockResolvedValue(detail({ notes: [{ teamId: 't1', teamName: 'Cuadrilla A', note: 'Viento', stopsWork: false, writtenAt: '2026-12-30T12:00:00Z', writtenBy: null }] }));
+    renderTab({ weekStart: '2026-12-21' });
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Nota de Cuadrilla A' }), { target: { value: 'Viento' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+    expect(await screen.findByText('Nota de Cuadrilla A guardada')).toBeInTheDocument();
+    expect(screen.getByText('Nota de Cuadrilla A guardada')).toHaveAttribute('role', 'status');
+  });
+
+  it('el aviso desaparece al pasar a otra semana', async () => {
+    asPlanner();
+    mocks.weekly.saveTeamNote.mockRejectedValue(new Error('boom'));
+    const view = (ws) => <MemoryRouter><ProjectWeeklyTab project={project()} weekStart={ws} /></MemoryRouter>;
+    const { rerender } = render(view('2026-12-21'));
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Nota de Cuadrilla A' }), { target: { value: 'x' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+    await screen.findAllByRole('alert');
+    rerender(view('2026-12-14'));
+    await screen.findByRole('heading', { level: 2, name: /Semana 51|Semana 52/ });
+    expect(screen.queryByText(/No se guardó la nota/)).toBeNull();
   });
 
   it('tras guardar, la tarjeta se vuelve a montar con la nota leída de nuevo', async () => {
@@ -234,6 +271,18 @@ describe('pestaña Reporte semanal (detalle)', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Reabrir semana' }));
     await waitFor(() => expect(mocks.weekly.getWeek).toHaveBeenCalledTimes(2));
     expect(await within(await screen.findByRole('alertdialog')).findByRole('alert')).toHaveTextContent('No se pudo reabrir: sin permiso');
+  });
+
+  it('reabrir rechazado y la relectura ya no es FIRMADA: el aviso de la página queda y el botón desaparece', async () => {
+    asPlanner();
+    mocks.weekly.getWeek.mockResolvedValueOnce(detail({ state: 'FIRMADA', status: signed })).mockResolvedValue(detail({ state: 'LISTA' }));
+    mocks.weekly.reopenWeek.mockRejectedValue(new Error('ya estaba reabierta'));
+    renderTab({ weekStart: '2026-12-21' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Reabrir semana' }));
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Reabrir semana' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Reabrir semana' })).toBeNull());
+    expect(screen.getByRole('alert')).toHaveTextContent('No se reabrió la semana: ya estaba reabierta');
   });
 
   it('getWeek → null → «No encontramos esta semana.» con enlace a la lista', async () => {

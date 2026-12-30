@@ -144,20 +144,30 @@ const WeekDetail = ({ project, weekStart }) => {
   const isPlanner = PLANNER_ROLES.has(effectiveRoleKey);
 
   // Guardar y reabrir releen la semana pase lo que pase; si la base rechaza, el error se vuelve a lanzar para que la pieza lo muestre.
-  const saveNote = async (teamId, { note, stopsWork }) => {
+  // El resultado de la última escritura vive aquí (no en las piezas): al releer, la pieza puede desmontarse y llevarse su error.
+  const [outcome, setOutcome] = useState(null);
+  const write = async (action, okText, failText) => {
+    setOutcome(null);
     try {
-      await getWeeklyReportsRepository().saveTeamNote({ teamId, weekStart, note, stopsWork: Boolean(stopsWork) });
+      await action();
+      setOutcome({ ok: true, text: okText });
+    } catch (e) {
+      setOutcome({ ok: false, text: failText(e?.message || '') });
+      throw e;
     } finally {
       await read({ keepOnError: true });
     }
   };
-  const reopen = async () => {
-    try {
-      await getWeeklyReportsRepository().reopenWeek(project.id, weekStart);
-    } finally {
-      await read({ keepOnError: true });
-    }
-  };
+  const saveNote = (teamId, teamName, { note, stopsWork }) => write(
+    () => getWeeklyReportsRepository().saveTeamNote({ teamId, weekStart, note, stopsWork: Boolean(stopsWork) }),
+    tx('Nota de {{equipo}} guardada', { equipo: teamName }),
+    (error) => tx('No se guardó la nota de {{equipo}}: {{error}}', { equipo: teamName, error }),
+  );
+  const reopen = () => write(
+    () => getWeeklyReportsRepository().reopenWeek(project.id, weekStart),
+    tx('Semana reabierta: vuelve a firma del cliente'),
+    (error) => tx('No se reabrió la semana: {{error}}', { error }),
+  );
 
   return (
     <PageState status={status} error={error} onRetry={load} skeleton={<Skeleton lines={8} />}>
@@ -175,6 +185,14 @@ const WeekDetail = ({ project, weekStart }) => {
               </p>
             ) : null}
           </header>
+          {outcome ? (
+            <p
+              role={outcome.ok ? 'status' : 'alert'}
+              className={cn('break-words rounded-lg border px-4 py-3 text-sm', outcome.ok ? 'border-line-subtle text-status-done' : 'border-error-border bg-error-bg text-error-text')}
+            >
+              {outcome.text}
+            </p>
+          ) : null}
           <WeekGaps gaps={data.gaps} />
           <WeekHours teams={data.teams} hrefForReport={reportHref(project)} />
           <TechnicianBreakdown technicians={data.technicians} />
@@ -186,7 +204,7 @@ const WeekDetail = ({ project, weekStart }) => {
                 key={`${n.teamId}/${n.writtenAt ?? ''}`}
                 note={n}
                 editable={isPlanner && data.state === 'EN_CURSO'}
-                onSave={(values) => saveNote(n.teamId, values)}
+                onSave={(values) => saveNote(n.teamId, n.teamName, values)}
               />
             ))}
           </section>
