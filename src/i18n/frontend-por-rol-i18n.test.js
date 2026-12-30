@@ -69,6 +69,7 @@ const FILES = [
   'src/pages/panel/sections/DocEvidenceSection.jsx',
   'src/pages/panel/sections/HsePendingSection.jsx',
   'src/pages/panel/sections/PlannerDailySection.jsx',
+  'src/pages/panel/sections/PlannerWeeklySection.jsx',
   'src/components/dailyReports/PendingProjectCard.jsx',
   'src/components/dailyReports/DailyReportList.jsx',
   'src/components/dailyReports/DailyReportDetail.jsx',

@@ -76,6 +76,7 @@ const MIGRATED_FILES = [
   'pages/panel/sections/DocEvidenceSection.jsx',
   'pages/panel/sections/HsePendingSection.jsx',
   'pages/panel/sections/PlannerDailySection.jsx',
+  'pages/panel/sections/PlannerWeeklySection.jsx',
   'components/dailyReports/PendingProjectCard.jsx',
   'components/dailyReports/DailyReportList.jsx',
   'components/dailyReports/DailyReportDetail.jsx',

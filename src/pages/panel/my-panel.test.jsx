@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   access: { listPending: vi.fn(), setStatus: vi.fn() },
   hse: { listPendingMonth: vi.fn() },
   daily: { listPending: vi.fn() },
+  weekly: { listOpenWeeks: vi.fn() },
   reviews: { listQueue: vi.fn() },
   warehouse: { listTeamBalances: vi.fn(), listWeek: vi.fn(), listOveruse: vi.fn(), listProjects: vi.fn() },
 }));
@@ -20,6 +21,7 @@ vi.mock('@/data/repositories/warehouseRepository', () => ({ getWarehouseReposito
 vi.mock('@/data/repositories/repairReviewRepository', () => ({ getRepairReviewRepository: () => mocks.reviews }));
 vi.mock('@/data/repositories/hseRepository', () => ({ getHseRepository: () => mocks.hse }));
 vi.mock('@/data/repositories/dailyReportsRepository', () => ({ getDailyReportsRepository: () => mocks.daily }));
+vi.mock('@/data/repositories/weeklyReportsRepository', () => ({ getWeeklyReportsRepository: () => mocks.weekly }));
 vi.mock('@/data/repositories/accessRepository', () => ({ getAccessRepository: () => mocks.access }));
 vi.mock('@/contexts/PermissionsContext', () => ({ usePermissions: () => mocks.ctx }));
 vi.mock('./useToday', async (orig) => ({ ...(await orig()), useToday: () => mocks.today }));
@@ -56,6 +58,7 @@ beforeEach(() => {
   mocks.access.setStatus.mockReset().mockResolvedValue(undefined);
   mocks.hse.listPendingMonth.mockReset().mockResolvedValue([]);
   mocks.daily.listPending.mockReset().mockResolvedValue([]);
+  mocks.weekly.listOpenWeeks.mockReset().mockResolvedValue([]);
   mocks.reviews.listQueue.mockReset().mockResolvedValue([]);
   mocks.warehouse.listTeamBalances.mockReset().mockResolvedValue([]);
   mocks.warehouse.listWeek.mockReset().mockResolvedValue([]);
@@ -74,12 +77,12 @@ describe('MyPanelPage', () => {
   it('planners: el bloque de semanales aparece solo los lunes', async () => {
     const { unmount } = setup('planner_palas');
     await screen.findByRole('heading', { level: 1 });
-    expect(screen.queryByText('Reportes semanales por revisar')).toBeNull();
+    expect(screen.queryByText('Semanas por cerrar')).toBeNull();
     expect(screen.getByText('Reportes diarios pendientes')).toBeInTheDocument();
     unmount();
     mocks.today = MONDAY;
     setup('planner_palas');
-    expect(await screen.findByText('Reportes semanales por revisar')).toBeInTheDocument();
+    expect(await screen.findByText('Semanas por cerrar')).toBeInTheDocument();
   });
 
   it('supervisor: sin diarios ni semanales, con avance y rendimiento por equipo', async () => {
@@ -88,7 +91,7 @@ describe('MyPanelPage', () => {
     expect(await screen.findByText('Proyectos activos · % de avance')).toBeInTheDocument();
     expect(screen.getByText('Rendimiento por equipo')).toBeInTheDocument();
     expect(screen.queryByText('Reportes diarios pendientes')).toBeNull();
-    expect(screen.queryByText('Reportes semanales por revisar')).toBeNull();
+    expect(screen.queryByText('Semanas por cerrar')).toBeNull();
   });
 
   it('coordinador: "Requiere tu atención" precede al seguimiento en el DOM', async () => {

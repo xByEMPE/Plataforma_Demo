@@ -8,9 +8,11 @@ import DailyReportsPage, { weekStart } from './DailyReportsPage';
 const mocks = vi.hoisted(() => ({
   daily: { listReports: vi.fn(), listPending: vi.fn() },
   projects: { listActiveFieldProjects: vi.fn() },
+  weekly: { listWeekStates: vi.fn() },
   ctx: {},
 }));
 vi.mock('@/data/repositories/dailyReportsRepository', () => ({ getDailyReportsRepository: () => mocks.daily }));
+vi.mock('@/data/repositories/weeklyReportsRepository', () => ({ getWeeklyReportsRepository: () => mocks.weekly }));
 vi.mock('@/data/repositories/projectsRepository', () => ({ getProjectsRepository: () => mocks.projects }));
 vi.mock('@/contexts/PermissionsContext', () => ({ usePermissions: () => mocks.ctx }));
 
@@ -30,6 +32,8 @@ const pendingOf = (projectId, code, name) => ({
 });
 const PENDING = [pendingOf(P1, 'PE-162-26', 'Supervisión'), pendingOf(P2, 'PE-170-26', 'Reparación de borde')];
 
+const stateOf = (projectId, projectCode, projectName, weekStart, state) => ({ projectId, projectCode, projectName, weekStart, state });
+
 const setup = () => render(<MemoryRouter><DailyReportsPage /></MemoryRouter>);
 
 beforeEach(() => {
@@ -41,6 +45,8 @@ beforeEach(() => {
   mocks.daily.listReports.mockReset().mockResolvedValue([row()]);
   mocks.daily.listPending.mockReset().mockImplementation(async ({ projectId } = {}) =>
     PENDING.filter((p) => !projectId || p.projectId === projectId));
+  mocks.weekly.listWeekStates.mockReset().mockImplementation(async ({ projectIds, weekStart: ws }) =>
+    PROJECTS.filter((p) => projectIds.includes(p.id)).map((p) => stateOf(p.id, p.code, p.name, ws, 'LISTA')));
 });
 afterEach(() => vi.useRealTimers());
 
@@ -166,7 +172,8 @@ describe('Operaciones › Reportes (conectado a la base)', () => {
   it('un error al cargar los proyectos se reintenta y recupera la lista', async () => {
     mocks.projects.listActiveFieldProjects.mockRejectedValueOnce(new Error('sin proyectos')).mockResolvedValue(PROJECTS);
     setup();
-    const alert = await screen.findByText('sin proyectos');
+    // Sin proyectos tampoco hay semanal: el aviso sale en el bloque de reportes y en el semanal; cualquiera reintenta.
+    const alert = (await screen.findAllByText('sin proyectos'))[0];
     fireEvent.click(within(alert.closest('[role="alert"]')).getByRole('button', { name: /Reintentar/ }));
     expect(await screen.findByRole('link', { name: /3 técnicos/ })).toBeInTheDocument();
   });
@@ -180,10 +187,103 @@ describe('Operaciones › Reportes (conectado a la base)', () => {
     expect(document.querySelector('table')).toBeNull();
   });
 
-  it('cierra con «Reporte semanal» en desarrollo', async () => {
-    setup();
-    await screen.findByRole('link', { name: /3 técnicos/ });
-    expect(screen.getByText('Reporte semanal')).toBeInTheDocument();
-    expect(screen.getByText('Esta sección se está desarrollando.')).toBeInTheDocument();
+  describe('bloque «Reporte semanal»', () => {
+    const deferred = () => {
+      let resolve;
+      const promise = new Promise((r) => { resolve = r; });
+      return { promise, resolve };
+    };
+    const block = () => screen.getByRole('region', { name: 'Reporte semanal' });
+
+    it('lista el estado de la semana de cada proyecto con enlace a su detalle; ya no dice «En desarrollo»', async () => {
+      setup();
+      const first = await within(block()).findByRole('link', { name: /PE-162-26 · Supervisión/ });
+      expect(first).toHaveAttribute('href', `/operaciones/proyectos/${P1}/semanal/2026-12-28`);
+      expect(within(first).getByText('Lista para firma')).toBeInTheDocument();
+      expect(within(block()).getByRole('link', { name: /PE-170-26 · Reparación de borde/ }))
+        .toHaveAttribute('href', `/operaciones/proyectos/${P2}/semanal/2026-12-28`);
+      expect(mocks.weekly.listWeekStates).toHaveBeenCalledWith({ projectIds: [P1, P2], weekStart: '2026-12-28' });
+      expect(screen.queryByText('Esta sección se está desarrollando.')).toBeNull();
+    });
+
+    it('vacío: «Sin reportes en esta semana.»', async () => {
+      mocks.weekly.listWeekStates.mockResolvedValue([]);
+      setup();
+      expect(await within(block()).findByText('Sin reportes en esta semana.')).toBeInTheDocument();
+    });
+
+    it('sin proyectos en la línea no consulta el semanal', async () => {
+      mocks.projects.listActiveFieldProjects.mockResolvedValue([]);
+      setup();
+      expect(await within(block()).findByText('Sin reportes en esta semana.')).toBeInTheDocument();
+      expect(mocks.weekly.listWeekStates).not.toHaveBeenCalled();
+    });
+
+    it('al cambiar de semana consulta el lunes elegido y no deja filas de la anterior', async () => {
+      mocks.weekly.listWeekStates.mockResolvedValueOnce([stateOf(P1, 'PE-162-26', 'Supervisión Vieja', '2026-12-28', 'LISTA')]);
+      setup();
+      expect(await within(block()).findByText(/Supervisión Vieja/)).toBeInTheDocument();
+      const next = deferred();
+      mocks.weekly.listWeekStates.mockReturnValueOnce(next.promise);
+      fireEvent.click(screen.getByRole('button', { name: 'Semana anterior' }));
+      await waitFor(() => expect(mocks.weekly.listWeekStates).toHaveBeenLastCalledWith({ projectIds: [P1, P2], weekStart: '2026-12-21' }));
+      expect(within(block()).queryByText(/Supervisión Vieja/)).toBeNull();
+      next.resolve([stateOf(P1, 'PE-162-26', 'Supervisión Nueva', '2026-12-21', 'FIRMADA')]);
+      const link = await within(block()).findByRole('link', { name: /Supervisión Nueva/ });
+      expect(link).toHaveAttribute('href', `/operaciones/proyectos/${P1}/semanal/2026-12-21`);
+      expect(within(link).getByText('Firmada')).toBeInTheDocument();
+    });
+
+    it('al elegir un proyecto consulta solo ese y no deja filas del anterior', async () => {
+      setup();
+      expect(await within(block()).findByRole('link', { name: /PE-170-26/ })).toBeInTheDocument();
+      const next = deferred();
+      mocks.weekly.listWeekStates.mockReturnValueOnce(next.promise);
+      fireEvent.focus(screen.getByLabelText('Proyecto'));
+      fireEvent.click(screen.getByRole('option', { name: 'PE-170-26 · Reparación de borde' }));
+      await waitFor(() => expect(mocks.weekly.listWeekStates).toHaveBeenLastCalledWith({ projectIds: [P2], weekStart: '2026-12-28' }));
+      expect(within(block()).queryByRole('link')).toBeNull();
+      next.resolve([stateOf(P2, 'PE-170-26', 'Reparación de borde', '2026-12-28', 'FALTAN_DIARIOS')]);
+      expect(await within(block()).findByText('Faltan diarios')).toBeInTheDocument();
+      expect(within(block()).getAllByRole('link')).toHaveLength(1);
+    });
+
+    it('una respuesta rezagada de la semana anterior no pisa la vigente', async () => {
+      const slow = deferred();
+      mocks.weekly.listWeekStates.mockReturnValueOnce(slow.promise);
+      setup();
+      await waitFor(() => expect(mocks.weekly.listWeekStates).toHaveBeenCalledTimes(1));
+      fireEvent.click(screen.getByRole('button', { name: 'Semana anterior' }));
+      expect(await within(block()).findByRole('link', { name: /PE-162-26/ })).toHaveAttribute('href', `/operaciones/proyectos/${P1}/semanal/2026-12-21`);
+      slow.resolve([stateOf(P1, 'PE-162-26', 'Rezagado', '2026-12-28', 'EN_CURSO')]);
+      await Promise.resolve();
+      expect(within(block()).queryByText(/Rezagado/)).toBeNull();
+    });
+
+    it('si falla, muestra su error con Reintentar y la lista de diarios sigue visible', async () => {
+      mocks.weekly.listWeekStates.mockRejectedValueOnce(new Error('semanal caído'));
+      setup();
+      expect(await screen.findByRole('link', { name: /3 técnicos/ })).toBeInTheDocument();
+      const alert = await within(block()).findByRole('alert');
+      expect(alert).toHaveTextContent('semanal caído');
+      expect(screen.getAllByRole('region', { name: /PE-/ }).length).toBeGreaterThan(0);
+      fireEvent.click(within(alert).getByRole('button', { name: /Reintentar/ }));
+      expect(await within(block()).findByRole('link', { name: /PE-162-26/ })).toBeInTheDocument();
+      expect(mocks.weekly.listWeekStates).toHaveBeenCalledTimes(2);
+    });
+
+    it('si fallan los diarios, el bloque semanal sigue funcionando', async () => {
+      mocks.daily.listReports.mockRejectedValue(new Error('diarios caídos'));
+      setup();
+      expect(await within(block()).findByRole('link', { name: /PE-162-26/ })).toBeInTheDocument();
+    });
+
+    it('sigue habiendo solo dos filtros y ninguna tabla', async () => {
+      setup();
+      await within(block()).findByRole('link', { name: /PE-162-26/ });
+      expect(screen.getAllByRole('combobox')).toHaveLength(1);
+      expect(screen.getByRole('group', { name: 'Semana' })).toBeInTheDocument();
+      expect(document.querySelector('table')).toBeNull();
+    });
   });
 });

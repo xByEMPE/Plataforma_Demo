@@ -9,7 +9,6 @@ import { BTN_INFO } from '@/lib/classes';
 
 // Qué mostrará cada sección que aún no tiene datos en la base (título y descripción en español).
 export const PLACEHOLDER_TEXTS = Object.freeze({
-  planner_weekly_monday: ['Reportes semanales por revisar', 'Los lunes: reportes semanales pendientes de revisión para compartirlos con el equipo.'],
   team_performance: ['Rendimiento por equipo', 'Avance de cada equipo en cada proyecto: si va a tiempo o con retraso, y el motivo.'],
   doc_reminders: ['Documentos por actualizar', 'Recordatorios de los documentos que debes actualizar para evitar paralizaciones.'],
   hse_month: ['Pendientes de recabar del mes', 'Lo que falta recabar de los proyectos activos del mes (RS, PT, JSA y SV), o crear el del mes siguiente.'],

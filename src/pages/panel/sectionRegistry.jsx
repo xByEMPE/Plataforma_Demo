@@ -5,6 +5,7 @@ import TiTicketsSection from './sections/TiTicketsSection';
 import DocEvidenceSection from './sections/DocEvidenceSection';
 import HsePendingSection from './sections/HsePendingSection';
 import PlannerDailySection from './sections/PlannerDailySection';
+import PlannerWeeklySection from './sections/PlannerWeeklySection';
 import RepairReviewsSection from './sections/RepairReviewsSection';
 import WarehouseTeamsSection from './sections/WarehouseTeamsSection';
 import WarehouseWeekSection from './sections/WarehouseWeekSection';
@@ -15,7 +16,7 @@ const placeholder = (id) => () => <PlaceholderSection id={id} />;
 
 export const SECTIONS = Object.freeze({
   planner_daily: PlannerDailySection,
-  planner_weekly_monday: placeholder('planner_weekly_monday'),
+  planner_weekly_monday: PlannerWeeklySection,
   projects_progress: ProjectsProgressSection,
   team_performance: placeholder('team_performance'),
   repair_reviews: RepairReviewsSection,
