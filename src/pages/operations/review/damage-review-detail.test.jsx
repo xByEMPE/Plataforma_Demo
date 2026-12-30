@@ -43,7 +43,7 @@ const setup = (data, props = {}) => {
 
 beforeEach(() => {
   mocks.toast.mockReset();
-  ['approve', 'reject', 'correctValue'].forEach((k) => { mocks.repo[k] = vi.fn().mockResolvedValue(undefined); });
+  ['approve', 'reject', 'markPhotos', 'correctValue'].forEach((k) => { mocks.repo[k] = vi.fn().mockResolvedValue(undefined); });
 });
 
 describe('DamageReviewDetail', () => {
@@ -259,8 +259,151 @@ describe('DamageReviewDetail', () => {
     expect(within(dialog).getByRole('alert')).toHaveTextContent('mínimo 10');
     fireEvent.change(within(dialog).getByLabelText('Motivo del rechazo'), { target: { value: 'Falta foto del lijado' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Rechazar' }));
-    await waitFor(() => expect(mocks.repo.reject).toHaveBeenCalledWith('r1', 'Falta foto del lijado'));
+    await waitFor(() => expect(mocks.repo.reject).toHaveBeenCalledWith('r1', 'Falta foto del lijado', []));
     expect(mocks.repo.reject).toHaveBeenCalledTimes(1);
+  });
+
+  describe('rechazar eligiendo las fotos que hay que repetir', () => {
+    const photo = (id, typeName, over = {}) => ({ id, typeName, url: `https://x/${id}`, qualityRejected: false, ...over });
+    const withPhotos = (over = {}) => review({ processes: [run({ photos: [photo('a', 'Lijado'), photo('b', 'Lijado'), photo('c', 'Final')], ...over })] });
+    const openDialog = async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Rechazar' }));
+      return within(await screen.findByRole('dialog'));
+    };
+    const send = (dialog) => {
+      fireEvent.change(dialog.getByLabelText('Motivo del rechazo'), { target: { value: 'Falta foto del lijado' } });
+      fireEvent.click(dialog.getByRole('button', { name: 'Rechazar' }));
+    };
+
+    it('ofrece las fotos de la tarjeta con miniatura, nombre propio, explicación y conteo', async () => {
+      setup(withPhotos());
+      const dialog = await openDialog();
+      const group = dialog.getByRole('group', { name: 'Fotos que hay que repetir (opcional)' });
+      expect(group).toHaveAccessibleDescription('El técnico repetirá solo las que marques. Si no marcas ninguna, podrá cambiar cualquiera.');
+      expect(within(group).getAllByRole('checkbox').map((c) => c.checked)).toEqual([false, false, false]);
+      ['Lijado', 'Lijado (2)', 'Final'].forEach((name) => expect(within(group).getByRole('checkbox', { name })).toBeInTheDocument());
+      expect([...group.querySelectorAll('img')].map((i) => i.getAttribute('src'))).toEqual(['https://x/a', 'https://x/b', 'https://x/c']);
+      expect(dialog.getByRole('status')).toHaveTextContent('0 de 3 fotos elegidas');
+      fireEvent.click(within(group).getByRole('checkbox', { name: 'Final' }));
+      expect(dialog.getByRole('status')).toHaveTextContent('1 de 3 fotos elegidas');
+    });
+
+    it('manda las elegidas; desmarcar una la quita', async () => {
+      setup(withPhotos());
+      const dialog = await openDialog();
+      ['Lijado', 'Lijado (2)', 'Final', 'Lijado'].forEach((name) => fireEvent.click(dialog.getByRole('checkbox', { name })));
+      send(dialog);
+      await waitFor(() => expect(mocks.repo.reject.mock.calls).toEqual([['r1', 'Falta foto del lijado', ['b', 'c']]]));
+      await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith({ title: 'Proceso rechazado' }));
+      expect(mocks.repo.getDamageReview).toHaveBeenCalledTimes(2);
+    });
+
+    it('las casillas reciben el foco del teclado y al cancelar y volver a abrir no queda nada elegido', async () => {
+      setup(withPhotos());
+      let dialog = await openDialog();
+      const box = dialog.getByRole('checkbox', { name: 'Final' });
+      box.focus();
+      expect(box).toHaveFocus();
+      expect(box).not.toHaveAttribute('tabindex', '-1');
+      fireEvent.click(box); // lo que hace el navegador con la barra espaciadora
+      fireEvent.click(dialog.getByRole('button', { name: 'Cancelar' }));
+      dialog = await openDialog();
+      expect(dialog.getByRole('status')).toHaveTextContent('0 de 3 fotos elegidas');
+      expect(mocks.repo.reject).not.toHaveBeenCalled();
+    });
+
+    it('con el motivo corto avisa y conserva las fotos elegidas', async () => {
+      setup(withPhotos());
+      const dialog = await openDialog();
+      fireEvent.click(dialog.getByRole('checkbox', { name: 'Final' }));
+      fireEvent.click(dialog.getByRole('button', { name: 'Rechazar' }));
+      expect(dialog.getByRole('alert')).toHaveTextContent('mínimo 10');
+      expect(dialog.getByRole('checkbox', { name: 'Final' })).toBeChecked();
+    });
+
+    it('solo salen las fotos de la zona rechazada, y sin fotos no hay nada que elegir', async () => {
+      setup(review({ processes: [run({ photos: [photo('a', 'Lijado')] }), run({ runId: 'r2', zone: { code: 'Tip-LE' }, photos: [photo('z', 'Final')] }), run({ runId: 'r3', zone: { code: 'Mid' }, photos: [] })] }));
+      await screen.findAllByRole('article');
+      const [, second, third] = screen.getAllByRole('button', { name: 'Rechazar' });
+      fireEvent.click(second);
+      const dialog = within(await screen.findByRole('dialog'));
+      expect(dialog.getAllByRole('checkbox')).toEqual([dialog.getByRole('checkbox', { name: 'Final' })]);
+      fireEvent.click(dialog.getByRole('button', { name: 'Cancelar' }));
+      fireEvent.click(third);
+      expect(within(await screen.findByRole('dialog')).queryByRole('group')).not.toBeInTheDocument();
+    });
+
+    it('una foto sin enlace también se puede elegir', async () => {
+      setup(withPhotos({ photos: [photo('a', null, { url: null })] }));
+      const dialog = await openDialog();
+      expect(dialog.getByRole('group')).toHaveTextContent('Foto no disponible');
+      fireEvent.click(dialog.getByRole('checkbox', { name: 'Foto' }));
+      expect(dialog.getByRole('status')).toHaveTextContent('1 de 1 fotos elegidas');
+    });
+
+    it('doble clic en Rechazar del diálogo rechaza una sola vez', async () => {
+      setup(withPhotos());
+      const dialog = await openDialog();
+      const button = dialog.getByRole('button', { name: 'Rechazar' });
+      send(dialog);
+      fireEvent.click(button);
+      await waitFor(() => expect(mocks.repo.getDamageReview).toHaveBeenCalledTimes(2));
+      expect(mocks.repo.reject).toHaveBeenCalledTimes(1);
+    });
+
+    it('si falla el rechazo se dice como siempre y no se ofrece marcar fotos', async () => {
+      setup(withPhotos());
+      mocks.repo.reject = vi.fn().mockRejectedValue(new Error('Sin permiso'));
+      send(await openDialog());
+      await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'destructive', description: 'Sin permiso' })));
+      expect(screen.queryByRole('button', { name: 'Reintentar' })).not.toBeInTheDocument();
+    });
+
+    const failMark = async (choose = true) => {
+      const { onChanged } = setup(withPhotos());
+      mocks.repo.getDamageReview.mockResolvedValueOnce(withPhotos()).mockResolvedValue(withPhotos({ status: 'RECHAZADO' }));
+      mocks.repo.reject = vi.fn().mockRejectedValue(Object.assign(new Error('red'), { rejected: true }));
+      const dialog = await openDialog();
+      if (choose) fireEvent.click(dialog.getByRole('checkbox', { name: 'Final' }));
+      send(dialog);
+      return { alert: await screen.findByRole('alert'), onChanged };
+    };
+
+    it('rechazado pero sin marcar: lo dice, recarga y Reintentar solo marca', async () => {
+      const { alert, onChanged } = await failMark();
+      expect(alert).toHaveTextContent('El proceso se rechazó, pero no se marcaron las fotos');
+      await waitFor(() => expect(alert).toHaveFocus());
+      expect(onChanged).toHaveBeenCalledTimes(1);
+      expect(mocks.toast).not.toHaveBeenCalled();
+      mocks.repo.markPhotos.mockRejectedValueOnce(new Error('red otra vez'));
+      fireEvent.click(within(alert).getByRole('button', { name: 'Reintentar' }));
+      await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'destructive', description: 'red otra vez' })));
+      const retry = screen.getByRole('button', { name: 'Reintentar' });
+      await waitFor(() => expect(retry).toBeEnabled());
+      fireEvent.click(retry);
+      fireEvent.click(retry);
+      await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+      expect(mocks.toast).toHaveBeenLastCalledWith({ title: 'Fotos marcadas para repetir' });
+      expect(mocks.repo.markPhotos.mock.calls).toEqual([['r1', ['c']], ['r1', ['c']]]);
+      expect(mocks.repo.reject).toHaveBeenCalledTimes(1);
+    });
+
+    it('sin fotos elegidas, el aviso habla de las marcas anteriores y se puede cerrar', async () => {
+      const { alert } = await failMark(false);
+      expect(alert).toHaveTextContent('El proceso se rechazó, pero puede que queden fotos marcadas de un rechazo anterior');
+      fireEvent.click(within(alert).getByRole('button', { name: 'Cerrar' }));
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('«Repetir» sale en las fotos marcadas solo mientras el proceso está rechazado', async () => {
+      const photos = [photo('a', 'Lijado', { qualityRejected: true }), photo('b', 'Final')];
+      setup(review({ processes: [run({ status: 'RECHAZADO', photos }), run({ runId: 'r2', processName: 'Pintura', photos })] }));
+      const items = within(await screen.findByRole('article', { name: 'Laminación' })).getByRole('list', { name: 'Fotos del proceso' }).querySelectorAll('li');
+      expect(items[0]).toHaveTextContent('Repetir');
+      expect(items[0].querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
+      expect(items[1]).not.toHaveTextContent('Repetir');
+      expect(within(screen.getByRole('article', { name: 'Pintura' })).queryByText('Repetir')).not.toBeInTheDocument();
+    });
   });
 
   it('un error de la base se muestra en un toast con su mensaje', async () => {
@@ -380,7 +523,7 @@ describe('DamageReviewDetail', () => {
       const dialog = await screen.findByRole('dialog');
       fireEvent.change(within(dialog).getByLabelText('Motivo del rechazo'), { target: { value: 'Falta foto del lijado' } });
       fireEvent.click(within(dialog).getByRole('button', { name: 'Rechazar' }));
-      await waitFor(() => expect(mocks.repo.reject.mock.calls).toEqual([['r2', 'Falta foto del lijado']]));
+      await waitFor(() => expect(mocks.repo.reject.mock.calls).toEqual([['r2', 'Falta foto del lijado', []]]));
       expect(mocks.repo.approve.mock.calls).toEqual([['r2']]);
       expect(mocks.repo.correctValue.mock.calls).toEqual([['r2', 'nota', 'bien']]);
     });

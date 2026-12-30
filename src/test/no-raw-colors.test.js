@@ -57,6 +57,7 @@ const MIGRATED_FILES = [
   'pages/operations/review/RepairReviewPage.jsx',
   'pages/operations/review/DamageReviewDetail.jsx',
   'pages/operations/review/DamageMaterials.jsx',
+  'pages/operations/review/PhotosToRepeat.jsx',
   'pages/operations/review/DamageTools.jsx',
   'components/photos/ZoomablePhoto.jsx',
   'pages/repairReport/MyRepairReportsPage.jsx',

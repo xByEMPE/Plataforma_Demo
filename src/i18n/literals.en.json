@@ -1974,5 +1974,13 @@
   "Ir a Reportes de reparación": "Go to Repair reports",
   "La reparación que abriste ya no está pendiente de revisión.": "The repair you opened is no longer pending review.",
   "No tienes reparaciones por revisar": "You have no repairs to review",
-  "Ver los {{n}}": "View all {{n}}"
+  "Ver los {{n}}": "View all {{n}}",
+  "{{n}} de {{total}} fotos elegidas": "{{n}} of {{total}} photos selected",
+  "El proceso se rechazó, pero no se marcaron las fotos. Reintenta para que el técnico sepa cuáles repetir.": "The process was rejected, but the photos were not marked. Retry so the technician knows which ones to retake.",
+  "El proceso se rechazó, pero puede que queden fotos marcadas de un rechazo anterior. Reintenta para quitarlas.": "The process was rejected, but some photos may still be marked from an earlier rejection. Retry to clear them.",
+  "El técnico repetirá solo las que marques. Si no marcas ninguna, podrá cambiar cualquiera.": "The technician will retake only the ones you mark. If you mark none, they can change any of them.",
+  "Fotos marcadas para repetir": "Photos marked to retake",
+  "Fotos que hay que repetir (opcional)": "Photos to retake (optional)",
+  "Marcas anteriores quitadas": "Earlier marks cleared",
+  "Repetir": "Retake"
 }

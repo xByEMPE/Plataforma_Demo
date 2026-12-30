@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Lock } from 'lucide-react';
+import { Lock, RotateCcw } from 'lucide-react';
 import { tx } from '@/i18n/tx';
 import { toast } from '@/components/ui/use-toast';
 import BentoCard from '@/components/ui/BentoCard';
@@ -12,7 +12,8 @@ import Skeleton from '@/components/feedback/Skeleton';
 import { getRepairReviewRepository } from '@/data/repositories/repairReviewRepository';
 import DamageMaterials from './DamageMaterials';
 import DamageTools from './DamageTools';
-import { fmtDate, fmtDateTime, joinParts, numberRepeats, show } from './reviewFormat';
+import { PhotosToRepeat, UnmarkedPhotosAlert } from './PhotosToRepeat';
+import { fmtDate, fmtDateTime, joinParts, photoLabels, show } from './reviewFormat';
 import { paramLabel } from './parameterLabels';
 import { parseCorrection } from './parseCorrection';
 import { BTN_INFO, BTN_SECONDARY, INPUT } from '@/lib/classes';
@@ -26,12 +27,19 @@ const STATUS = {
   BORRADOR: () => tx('Borrador'),
 };
 
-const Photos = ({ photos }) => {
+const Photos = ({ photos, showRepeat }) => {
   if (photos.length === 0) return <p className="text-sm text-ink-muted">{tx('Sin fotos')}</p>;
-  const labels = numberRepeats(photos.map((p) => p.typeName ?? tx('Foto')));
+  const labels = photoLabels(photos);
   return (
     <ul aria-label={tx('Fotos del proceso')} className="grid grid-cols-3 gap-2 sm:grid-cols-5">
-      {photos.map((p, i) => <li key={p.id} className="min-w-0"><ZoomablePhoto src={p.url} alt={labels[i]} /></li>)}
+      {photos.map((p, i) => (
+        <li key={p.id} className="min-w-0">
+          <ZoomablePhoto src={p.url} alt={labels[i]} />
+          {showRepeat && p.qualityRejected ? (
+            <p className="mt-1 flex items-center gap-1 text-xs font-semibold text-error-text"><RotateCcw size={12} aria-hidden="true" className="shrink-0" />{tx('Repetir')}</p>
+          ) : null}
+        </li>
+      ))}
     </ul>
   );
 };
@@ -115,7 +123,7 @@ const ProcessCard = ({ run, hasZones, timeZone, actionable, busy, onApprove, onR
         </div>
         <div>
           <h4 className="text-sm font-bold">{tx('Fotos del proceso')}</h4>
-          <Photos photos={run.photos} />
+          <Photos photos={run.photos} showRepeat={run.status === 'RECHAZADO'} />
         </div>
         {run.status === 'RECHAZADO' && run.qualityComment ? <p className="text-sm text-error-text">{tx('Motivo')}: {run.qualityComment}</p> : null}
         {actionable ? <ApprovalBar onApprove={() => onApprove(run.runId)} onReject={() => onReject(run.runId)} disabled={busy} /> : null}
@@ -133,7 +141,8 @@ const ProcessCard = ({ run, hasZones, timeZone, actionable, busy, onApprove, onR
 const DamageReviewDetail = ({ damageId, canReview = false, readOnly = false, focusTitle = false, onChanged }) => {
   useTranslation();
   const [state, setState] = useState({ status: 'loading', data: null, error: '' });
-  const [rejectingRun, setRejectingRun] = useState(null);
+  const [rejecting, setRejecting] = useState(null); // { run, photoIds }: el proceso que se rechaza y las fotos elegidas
+  const [unmarked, setUnmarked] = useState([]); // rechazos guardados cuyas fotos no se pudieron marcar
   const [busy, setBusy] = useState(false);
   const lock = useRef(false); // candado síncrono: el segundo clic no alcanza a ver `busy`
 
@@ -156,13 +165,13 @@ const DamageReviewDetail = ({ damageId, canReview = false, readOnly = false, foc
     title.current?.scrollIntoView?.({ block: 'center' });
   }, [focusTitle, ready]);
 
+  // `fn` devuelve `false` si se guardó pero no todo salió bien: se recarga igual, sin decir que quedó
   const act = async (fn, okMessage) => {
     if (lock.current) return false;
     lock.current = true;
     setBusy(true);
     try {
-      await fn(getRepairReviewRepository());
-      toast({ title: okMessage });
+      if ((await fn(getRepairReviewRepository())) !== false) toast({ title: okMessage });
       await load(true);
       onChanged?.();
       return true;
@@ -175,31 +184,61 @@ const DamageReviewDetail = ({ damageId, canReview = false, readOnly = false, foc
     }
   };
 
+  const settle = (runId) => setUnmarked((list) => list.filter((u) => u.run.runId !== runId));
+  const reject = ({ run, photoIds }, reason) => act(async (r) => {
+    try {
+      await r.reject(run.runId, reason, photoIds);
+      settle(run.runId);
+      return true;
+    } catch (e) {
+      if (!e?.rejected) throw e;
+      setUnmarked((list) => [...list.filter((u) => u.run.runId !== run.runId), { run, photoIds }]);
+      return false;
+    }
+  }, tx('Proceso rechazado'));
+  const closeUnmarked = (runId) => {
+    settle(runId);
+    title.current?.focus({ preventScroll: true }); // el aviso que tenía el foco desaparece
+  };
+  const retryMark = async ({ run, photoIds }) => {
+    const done = await act((r) => r.markPhotos(run.runId, photoIds), photoIds.length ? tx('Fotos marcadas para repetir') : tx('Marcas anteriores quitadas'));
+    if (done) closeUnmarked(run.runId);
+  };
+
   const { data } = state;
   const enabled = canReview && !readOnly && data && !data.damage.released;
   const d = data?.damage;
 
   return (
-    <PageState status={state.status} error={state.error} onRetry={() => load()} skeleton={<Skeleton lines={5} className="p-4" />} empty={null}>
-      {data ? (
-        <section aria-label={tx('Detalle del daño')} className="space-y-4">
-          <div>
-            <h2 ref={title} tabIndex={-1} className="text-lg font-semibold focus:outline-none">{[d.projectCode, d.turbine, d.blade ? `${tx('Pala')} ${d.blade}` : null, d.location, d.damageType].filter(Boolean).join(' · ')}</h2>
-            {d.released ? <p className="text-sm font-semibold text-status-done">{tx('Liberado el {{fecha}}', { fecha: fmtDate(d.releasedAt) })}</p> : null}
-          </div>
-          {data.processes.map((run) => (
-            <ProcessCard key={run.runId} run={run} hasZones={d.hasZones} timeZone={d.timeZone} busy={busy} actionable={Boolean(enabled) && run.status === 'ENVIADO_A_CALIDAD'}
-              onApprove={(id) => act((r) => r.approve(id), tx('Proceso aprobado'))}
-              onReject={(id) => setRejectingRun(id)}
-              onCorrect={(id, key, value) => act((r) => r.correctValue(id, key, value), tx('Valor corregido'))} />
-          ))}
-          <DamageMaterials materials={data.materials} totals={data.materialTotals} timeZone={d.timeZone} />
-          <DamageTools tools={data.tools} timeZone={d.timeZone} />
-          <RejectReasonDialog open={rejectingRun !== null} minLength={MIN_REASON} onOpenChange={(o) => !o && setRejectingRun(null)}
-            onConfirm={(reason) => act((r) => r.reject(rejectingRun, reason), tx('Proceso rechazado'))} />
-        </section>
-      ) : null}
-    </PageState>
+    <>
+      {unmarked.map((u) => (
+        <UnmarkedPhotosAlert key={u.run.runId} run={u.run} zone={zoneLabel(u.run, d?.hasZones)} photoIds={u.photoIds} busy={busy}
+          onRetry={() => retryMark(u)} onClose={() => closeUnmarked(u.run.runId)} />
+      ))}
+      <PageState status={state.status} error={state.error} onRetry={() => load()} skeleton={<Skeleton lines={5} className="p-4" />} empty={null}>
+        {data ? (
+          <section aria-label={tx('Detalle del daño')} className="space-y-4">
+            <div>
+              <h2 ref={title} tabIndex={-1} className="text-lg font-semibold focus:outline-none">{[d.projectCode, d.turbine, d.blade ? `${tx('Pala')} ${d.blade}` : null, d.location, d.damageType].filter(Boolean).join(' · ')}</h2>
+              {d.released ? <p className="text-sm font-semibold text-status-done">{tx('Liberado el {{fecha}}', { fecha: fmtDate(d.releasedAt) })}</p> : null}
+            </div>
+            {data.processes.map((run) => (
+              <ProcessCard key={run.runId} run={run} hasZones={d.hasZones} timeZone={d.timeZone} busy={busy} actionable={Boolean(enabled) && run.status === 'ENVIADO_A_CALIDAD'}
+                onApprove={(id) => act((r) => r.approve(id), tx('Proceso aprobado'))}
+                onReject={() => setRejecting({ run, photoIds: [] })}
+                onCorrect={(id, key, value) => act((r) => r.correctValue(id, key, value), tx('Valor corregido'))} />
+            ))}
+            <DamageMaterials materials={data.materials} totals={data.materialTotals} timeZone={d.timeZone} />
+            <DamageTools tools={data.tools} timeZone={d.timeZone} />
+            <RejectReasonDialog open={rejecting !== null} minLength={MIN_REASON} onOpenChange={(o) => !o && setRejecting(null)} onConfirm={(reason) => reject(rejecting, reason)}>
+              {rejecting?.run.photos.length ? (
+                <PhotosToRepeat photos={rejecting.run.photos} selected={rejecting.photoIds} onChange={(photoIds) => setRejecting({ ...rejecting, photoIds })} />
+              ) : null}
+            </RejectReasonDialog>
+          </section>
+        ) : null}
+      </PageState>
+    </>
   );
 };
 

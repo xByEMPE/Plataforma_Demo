@@ -295,7 +295,7 @@ const getDamageReview = async (damageId) => {
   const [parameters, corrections, photos, materialRows, signoffs, tools] = await Promise.all([
     fetchIn('repair_parameters', 'parameter_code, unit, description, value_type', 'parameter_code', uniq([...keys, ...keys.map(unitCode)])),
     fetchIn('process_run_corrections', 'run_id, param_key, old_value, new_value, corrected_by, corrected_at', 'run_id', runIds),
-    supabase.from('photos').select('id, process_id, zone_id, photo_type_id, storage_path, captured_at, type:repair_photo_types(name, sort_order)').eq('damage_id', damageId).eq('is_active', true).then(unwrap),
+    supabase.from('photos').select('id, process_id, zone_id, photo_type_id, storage_path, captured_at, quality_rejected, type:repair_photo_types(name, sort_order)').eq('damage_id', damageId).eq('is_active', true).then(unwrap),
     supabase.from('repair_material_consumptions').select(MATERIAL_SELECT).eq('damage_id', damageId).eq('voided', false).then(unwrap),
     supabase.from('repair_damage_signoffs').select('signed_at').eq('damage_id', damageId).eq('signer_role', 'calidad').then(unwrap),
     getDamageTools(damageId),
@@ -337,7 +337,7 @@ const getDamageReview = async (damageId) => {
     })),
     photos: sortedPhotos
       .filter((p) => p.process_id === r.process_id && (p.zone_id ?? null) === (r.zone_id ?? null))
-      .map((p) => ({ id: p.id, typeName: p.type?.name ?? null, url: urls.get(p.id) ?? null })),
+      .map((p) => ({ id: p.id, typeName: p.type?.name ?? null, qualityRejected: p.quality_rejected === true, url: urls.get(p.id) ?? null })),
   }));
 
   const signedAt = signoffs?.[0]?.signed_at ?? null;
@@ -400,12 +400,49 @@ const listArchive = async () => {
     .sort((a, b) => a.client.localeCompare(b.client) || b.year - a.year || b.month - a.month);
 };
 
+// Un UPDATE que las reglas filtran no da error: se comprueba que cambiaron justo las filas pedidas.
+const setPhotoMark = async (ids, value) => {
+  if (!ids.length) return;
+  const rows = unwrap(await supabase.from('photos').update({ quality_rejected: value }).in('id', ids).eq('is_active', true).select('id')) ?? [];
+  if (rows.length !== ids.length) throw new Error('No se actualizaron todas las fotos');
+};
+
+/**
+ * Deja marcadas para repetir (`quality_rejected`) solo `photoIds` entre las fotos activas del proceso y la zona de `runId`, que debe seguir
+ * RECHAZADO. Se puede repetir: solo cambia las que hagan falta. Marca antes de quitar, para que nunca falte una de las pedidas.
+ */
+const markPhotos = async (runId, photoIds) => {
+  const run = (unwrap(await supabase.from('process_runs').select('damage_id, process_id, zone_id, status').eq('id', runId)) ?? [])[0];
+  if (run?.status !== 'RECHAZADO') throw new Error('El proceso ya no está rechazado');
+  const card = supabase.from('photos').select('id, quality_rejected').eq('damage_id', run.damage_id).eq('process_id', run.process_id).eq('is_active', true);
+  const photos = unwrap(await (run.zone_id ? card.eq('zone_id', run.zone_id) : card.is('zone_id', null))) ?? [];
+  const wanted = new Set(photoIds);
+  const chosen = photos.filter((p) => wanted.has(p.id));
+  if (chosen.length !== wanted.size) throw new Error('Alguna de las fotos elegidas ya no está en este proceso');
+  await setPhotoMark(chosen.filter((p) => !p.quality_rejected).map((p) => p.id), true);
+  await setPhotoMark(photos.filter((p) => p.quality_rejected && !wanted.has(p.id)).map((p) => p.id), false);
+};
+
+/**
+ * Rechaza y después marca las fotos por repetir: el rechazo reabre un daño finalizado, y antes de eso la base no deja tocar sus fotos.
+ * Si el rechazo se guardó pero la marca falla dos veces, el error lleva `rejected: true`: se reintenta con `markPhotos`, no con `reject`.
+ */
+const reject = async (runId, comment, photoIds = []) => {
+  await rpc('review_process_run', { p_run: runId, p_approve: false, p_comment: comment });
+  try {
+    await markPhotos(runId, photoIds).catch(() => markPhotos(runId, photoIds));
+  } catch (e) {
+    throw Object.assign(new Error(e.message), { rejected: true });
+  }
+};
+
 const repository = {
   listQueue,
   getDamageReview,
   listArchive,
   approve: (runId) => rpc('review_process_run', { p_run: runId, p_approve: true, p_comment: null }),
-  reject: (runId, comment) => rpc('review_process_run', { p_run: runId, p_approve: false, p_comment: comment }),
+  reject,
+  markPhotos,
   correctValue: (runId, key, value) => rpc('correct_process_run_value', { p_run: runId, p_key: key, p_value: value }),
 };
 

@@ -88,6 +88,7 @@ const FILES = [
   'src/pages/quality/RepairReportsPage.jsx',
   'src/pages/operations/review/DamageReviewDetail.jsx',
   'src/pages/operations/review/DamageMaterials.jsx',
+  'src/pages/operations/review/PhotosToRepeat.jsx',
   'src/pages/operations/review/DamageTools.jsx',
   'src/components/photos/ZoomablePhoto.jsx',
   'src/pages/quality/RepairArchive.jsx',

@@ -12,7 +12,7 @@ export const RemoteImage = ({ src, alt, fallback, onFail, ...props }) => {
   return <img src={src} alt={alt} onError={() => { setFailedSrc(src); onFail?.(src); }} {...props} />;
 };
 
-const PhotoMissing = ({ className }) => (
+export const PhotoMissing = ({ className }) => (
   <div className={cn('flex w-full items-center justify-center rounded-md border border-line-subtle p-2 text-center text-xs text-ink-muted', className)}>{tx('Foto no disponible')}</div>
 );
 

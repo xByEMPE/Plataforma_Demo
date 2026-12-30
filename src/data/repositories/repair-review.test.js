@@ -284,7 +284,7 @@ describe('getDamageReview', () => {
     expect(selectOf('repair_material_consumptions')).toBe(
       'id, material_id, quantity, unit, lot_serial, comment, photo_storage_path, photo_captured_at, recorded_by, recorded_at, process_id, '
       + 'material:materials(code, name), process:repair_processes(name, sort_order), zone:repair_damage_zones(location:repair_locations(code))');
-    expect(selectOf('photos')).toBe('id, process_id, zone_id, photo_type_id, storage_path, captured_at, type:repair_photo_types(name, sort_order)');
+    expect(selectOf('photos')).toBe('id, process_id, zone_id, photo_type_id, storage_path, captured_at, quality_rejected, type:repair_photo_types(name, sort_order)');
     expect(selectOf('repair_damage_zones')).toBe('id, is_active, location:repair_locations(code)');
     expect(selectOf('repair_damage_tool_kits')).toBe('kit_code, includes_optional, confirmed_by, confirmed_at');
     expect(selectOf('repair_damage_tools')).toBe('tool_id, is_used');
@@ -374,6 +374,17 @@ describe('getDamageReview', () => {
     });
   });
 
+  it('tras un reenvío salen las fotos nuevas y no las reemplazadas; cada una dice si Calidad la marcó', async () => {
+    const rows = [
+      { id: 'vieja', process_id: 1, storage_path: 'a/1.jpg', is_active: false, quality_rejected: true },
+      { id: 'nueva', process_id: 1, storage_path: 'a/2.jpg', is_active: true, quality_rejected: false },
+      { id: 'marcada', process_id: 1, storage_path: 'a/3.jpg', is_active: true, quality_rejected: true },
+    ];
+    setupDetail([run({ status: 'RECHAZADO' })], { photos: (call) => ok(rows.filter((r) => call.ops.every(([op, col, v]) => op !== 'eq' || col === 'damage_id' || r[col] === v))) });
+    const { processes } = await repo.getDamageReview('d1');
+    expect(processes[0].photos.map((p) => [p.id, p.qualityRejected])).toEqual([['nueva', false], ['marcada', true]]);
+  });
+
   it('firma las fotos 1 hora, o deja url null si falla', async () => {
     setupDetail([run()], {
       photos: ok([
@@ -386,8 +397,8 @@ describe('getDamageReview', () => {
       : { data: { signedUrl: 'https://x/1' }, error: null }));
     const d = await repo.getDamageReview('d1');
     expect(d.processes[0].photos).toEqual([
-      { id: 'p1', typeName: null, url: 'https://x/1' },
-      { id: 'p2', typeName: null, url: null },
+      { id: 'p1', typeName: null, qualityRejected: false, url: 'https://x/1' },
+      { id: 'p2', typeName: null, qualityRejected: false, url: null },
     ]);
     expect(state.signed).toHaveBeenCalledWith('field-photos', 'a/1.jpg', 3600);
   });
@@ -455,6 +466,7 @@ describe('herramientas del daño', () => {
 describe('acciones', () => {
   it('approve, reject, correctValue llaman su RPC con los argumentos exactos', async () => {
     state.rpc.mockResolvedValue({ data: null, error: null });
+    state.responses.process_runs = ok([{ damage_id: 'd1', process_id: 1, zone_id: null, status: 'RECHAZADO' }]);
     await repo.approve('r1');
     await repo.reject('r1', 'Falta la foto final');
     await repo.correctValue('r1', 'temp', 22);
@@ -463,6 +475,113 @@ describe('acciones', () => {
       ['review_process_run', { p_run: 'r1', p_approve: false, p_comment: 'Falta la foto final' }],
       ['correct_process_run_value', { p_run: 'r1', p_key: 'temp', p_value: 22 }],
     ]);
+  });
+
+  describe('rechazar marcando las fotos que hay que repetir', () => {
+    // Tabla `photos` en memoria: aplica los filtros de cada consulta y guarda lo que se actualiza
+    let photos;
+    let log;
+    let onUpdate;
+    const card = (id, over = {}) => ({ id, damage_id: 'd1', process_id: 2, zone_id: null, is_active: true, quality_rejected: false, ...over });
+    const matches = (row, ops) => ops.every(([op, col, v]) => (op === 'eq' || op === 'is' ? row[col] === v : op === 'in' ? v.includes(row[col]) : true));
+    const marked = () => photos.filter((p) => p.quality_rejected).map((p) => p.id);
+    const updates = () => callsOf('photos').map((c) => c.ops.find((o) => o[0] === 'update')).filter(Boolean).map((o) => o[1]);
+
+    beforeEach(() => {
+      photos = [card('f1'), card('f2'), card('f3')];
+      log = [];
+      onUpdate = null;
+      state.rpc.mockImplementation(async (fn) => { log.push(fn); return { data: null, error: null }; });
+      state.responses.process_runs = ok([{ damage_id: 'd1', process_id: 2, zone_id: null, status: 'RECHAZADO' }]);
+      state.responses.photos = (call) => {
+        const update = call.ops.find((o) => o[0] === 'update');
+        log.push(update ? 'update' : 'select');
+        const failure = update && onUpdate?.();
+        if (failure) return failure;
+        const rows = photos.filter((p) => matches(p, call.ops));
+        if (update) rows.forEach((p) => Object.assign(p, update[1]));
+        return ok(rows.map((p) => ({ id: p.id, quality_rejected: p.quality_rejected })));
+      };
+    });
+
+    it('sin fotos: rechaza y no actualiza ninguna', async () => {
+      await repo.reject('r1', 'Falta la foto final');
+      expect(state.rpc.mock.calls).toEqual([['review_process_run', { p_run: 'r1', p_approve: false, p_comment: 'Falta la foto final' }]]);
+      expect(updates()).toEqual([]);
+    });
+
+    it('con dos fotos: primero rechaza y después marca solo esas, y solo esa columna', async () => {
+      await repo.reject('r1', 'Falta la foto final', ['f1', 'f3']);
+      expect(marked()).toEqual(['f1', 'f3']);
+      expect(updates()).toEqual([{ quality_rejected: true }]);
+      expect(log).toEqual(['review_process_run', 'select', 'update']);
+    });
+
+    it('quita la marca de un rechazo anterior, con o sin fotos nuevas', async () => {
+      photos[1].quality_rejected = true;
+      await repo.reject('r1', 'Falta la foto final', ['f1']);
+      expect(marked()).toEqual(['f1']);
+      await repo.reject('r1', 'Falta la foto final', []);
+      expect(marked()).toEqual([]);
+    });
+
+    it('no toca las fotos de otra zona, otro proceso, otro daño ni las reemplazadas', async () => {
+      const others = [card('z', { zone_id: 'zA' }), card('p', { process_id: 3 }), card('d', { damage_id: 'd2' }), card('i', { is_active: false })];
+      others.forEach((p) => { p.quality_rejected = true; });
+      photos.push(...others);
+      await repo.reject('r1', 'Falta la foto final', ['f1']);
+      expect(marked()).toEqual(['f1', 'z', 'p', 'd', 'i']);
+    });
+
+    it('en una zona acota a las fotos de esa zona', async () => {
+      state.responses.process_runs = ok([{ damage_id: 'd1', process_id: 2, zone_id: 'zA', status: 'RECHAZADO' }]);
+      photos.push(card('z1', { zone_id: 'zA' }), card('z2', { zone_id: 'zA', quality_rejected: true }), card('zB', { zone_id: 'zB', quality_rejected: true }));
+      await repo.reject('r1', 'Falta la foto final', ['z1']);
+      expect(marked()).toEqual(['z1', 'zB']);
+    });
+
+    it('una foto que no es de esa tarjeta no se marca y se avisa', async () => {
+      photos.push(card('z', { zone_id: 'zA' }));
+      await expect(repo.reject('r1', 'Falta la foto final', ['f1', 'z'])).rejects.toMatchObject({ rejected: true });
+      expect(marked()).toEqual([]);
+    });
+
+    it('si falla el rechazo no lee ni marca fotos, y el error no dice que se rechazó', async () => {
+      state.rpc.mockResolvedValue({ data: null, error: { message: 'Sin permiso' } });
+      const error = await repo.reject('r1', 'Falta la foto final', ['f1']).catch((e) => e);
+      expect(error.message).toBe('Sin permiso');
+      expect(error.rejected).toBeUndefined();
+      expect(callsOf('photos')).toHaveLength(0);
+    });
+
+    it('si falla la marca reintenta una vez, sin volver a rechazar', async () => {
+      let n = 0;
+      onUpdate = () => (n++ === 0 ? { data: null, error: { message: 'red' } } : null);
+      await repo.reject('r1', 'Falta la foto final', ['f1']);
+      expect(marked()).toEqual(['f1']);
+      expect(state.rpc).toHaveBeenCalledTimes(1);
+    });
+
+    it('si la marca falla dos veces, el error dice que el proceso sí se rechazó', async () => {
+      onUpdate = () => ({ data: null, error: { message: 'red' } });
+      await expect(repo.reject('r1', 'Falta la foto final', ['f1'])).rejects.toMatchObject({ rejected: true, message: 'red' });
+      expect(updates()).toHaveLength(2);
+      expect(state.rpc).toHaveBeenCalledTimes(1);
+    });
+
+    it('si las reglas filtran filas sin dar error, también es un fallo', async () => {
+      onUpdate = () => ok([{ id: 'f1' }]);
+      await expect(repo.reject('r1', 'Falta la foto final', ['f1', 'f2'])).rejects.toMatchObject({ rejected: true });
+    });
+
+    it('markPhotos solo marca; si el técnico ya reenvió el proceso, no toca nada', async () => {
+      await repo.markPhotos('r1', ['f2']);
+      expect(marked()).toEqual(['f2']);
+      state.responses.process_runs = ok([{ damage_id: 'd1', process_id: 2, zone_id: null, status: 'ENVIADO_A_CALIDAD' }]);
+      await expect(repo.markPhotos('r1', ['f1'])).rejects.toThrow('ya no está rechazado');
+      expect(marked()).toEqual(['f2']);
+      expect(state.rpc).not.toHaveBeenCalled();
+    });
   });
 
   it('ya no expone release: la libera Calidad al aceptar el informe', () => {

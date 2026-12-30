@@ -1,4 +1,4 @@
-import { dateLocale } from '@/i18n/tx';
+import { dateLocale, tx } from '@/i18n/tx';
 import { zonedDateTime } from '@/lib/workHours';
 
 const round = (v, factor) => (typeof v === 'number' ? String(Math.round(v * factor) / factor) : String(v ?? '—'));
@@ -30,3 +30,6 @@ export const numberRepeats = (labels) => {
     return n === 1 ? label : `${label} (${n})`;
   });
 };
+
+/** Nombre de cada foto por su tipo; el mismo en la tarjeta y en el diálogo de rechazo. */
+export const photoLabels = (photos) => numberRepeats(photos.map((p) => p.typeName ?? tx('Foto')));
