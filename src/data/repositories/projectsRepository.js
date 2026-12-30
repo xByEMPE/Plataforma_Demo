@@ -117,17 +117,36 @@ const byTeam = (ids, teamOf) => {
   return [...groups];
 };
 
+/** Todas las filas de técnicos del proyecto (activas e inactivas). */
+const readTechnicians = async (projectId) =>
+  unwrap(await supabase.from('project_technicians').select('collaborator_id, is_active, team_id').eq('project_id', projectId)).data;
+
 /**
- * Deja los técnicos del proyecto como `wanted`, comparando contra TODAS sus filas (activas e inactivas): los quitados
- * se desactivan con fecha de salida de hoy, los que estuvieron y vuelven se reactivan sin fecha de salida (como el
- * reemplazo autorizado de la base, apply_personnel_replacement) y los nuevos se insertan con fecha de inicio de hoy.
+ * Solo las bajas: desactiva a los técnicos activos que ya no están en `wanted`. Va antes de guardar el proyecto para que
+ * liberen su lugar (un choque de fechas con otro proyecto se evalúa contra lo vigente).
+ */
+const removeTechnicians = async (projectId, wanted) => {
+  const want = new Set(wanted ?? []);
+  const rows = (await readTechnicians(projectId)) ?? [];
+  const off = rows.filter((t) => t.is_active !== false && !want.has(t.collaborator_id)).map((t) => t.collaborator_id);
+  if (off.length > 0) {
+    failOn(
+      await supabase.from('project_technicians').update({ is_active: false, end_date: todayLocal() }).eq('project_id', projectId).in('collaborator_id', off),
+      'No se pudo actualizar el equipo',
+    );
+  }
+  // Lo leído, ya con las bajas aplicadas: `syncTechnicians` parte de ahí (no vuelve a leer).
+  return rows.map((t) => (off.includes(t.collaborator_id) ? { ...t, is_active: false } : t));
+};
+
+/**
+ * Deja los técnicos del proyecto como `wanted`, comparando contra TODAS sus filas (`data`, ya con las bajas de
+ * `removeTechnicians`): los que estuvieron y vuelven se reactivan sin fecha de salida (como el reemplazo autorizado de
+ * la base, apply_personnel_replacement) y los nuevos se insertan con fecha de inicio de hoy.
  * Nunca se borran filas. `teams` ({ colaborador: equipo|null }) fija el equipo de los nuevos y reactivados (sin entrada
  * → sin equipo) y cambia el de los activos que lo traen distinto; un activo sin entrada conserva el suyo.
  */
-const syncTechnicians = async (projectId, wanted, teams = {}, droppedTeams = new Set()) => {
-  const { data } = unwrap(
-    await supabase.from('project_technicians').select('collaborator_id, is_active, team_id').eq('project_id', projectId),
-  );
+const syncTechnicians = async (projectId, wanted, teams = {}, droppedTeams = new Set(), data) => {
   const active = new Set();
   const known = new Set();
   const currentTeam = new Map();
@@ -138,7 +157,6 @@ const syncTechnicians = async (projectId, wanted, teams = {}, droppedTeams = new
   });
   const teamOf = (id) => teams[id] ?? null;
   const want = new Set(wanted ?? []);
-  const off = [...active].filter((id) => !want.has(id));
   const back = [...want].filter((id) => known.has(id) && !active.has(id));
   const added = [...want].filter((id) => !known.has(id));
   // Un activo sin entrada que estaba en un equipo desactivado queda sin equipo.
@@ -150,7 +168,6 @@ const syncTechnicians = async (projectId, wanted, teams = {}, droppedTeams = new
   const update = (patch, ids) =>
     supabase.from('project_technicians').update(patch).eq('project_id', projectId).in('collaborator_id', ids);
   const msg = 'No se pudo actualizar el equipo';
-  if (off.length > 0) failOn(await update({ is_active: false, end_date: todayLocal() }, off), msg);
   for (const [teamId, ids] of byTeam(back, teamOf)) {
     failOn(await update({ is_active: true, end_date: null, team_id: teamId }, ids), msg);
   }
@@ -726,7 +743,7 @@ const repository = {
   /**
    * Guarda los cambios del asistente en un proyecto existente. Conserva código, estado y aprobaciones (no se envían).
    * Un proyecto concluido no se edita: se rechaza antes de escribir y el update además exige que siga sin concluir.
-   * Orden: quitar aerogeneradores del proyecto → el proyecto → agregar aerogeneradores → equipos → su reparto → técnicos.
+   * Orden: quitar aerogeneradores → bajas de técnicos → el proyecto → agregar aerogeneradores → equipos → su reparto → altas de técnicos.
    */
   async updateProject(id, draft) {
     if (!UUID.test(String(id ?? ''))) throw new Error(NOT_FOUND);
@@ -745,6 +762,8 @@ const repository = {
     // (daños o capturas) no se escribió nada más: ni el proyecto, ni los nuevos, ni equipos, ni técnicos.
     const turbinePlan = Array.isArray(draft.turbineIds) ? await planProjectTurbines(id, draft.turbineIds) : null;
     if (turbinePlan) await removeProjectTurbines(id, turbinePlan.removed);
+    // Las bajas de técnicos van antes del proyecto (liberan su lugar); las altas, al final: la base rechaza un choque (23P01).
+    const technicianRows = await removeTechnicians(id, draft.technicianIds);
     let update = supabase
       .from('projects_backoffice')
       .update({ ...editableColumns(draft), ...(returned && { return_reason: null }) })
@@ -763,7 +782,22 @@ const repository = {
     // También en ejecución: editar cambia técnicos y su equipo sin pasar por el reemplazo de personal.
     const { ids, dropped } = teamPlan ? await applyTeams(teamPlan) : { ids: null, dropped: new Set() };
     if (ids) await syncTeamTurbines(id, draft.teams, ids, dropped);
-    await syncTechnicians(id, draft.technicianIds, teamsByTechnician(draft.technicianTeams, ids), dropped);
+    await syncTechnicians(id, draft.technicianIds, teamsByTechnician(draft.technicianTeams, ids), dropped, technicianRows);
+  },
+
+  /**
+   * Técnicos ocupados en otro proyecto vigente con fechas cruzadas con [start, end] (RPC `technicians_busy`).
+   * Un registro por técnico (su primer choque): { colaborador: { code, start, end } }. Sin alguna fecha → {}.
+   * `projectId` null = proyecto nuevo; el proyecto dado no cuenta contra sí mismo.
+   */
+  async listBusyTechnicians(projectId, start, end) {
+    if (!start || !end) return {};
+    const { data } = unwrap(await supabase.rpc('technicians_busy', { p_project: projectId ?? null, p_start: start, p_end: end }));
+    const busy = {};
+    (data ?? []).forEach((r) => {
+      if (!busy[r.collaborator_id]) busy[r.collaborator_id] = { code: r.project_code, start: r.start_date, end: r.end_date };
+    });
+    return busy;
   },
 
   /** Equipos activos del proyecto (para asignar técnicos al editar), por su orden. Un id que no es UUID → []. */

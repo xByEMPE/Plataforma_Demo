@@ -35,7 +35,7 @@ const unassignedNote = (n) =>
  * `damageCounts` (id de equipo → daños, leído de la base) bloquea «Quitar» en esos equipos.
  * `turbines` son los del parque: «Elegir aerogeneradores» solo ofrece los elegidos para el proyecto (`draft.turbineIds`).
  */
-const TeamBoard = ({ draft, set, people, damageCounts = {}, turbines: parkTurbines = [] }) => {
+const TeamBoard = ({ draft, set, people, damageCounts = {}, turbines: parkTurbines = [], busy = {} }) => {
   useTranslation();
   // Solo se reparten los aerogeneradores del proyecto (paso 3); sin `turbineIds` en el borrador, todos los del parque.
   const projectTurbineIds = draft.turbineIds;
@@ -58,6 +58,8 @@ const TeamBoard = ({ draft, set, people, damageCounts = {}, turbines: parkTurbin
     const person = roster.find((p) => p.id === id);
     const team = labeled.find((t) => t.key === teamKey);
     if (!person || !team) return;
+    // Ocupado en otro proyecto y aún fuera de este: no se agrega (la base tampoco lo deja guardar).
+    if (busy[id] && !draft.technicianIds.includes(id)) return;
     if (draft.technicianIds.includes(id) && assigned[id] === teamKey) return;
     set((prev) => ({
       technicianIds: prev.technicianIds.includes(id) ? prev.technicianIds : [...prev.technicianIds, id],
@@ -155,7 +157,7 @@ const TeamBoard = ({ draft, set, people, damageCounts = {}, turbines: parkTurbin
           </div>
           <p className="text-xs text-ink-muted">{total === 1 ? tx('1 técnico asignado') : tx('{{n}} técnicos asignados', { n: total })}</p>
         </section>
-        <TechnicianPool roster={roster} teams={labeled} assignedIds={draft.technicianIds} teamOf={teamOf} />
+        <TechnicianPool roster={roster} teams={labeled} assignedIds={draft.technicianIds} teamOf={teamOf} busy={busy} />
       </div>
     </div>
   );

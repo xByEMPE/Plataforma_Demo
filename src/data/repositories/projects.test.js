@@ -723,6 +723,42 @@ describe('decideCommercialApproval', () => {
   });
 });
 
+describe('listBusyTechnicians', () => {
+  it('llama a la RPC y arma un registro por técnico con su primer choque', async () => {
+    state.rpc.mockResolvedValue({
+      data: [
+        { collaborator_id: 'c1', project_code: 'PE-0001-26', start_date: '2027-03-01', end_date: '2027-03-31' },
+        { collaborator_id: 'c1', project_code: 'PE-0002-26', start_date: '2027-04-01', end_date: '2027-04-10' },
+        { collaborator_id: 'c2', project_code: 'PE-0003-26', start_date: '2027-03-05', end_date: '2027-03-06' },
+      ],
+      error: null,
+    });
+    const busy = await repo.listBusyTechnicians('p-1', '2027-03-01', '2027-03-31');
+    expect(state.rpc).toHaveBeenCalledWith('technicians_busy', { p_project: 'p-1', p_start: '2027-03-01', p_end: '2027-03-31' });
+    expect(busy).toEqual({
+      c1: { code: 'PE-0001-26', start: '2027-03-01', end: '2027-03-31' },
+      c2: { code: 'PE-0003-26', start: '2027-03-05', end: '2027-03-06' },
+    });
+  });
+
+  it('proyecto nuevo (null) se manda como p_project null', async () => {
+    state.rpc.mockResolvedValue({ data: [], error: null });
+    await repo.listBusyTechnicians(null, '2027-03-01', '2027-03-31');
+    expect(state.rpc).toHaveBeenCalledWith('technicians_busy', { p_project: null, p_start: '2027-03-01', p_end: '2027-03-31' });
+  });
+
+  it('sin alguna fecha no llama a la RPC y devuelve {}', async () => {
+    expect(await repo.listBusyTechnicians('p-1', '', '2027-03-31')).toEqual({});
+    expect(await repo.listBusyTechnicians('p-1', '2027-03-01', null)).toEqual({});
+    expect(state.rpc).not.toHaveBeenCalled();
+  });
+
+  it('un error de la RPC se propaga', async () => {
+    state.rpc.mockResolvedValue({ data: null, error: { code: '42501', message: 'permission denied' } });
+    await expect(repo.listBusyTechnicians(null, '2027-03-01', '2027-03-31')).rejects.toThrow();
+  });
+});
+
 describe('updateProject', () => {
   const ID = '11111111-1111-4111-8111-111111111111';
   const draft = {
@@ -804,6 +840,19 @@ describe('updateProject', () => {
     ]);
     expect(writes.find((c) => opsOf(c, 'update')[0]?.[1]?.is_active === true)).toBeUndefined(); // b intacto
     expect(writes).toHaveLength(2);
+  });
+
+  it('el orden de escritura es bajas de técnicos → update del proyecto → altas de técnicos', async () => {
+    state.responses.projects_backoffice = project();
+    state.responses.project_technicians = technicians([{ collaborator_id: 'a', is_active: true }, { collaborator_id: 'b', is_active: true }]);
+    await repo.updateProject(ID, draft);
+    const at = (pred) => state.calls.findIndex(pred);
+    const off = at((c) => c.table === 'project_technicians' && opsOf(c, 'update')[0]?.[1]?.is_active === false);
+    const proj = at((c) => c.table === 'projects_backoffice' && opsOf(c, 'update').length > 0);
+    const ins = at((c) => c.table === 'project_technicians' && opsOf(c, 'insert').length > 0);
+    expect(off).toBeGreaterThanOrEqual(0);
+    expect(off).toBeLessThan(proj);
+    expect(proj).toBeLessThan(ins);
   });
 
   it('updateProject reactiva a un técnico que estuvo en el proyecto y limpia su fecha de salida', async () => {
@@ -905,7 +954,7 @@ describe('updateProject', () => {
     // Sin `or`: PostgREST local rechaza `or=` en un PATCH. Se usa el estado leído.
     expect(opsOf(updateOf(), 'not')).toContainEqual(['not', 'status', 'in', '(finalizado,cancelado,rechazado)']);
     expect(opsOf(updateOf(), 'or')).toEqual([]);
-    expect(callsOf('project_technicians')).toHaveLength(0);
+    expect(callsOf('project_technicians').filter((c) => opsOf(c, 'update').length || opsOf(c, 'insert').length)).toHaveLength(0);
   });
 
   it('un proyecto sin estado (status null) se puede guardar: el filtro de concluidos no lo excluye', async () => {
@@ -1172,7 +1221,7 @@ describe('updateProject', () => {
       state.responses.project_teams = (call) =>
         opsOf(call, 'insert').length ? { data: null, error: { message: 'row-level security' } } : { data: existing, error: null };
       await expect(repo.updateProject(ID, { ...draft, teams: [...sameTeams, { key: 'new-1', name: 'Otro' }] })).rejects.toThrow(/row-level security/);
-      expect(callsOf('project_technicians')).toHaveLength(0);
+      expect(callsOf('project_technicians').filter((c) => opsOf(c, 'update').length || opsOf(c, 'insert').length)).toHaveLength(0);
     });
   });
 

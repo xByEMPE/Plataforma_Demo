@@ -20,13 +20,15 @@ const BASE = { teams: TEAMS, technicianIds: [], technicianTeams: {} };
 // Réplica del `set` de la página: acepta un parche o una función `prev => parche`.
 const latest = { draft: null };
 const WTGS = [1, 2, 3].map((n) => ({ id: `w${n}`, name: `WTG 0${n}` }));
-const Harness = ({ initial = BASE, damageCounts, turbines = [] }) => {
+const BUSY = { p2: { code: 'PE-0001-26', start: '2027-03-01', end: '2027-03-31' } };
+const Harness = ({ initial = BASE, damageCounts, turbines = [], busy }) => {
   const [draft, setDraft] = useState(initial);
   latest.draft = draft;
   const set = (patch) => setDraft((prev) => ({ ...prev, ...(typeof patch === 'function' ? patch(prev) : patch) }));
-  return <TeamBoard draft={draft} set={set} people={PEOPLE} damageCounts={damageCounts} turbines={turbines} />;
+  return <TeamBoard draft={draft} set={set} people={PEOPLE} damageCounts={damageCounts} turbines={turbines} busy={busy} />;
 };
-const setup = (initial, damageCounts, turbines) => render(<Harness initial={initial} damageCounts={damageCounts} turbines={turbines} />);
+const setup = (initial, damageCounts, turbines, busy) =>
+  render(<Harness initial={initial} damageCounts={damageCounts} turbines={turbines} busy={busy} />);
 
 const dataTransfer = () => {
   const store = {};
@@ -163,6 +165,29 @@ describe('TeamBoard', () => {
     expect(within(pool()).queryByRole('combobox')).toBeNull();
     expect(screen.queryByRole('button', { name: /^Mover/ })).toBeNull();
     expect(row('Beto Luna')).toHaveAttribute('draggable', 'true');
+  });
+
+  it('un técnico ocupado en otro proyecto no se arrastra, muestra dónde está y no cuenta como disponible', () => {
+    setup(BASE, undefined, undefined, BUSY);
+    expect(row('Beto Luna')).toHaveAttribute('draggable', 'false');
+    expect(within(row('Beto Luna')).getByText('En PE-0001-26 · 1 mar – 31 mar')).toBeInTheDocument();
+    expect(row('Arath Soto')).toHaveAttribute('draggable', 'true');
+    expect(screen.getByRole('button', { name: 'Disponibles (2)' })).toBeInTheDocument();
+  });
+
+  it('soltar a un técnico ocupado en un equipo no lo agrega', () => {
+    setup(BASE, undefined, undefined, BUSY);
+    dropOn(row('Beto Luna'), card('Equipo 1'));
+    expect(latest.draft.technicianIds).toEqual([]);
+    expect(latest.draft.technicianTeams).toEqual({});
+  });
+
+  it('un técnico del proyecto que además choca se muestra con su equipo y una nota, y se puede quitar', () => {
+    setup({ ...BASE, technicianIds: ['p2'], technicianTeams: { p2: 't-1' } }, undefined, undefined, BUSY);
+    expect(within(row('Beto Luna')).getByText('Equipo 1', { selector: 'span' })).toBeInTheDocument();
+    expect(within(row('Beto Luna')).getByText('Choca: En PE-0001-26 · 1 mar – 31 mar')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Quitar a Beto Luna del proyecto' }));
+    expect(latest.draft.technicianIds).toEqual([]);
   });
 
   it('contadores, filtros y buscador', () => {

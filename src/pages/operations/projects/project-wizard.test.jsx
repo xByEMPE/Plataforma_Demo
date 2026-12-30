@@ -11,7 +11,7 @@ import { nextProjectCode } from '@/data/repositories/projectCode';
 const mocks = vi.hoisted(() => ({
   repo: {
     listServices: vi.fn(), listParks: vi.fn(), listCollaborators: vi.fn(), listCodesForYear: vi.fn(), createProject: vi.fn(),
-    getProjectDraft: vi.fn(), updateProject: vi.fn(), listParkTurbines: vi.fn(),
+    getProjectDraft: vi.fn(), updateProject: vi.fn(), listParkTurbines: vi.fn(), listBusyTechnicians: vi.fn(),
   },
   // Pantalla de daños del paso 5 (la misma de la pestaña «Daños»).
   damages: { getPermissions: vi.fn(), listDamages: vi.fn(), getCatalogs: vi.fn(), listPhotos: vi.fn() },
@@ -129,6 +129,7 @@ beforeEach(() => {
   mocks.repo.listCodesForYear.mockResolvedValue([`PE-162-${YY}`, `PE-160-${YY}`]);
   mocks.repo.createProject.mockResolvedValue({ id: 'new-id', code: `PE-0163-${YY}` });
   mocks.repo.listParkTurbines.mockImplementation(async (parkId) => PARK_TURBINES[parkId] ?? []);
+  mocks.repo.listBusyTechnicians.mockResolvedValue({});
   Object.values(mocks.damages).forEach((f) => f.mockReset());
   mocks.damages.getPermissions.mockResolvedValue({ canManage: true, canRead: true });
   mocks.damages.listDamages.mockResolvedValue([]);
@@ -405,6 +406,29 @@ describe('ProjectWizardPage', () => {
     const sent = mocks.repo.createProject.mock.calls[0][0];
     expect(sent.turbineIds).toEqual(['w1']);
     expect(sent.teams).toEqual([{ key: 'new-1', name: 'Equipo 1', turbineIds: [] }]);
+  });
+
+  it('al entrar al paso 4 consulta los técnicos ocupados con las fechas; si cambian y vuelve, consulta de nuevo', async () => {
+    mocks.repo.listBusyTechnicians.mockResolvedValue({ c4: { code: 'PE-0001-26', start: '2027-03-01', end: '2027-03-31' } });
+    renderWizard();
+    await fillToTeam();
+    await waitFor(() => expect(mocks.repo.listBusyTechnicians).toHaveBeenCalledWith(null, '2026-12-01', '2027-01-15'));
+    expect(await within(pool()).findByText('En PE-0001-26 · 1 mar – 31 mar')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Editar Fechas y alcance' }));
+    choose('Fecha de fin', '2027-02-01');
+    fireEvent.click(screen.getByRole('button', { name: '4. Equipo' }));
+    await waitFor(() => expect(mocks.repo.listBusyTechnicians).toHaveBeenCalledWith(null, '2026-12-01', '2027-02-01'));
+  });
+
+  it('error de choque (23P01) al guardar muestra el mensaje de la base y sigue en el paso 4', async () => {
+    mocks.repo.createProject.mockRejectedValue(
+      Object.assign(new Error('Daniel Cruz ya está en PE-0001-26 del 01/03/2027 al 31/03/2027'), { code: '23P01' }),
+    );
+    renderWizard();
+    await fillAll();
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar a planeación' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Daniel Cruz ya está en PE-0001-26 del 01/03/2027 al 31/03/2027');
+    expect(screen.getByRole('region', { name: /^Técnicos \(/ })).toBeInTheDocument();
   });
 
   it('fin anterior al inicio bloquea Siguiente con un error visible', async () => {

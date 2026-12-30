@@ -164,6 +164,21 @@ const WizardScreen = ({ storageKey, initialDraft, project, onSavedToDamages }) =
   const step = steps[stepIndex];
   const errors = useMemo(() => stepErrors(step, draft, ctx), [step, draft, service, park, turbinesStatus, parkTurbines]); // eslint-disable-line react-hooks/exhaustive-deps
   const blocked = errors.missing.length + errors.invalid.length > 0;
+  // Técnicos ocupados en otro proyecto con fechas cruzadas con las de este: se piden al entrar al paso 4 y cada vez que
+  // cambian las fechas. Si la consulta falla no se marca a nadie (la base sigue rechazando el choque al guardar).
+  const [busyTechs, setBusyTechs] = useState({});
+  useEffect(() => {
+    if (step !== 'team') return undefined;
+    let cancelled = false;
+    setBusyTechs({});
+    Promise.resolve(repo.listBusyTechnicians?.(projectId ?? null, draft.startDate, draft.endDate))
+      .then((map) => !cancelled && setBusyTechs(map ?? {}))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step, projectId, draft.startDate, draft.endDate]);
   const code = editing ? project.code : nextProjectCode(catalog.codes, year);
   // Daños por equipo tal como se leyeron de la base (no del borrador local, que puede ser viejo): bloquean «Quitar».
   const damageCounts = useMemo(
@@ -289,7 +304,7 @@ const WizardScreen = ({ storageKey, initialDraft, project, onSavedToDamages }) =
     ),
     team: (
       <>
-        <TeamStep draft={draft} set={set} people={catalog.people} line={service?.line} damageCounts={damageCounts} turbines={parkTurbines} />
+        <TeamStep draft={draft} set={set} people={catalog.people} line={service?.line} damageCounts={damageCounts} turbines={parkTurbines} busy={busyTechs} />
         {turbinesFailed ? <p role="status" className="mt-3 text-xs text-ink-muted">{tx('No se pudieron cargar los aerogeneradores del parque.')}</p> : null}
       </>
     ),

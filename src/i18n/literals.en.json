@@ -1217,6 +1217,8 @@
   "Disponibles ({{n}})": "Available ({{n}})",
   "En el proyecto ({{n}})": "In the project ({{n}})",
   "Disponible": "Available",
+  "En {{codigo}} · {{fechas}}": "In {{codigo}} · {{fechas}}",
+  "Choca: {{detalle}}": "Conflict: {{detalle}}",
   "{{nombre}} quitado del proyecto": "{{nombre}} removed from the project",
   "1 técnico del proyecto sin equipo · Arrastra cada nombre a su equipo": "1 project technician without a team · Drag each name to its team",
   "{{n}} técnicos del proyecto sin equipo · Arrastra cada nombre a su equipo": "{{n}} project technicians without a team · Drag each name to its team",

@@ -308,7 +308,7 @@ export const DatesStep = ({
  * Si nadie tiene el puesto de un menú, una pista lo dice (el coordinador es opcional: solo avisa).
  * `damageCounts` (id de equipo → daños asignados) llega de la base y bloquea «Quitar» en esos equipos.
  */
-export const TeamStep = ({ draft, set, people, line, damageCounts, turbines = [] }) => {
+export const TeamStep = ({ draft, set, people, line, damageCounts, turbines = [], busy = {} }) => {
   useTranslation();
   const errors = useMemo(() => validateStep('team', draft), [draft]);
   const personSelect = (id, label, field, role, nobody, optional = false) => {
@@ -340,7 +340,7 @@ export const TeamStep = ({ draft, set, people, line, damageCounts, turbines = []
           : personSelect('wz-plan', tx('Planner de palas'), 'plannerId', 'planner_palas', tx('Nadie tiene el puesto de planner de palas. Asígnalo en Colaboradores.'))}
         {personSelect('wz-coord', tx('Coordinador'), 'coordinatorId', 'coord_palas', tx('Nadie tiene el puesto de coordinador. Asígnalo en Colaboradores.'), true)}
       </div>
-      <TeamBoard draft={draft} set={set} people={people} damageCounts={damageCounts} turbines={turbines} />
+      <TeamBoard draft={draft} set={set} people={people} damageCounts={damageCounts} turbines={turbines} busy={busy} />
       {errors.length > 0 ? (
         <ul role="status" aria-live="polite" className="rounded-lg border border-error-border bg-error-bg px-4 py-3 text-sm text-error-text">
           {errors.map((m, i) => (
