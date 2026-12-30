@@ -35,6 +35,16 @@ describe('PageState', () => {
     expect(screen.getByText('contenido')).toBeInTheDocument();
   });
 
+  it('con keepPrevious, pasar de listo a error y volver no desmonta el contenido', () => {
+    const view = (status) => <PageState status={status} keepPrevious {...base}><input aria-label="nota" defaultValue="" /></PageState>;
+    const { rerender } = render(view('ready'));
+    const input = screen.getByLabelText('nota');
+    rerender(view('error'));
+    expect(screen.getByLabelText('nota')).toBe(input);
+    rerender(view('ready'));
+    expect(screen.getByLabelText('nota')).toBe(input);
+  });
+
   it('listo muestra el contenido', () => {
     render(<PageState status="ready" {...base}><p>contenido</p></PageState>);
     expect(screen.getByText('contenido')).toBeInTheDocument();

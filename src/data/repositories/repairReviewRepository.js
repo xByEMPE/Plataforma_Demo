@@ -1,4 +1,6 @@
 import { supabase } from '@/lib/supabase';
+import { objectName } from '@/lib/photoPath';
+import { tx } from '@/i18n/tx';
 
 // Repositorio de la revisión de reparaciones (Calidad, coordinador, planner de palas). Solo datos: sin textos de UI.
 // La base es la autoridad (RLS, guard_process_run_review y las funciones cal_05).
@@ -21,7 +23,7 @@ const DAMAGE_SELECT = `id, status, blade_position, is_archived, legacy_turbine_n
   turbine:wind_turbines(name),
   location:repair_locations(code),
   damage_type:repair_damage_types(name),
-  project:projects_backoffice(code, name, client:companies!projects_backoffice_client_id_fkey(name))`;
+  project:projects_backoffice(code, name, time_zone, client:companies!projects_backoffice_client_id_fkey(name))`;
 
 // Misma regla que `client_released_damages` (per_11): nombre del aerogenerador o, en datos heredados, el nombre legado.
 const turbineName = (d) => d.turbine?.name ?? d.legacy_turbine_name ?? null;
@@ -49,7 +51,7 @@ const fetchCollaborators = async (ids) =>
 
 const signUrl = async (path) => {
   try {
-    const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(path, SIGNED_URL_SECONDS);
+    const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(objectName(path), SIGNED_URL_SECONDS);
     return error ? null : (data?.signedUrl ?? null);
   } catch {
     return null;
@@ -81,6 +83,18 @@ const correctionsByKey = (rows, names) => {
 const sameJson = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const currentCorrection = (c, value) => (c && sameJson(c.newValue, value) ? { oldValue: c.oldValue, by: c.by, at: c.at } : null);
 
+// Claves de la app (RepairCatalog.kt) cuyo nombre en `repair_parameters` es otro. Las demás coinciden en minúsculas
+// (PROFUNDIDAD → profundidad). Solo sirven para la unidad que se muestra: el tipo decide cómo se guarda una corrección y no cambia.
+const UNIT_CODE = {
+  EXTRACCION_MAXIMA_CW: 'extraccion_max_cw',
+  EXTRACCION_MINIMA_SW: 'extraccion_min_sw',
+  TEMPERATURA_CURADO: 'temp_curado',
+  INICIO_TEMPERATURA_CURADO: 'temp_inicio_curado',
+  TEMPERATURA_MEDIA_CURADO: 'temp_media_curado',
+  TEMPERATURA_FIN_CURADO: 'temp_fin_curado',
+};
+const unitCode = (key) => UNIT_CODE[key] ?? key.toLowerCase();
+
 // Orden del catálogo (repair_processes.sort_order) y, a igualdad o sin dato, por id del proceso.
 const byCatalogOrder = (a, b) => {
   const sa = a.process?.sort_order ?? Number.MAX_SAFE_INTEGER;
@@ -88,16 +102,87 @@ const byCatalogOrder = (a, b) => {
   return sa - sb || a.process_id - b.process_id;
 };
 
+const blankToNull = (s) => (typeof s === 'string' && s.trim() ? s.trim() : null);
+
+// Total de los materiales con dos o más consumos en la misma unidad (con uno solo, el total ya es el consumo).
 const sumMaterials = (rows) => {
   const acc = new Map();
   rows.forEach((r) => {
     // Se agrupa por material (el código puede faltar) y unidad: unidades distintas no se suman.
     const key = `${r.material_id}|${r.unit}`;
-    const prev = acc.get(key) ?? { code: r.material?.code ?? null, name: r.material?.name ?? r.material?.code ?? null, unit: r.unit, quantity: 0 };
+    const prev = acc.get(key) ?? { code: r.material?.code ?? null, name: r.material?.name ?? r.material?.code ?? null, unit: r.unit, quantity: 0, count: 0 };
     prev.quantity += Number(r.quantity);
+    prev.count += 1;
     acc.set(key, prev);
   });
-  return [...acc.values()];
+  return [...acc.values()].filter((t) => t.count > 1).map(({ count, ...total }) => total);
+};
+
+const MATERIAL_SELECT = `id, material_id, quantity, unit, lot_serial, comment, photo_storage_path, photo_captured_at, recorded_by, recorded_at, process_id,
+  material:materials(code, name),
+  process:repair_processes(name, sort_order),
+  zone:repair_damage_zones(location:repair_locations(code))`;
+
+// Un consumo por entrada, en el orden de los procesos y luego por hora. `photo` nula = no se tomó; con `url` nula = no se pudo firmar.
+const toMaterials = (rows, collabs) => {
+  const order = (r) => r.process?.sort_order ?? Number.MAX_SAFE_INTEGER;
+  return Promise.all(
+    [...rows]
+      .sort((a, b) => order(a) - order(b) || String(a.recorded_at).localeCompare(String(b.recorded_at)))
+      .map(async (r) => ({
+        id: r.id,
+        code: r.material?.code ?? null,
+        name: r.material?.name ?? null,
+        quantity: Number(r.quantity),
+        unit: r.unit,
+        lot: blankToNull(r.lot_serial),
+        comment: blankToNull(r.comment),
+        // Nulo = consumo general del daño. El número es el que muestra la app; sin datos si el proceso falta en el catálogo
+        process: r.process_id == null ? null : { number: r.process?.sort_order ?? null, name: r.process?.name ?? null },
+        zone: r.zone?.location?.code ?? null,
+        technician: collabs.get(r.recorded_by)?.full_name ?? null,
+        at: r.recorded_at,
+        photo: r.photo_storage_path ? { url: await signUrl(r.photo_storage_path), capturedAt: r.photo_captured_at ?? null } : null,
+      })),
+  );
+};
+
+// Kit y herramientas marcadas del daño. Nunca lanza: si algo falla, `failed` y el resto del detalle sigue.
+const getDamageTools = async (damageId) => {
+  try {
+    const [kits, marks] = await Promise.all([
+      supabase.from('repair_damage_tool_kits').select('kit_code, includes_optional, confirmed_by, confirmed_at').eq('damage_id', damageId).then(unwrap),
+      supabase.from('repair_damage_tools').select('tool_id, is_used').eq('damage_id', damageId).then(unwrap),
+    ]);
+    const kit = kits?.[0] ?? null;
+    const [catalog, collabs] = await Promise.all([
+      fetchIn('tools', 'id, category, name, brand_model, serial_number, sort_order, is_active', 'id', uniq((marks ?? []).map((m) => m.tool_id))),
+      fetchCollaborators(uniq([kit?.confirmed_by])),
+    ]);
+    const toolMap = byId(catalog, 'id');
+    const order = (m) => toolMap.get(m.tool_id)?.sort_order ?? Number.MAX_SAFE_INTEGER;
+    const pick = (isUsed) => (marks ?? [])
+      .filter((m) => m.is_used === isUsed)
+      .sort((a, b) => order(a) - order(b) || a.tool_id - b.tool_id)
+      .map((m) => {
+        const t = toolMap.get(m.tool_id); // puede faltar en el catálogo: queda sin nombre ni categoría
+        return {
+          id: m.tool_id, category: t?.category ?? null, name: t?.name ?? null,
+          brandModel: blankToNull(t?.brand_model), serialNumber: blankToNull(t?.serial_number), isActive: t?.is_active !== false,
+        };
+      });
+    return {
+      failed: false,
+      kit: kit ? {
+        code: kit.kit_code, includesOptional: kit.includes_optional === true,
+        confirmedBy: collabs.get(kit.confirmed_by)?.full_name ?? null, confirmedAt: kit.confirmed_at,
+      } : null,
+      used: pick(true),
+      unused: pick(false),
+    };
+  } catch {
+    return { failed: true, kit: null, used: [], unused: [] };
+  }
 };
 
 // Daños «listos para liberar»: finalizados, no archivados, con al menos un proceso, todos (salvo NO_REALIZADO) APROBADO
@@ -141,8 +226,9 @@ const listQueue = async () => {
   const groups = new Map();
   runs.forEach((r) => {
     const at = r.submitted_at ?? r.updated_at;
-    const g = groups.get(r.damage_id) ?? { pending: 0, last: null, lastAt: '' };
+    const g = groups.get(r.damage_id) ?? { pending: 0, last: null, lastAt: '', since: at };
     g.pending += 1;
+    if (at < g.since) g.since = at;
     if (at >= g.lastAt) {
       g.lastAt = at;
       g.last = r;
@@ -150,7 +236,8 @@ const listQueue = async () => {
     groups.set(r.damage_id, g);
   });
 
-  const item = (d, technicianId, lastSubmittedAt, pending) => ({
+  // `pendingSince`: el envío más antiguo que sigue por revisar (nulo si ya no queda ninguno)
+  const item = (d, technicianId, lastSubmittedAt, pending, pendingSince = null) => ({
     damageId: d.id,
     projectCode: d.project?.code ?? null,
     projectName: d.project?.name ?? null,
@@ -160,6 +247,8 @@ const listQueue = async () => {
     damageType: d.damage_type?.name ?? null,
     technician: collabs.get(technicianId)?.full_name ?? null,
     lastSubmittedAt,
+    pendingSince,
+    timeZone: d.project?.time_zone ?? null,
     pending,
     readyToRelease: pending === 0,
   });
@@ -167,7 +256,7 @@ const listQueue = async () => {
 
   const pendingItems = [...groups.entries()]
     .filter(([id]) => damageMap.has(id))
-    .map(([id, g]) => item(damageMap.get(id), g.last.collaborator_id, g.lastAt, g.pending))
+    .map(([id, g]) => item(damageMap.get(id), g.last.collaborator_id, g.lastAt, g.pending, g.since))
     .sort(byOldest);
 
   // Los listos para liberar van después de los pendientes (cada grupo, del más viejo al más nuevo).
@@ -188,32 +277,51 @@ const getDamageReview = async (damageId) => {
   const allRuns = unwrap(
     await supabase
       .from('process_runs')
-      .select('id, process_id, collaborator_id, status, params, submitted_at, attempt, quality_comment, quality_reviewed_at, process:repair_processes(name, sort_order)')
+      .select('id, process_id, zone_id, collaborator_id, status, params, submitted_at, attempt, quality_comment, quality_reviewed_at, process:repair_processes(name, sort_order)')
       .eq('damage_id', damageId),
   ) ?? [];
-  const runs = allRuns.filter((r) => r.status !== 'NO_REALIZADO').sort(byCatalogOrder);
+  const zoneRows = unwrap(
+    await supabase.from('repair_damage_zones').select('id, is_active, location:repair_locations(code)').eq('damage_id', damageId),
+  ) ?? [];
+  const zoneMap = byId(zoneRows, 'id');
+  const zoneOf = (r) => (r.zone_id ? { code: zoneMap.get(r.zone_id)?.location?.code ?? null } : null); // nula = daño principal
+  // El mismo proceso puede estar en varias zonas: primero el daño principal y luego por zona
+  const zoneOrder = (r) => (r.zone_id ? `1${zoneOf(r).code ?? ''}` : '0');
+  const runs = allRuns
+    .filter((r) => r.status !== 'NO_REALIZADO')
+    .sort((a, b) => byCatalogOrder(a, b) || zoneOrder(a).localeCompare(zoneOrder(b)));
   const runIds = runs.map((r) => r.id);
   const keys = uniq(runs.flatMap((r) => Object.keys(r.params ?? {})));
 
-  const [collabs, parameters, corrections, photos, materialRows, signoffs] = await Promise.all([
-    fetchCollaborators(uniq(runs.map((r) => r.collaborator_id))),
-    fetchIn('repair_parameters', 'parameter_code, unit, description, value_type', 'parameter_code', keys),
+  const [parameters, corrections, photos, materialRows, signoffs, tools] = await Promise.all([
+    fetchIn('repair_parameters', 'parameter_code, unit, description, value_type', 'parameter_code', uniq([...keys, ...keys.map(unitCode)])),
     fetchIn('process_run_corrections', 'run_id, param_key, old_value, new_value, corrected_by, corrected_at', 'run_id', runIds),
-    supabase.from('photos').select('id, process_id, photo_type_id, storage_path').eq('damage_id', damageId).eq('is_active', true).then(unwrap),
-    supabase.from('repair_material_consumptions').select('material_id, quantity, unit, material:materials(code, name)').eq('damage_id', damageId).eq('voided', false).then(unwrap),
+    supabase.from('photos').select('id, process_id, zone_id, photo_type_id, storage_path, captured_at, quality_rejected, type:repair_photo_types(name, sort_order)').eq('damage_id', damageId).eq('is_active', true).then(unwrap),
+    supabase.from('repair_material_consumptions').select(MATERIAL_SELECT).eq('damage_id', damageId).eq('voided', false).then(unwrap),
     supabase.from('repair_damage_signoffs').select('signed_at').eq('damage_id', damageId).eq('signer_role', 'calidad').then(unwrap),
+    getDamageTools(damageId),
   ]);
-  const staff = byId(await fetchIn('staff_members', 'user_id, full_name', 'user_id', uniq(corrections.map((c) => c.corrected_by))), 'user_id');
+  const [collabs, staffRows] = await Promise.all([
+    fetchCollaborators(uniq([...runs.map((r) => r.collaborator_id), ...(materialRows ?? []).map((r) => r.recorded_by)])),
+    fetchIn('staff_members', 'user_id, full_name', 'user_id', uniq(corrections.map((c) => c.corrected_by))),
+  ]);
+  const staff = byId(staffRows, 'user_id');
   const paramMap = byId(parameters, 'parameter_code');
   const correctionMap = correctionsByKey(corrections, staff);
 
+  const typeOrder = (p) => p.type?.sort_order ?? Number.MAX_SAFE_INTEGER;
+  const sortedPhotos = [...(photos ?? [])].sort((a, b) => typeOrder(a) - typeOrder(b) || String(a.captured_at).localeCompare(String(b.captured_at)));
   const urls = new Map();
-  await Promise.all((photos ?? []).map(async (p) => urls.set(p.id, await signUrl(p.storage_path))));
+  const [materials] = await Promise.all([
+    toMaterials(materialRows ?? [], collabs),
+    ...sortedPhotos.map(async (p) => urls.set(p.id, await signUrl(p.storage_path))),
+  ]);
 
   const processes = runs.map((r) => ({
     runId: r.id,
     processId: r.process_id,
     processName: r.process?.name ?? null,
+    zone: zoneOf(r),
     status: r.status,
     attempt: r.attempt,
     submittedAt: r.submitted_at ?? null,
@@ -223,23 +331,28 @@ const getDamageReview = async (damageId) => {
     values: Object.entries(r.params ?? {}).map(([key, value]) => ({
       key,
       label: paramMap.get(key)?.description || key,
-      unit: paramMap.get(key)?.unit ?? null,
+      unit: paramMap.get(key)?.unit ?? paramMap.get(unitCode(key))?.unit ?? null,
       valueType: paramMap.get(key)?.value_type ?? null, // numeric | integer | text (repair_parameters); null si no está en el catálogo
       value,
       correction: currentCorrection(correctionMap.get(`${r.id}:${key}`), value),
     })),
-    photos: (photos ?? [])
-      .filter((p) => p.process_id === r.process_id)
-      .map((p) => ({ id: p.id, photoTypeId: p.photo_type_id, url: urls.get(p.id) ?? null })),
+    photos: sortedPhotos
+      .filter((p) => p.process_id === r.process_id && (p.zone_id ?? null) === (r.zone_id ?? null))
+      .map((p) => ({ id: p.id, typeName: p.type?.name ?? null, qualityRejected: p.quality_rejected === true, url: urls.get(p.id) ?? null })),
   }));
 
   const signedAt = signoffs?.[0]?.signed_at ?? null;
   const released = isReleased(damage, Boolean(signedAt));
   const releasedAt = released ? signedAt : null;
   return {
-    damage: { id: damage.id, ...damageHeader(damage), status: damage.status, released, releasedAt },
+    damage: {
+      id: damage.id, ...damageHeader(damage), timeZone: damage.project?.time_zone ?? null, status: damage.status, released, releasedAt,
+      hasZones: zoneRows.some((z) => z.is_active) || allRuns.some((r) => r.zone_id),
+    },
     processes,
-    materials: sumMaterials(materialRows ?? []),
+    materials,
+    materialTotals: sumMaterials(materialRows ?? []),
+    tools,
   };
 };
 
@@ -288,12 +401,84 @@ const listArchive = async () => {
     .sort((a, b) => a.client.localeCompare(b.client) || b.year - a.year || b.month - a.month);
 };
 
+// Un UPDATE que las reglas filtran no da error: se comprueba que cambiaron justo las filas pedidas.
+const setPhotoMark = async (ids, value) => {
+  if (!ids.length) return;
+  const rows = unwrap(await supabase.from('photos').update({ quality_rejected: value }).in('id', ids).eq('is_active', true).select('id')) ?? [];
+  if (rows.length !== ids.length) throw new Error(tx('No se actualizaron todas las fotos'));
+};
+
+const readRun = async (runId) =>
+  (unwrap(await supabase.from('process_runs').select('damage_id, process_id, zone_id, status, attempt, submitted_at, quality_comment, quality_reviewed_at').eq('id', runId)) ?? [])[0] ?? null;
+
+// Qué rechazo es: la app sube el intento y cambia la fecha de envío en cada reenvío, y la base pone la fecha de revisión en cada rechazo.
+const reviewOf = (run) => ({ comment: run.quality_comment, attempt: run.attempt, submittedAt: run.submitted_at, reviewedAt: run.quality_reviewed_at });
+const sameSubmission = (run, review) => (review.attempt == null || run.attempt === review.attempt) && (review.submittedAt == null || run.submitted_at === review.submittedAt);
+const isSameReject = (run, review) => run?.status === 'RECHAZADO' && sameSubmission(run, review)
+  && (review.reviewedAt ? run.quality_reviewed_at === review.reviewedAt : run.quality_comment === review.comment);
+
+/**
+ * Deja marcadas para repetir (`quality_rejected`) solo `photoIds` entre las fotos activas del proceso y la zona de `runId`. Se puede repetir:
+ * solo cambia las que hagan falta. Marca antes de quitar, para que nunca falte una de las pedidas. No toca nada si `review` ya no es el rechazo vigente.
+ * @returns {Promise<{ outcome: 'done', marked: number, missing: number } | { outcome: 'superseded' } | { outcome: 'notSaved' }>} `missing`: las
+ * elegidas que ya no están activas en esa tarjeta; `notSaved`: el envío sigue por revisar. Si falla, el error lleva en `review` el rechazo exacto que se leyó.
+ */
+const markPhotos = async (runId, photoIds, review) => {
+  const run = await readRun(runId);
+  if (!isSameReject(run, review)) {
+    const waiting = run?.status === 'ENVIADO_A_CALIDAD' && !review.reviewedAt && review.attempt != null && sameSubmission(run, review);
+    return { outcome: waiting ? 'notSaved' : 'superseded' };
+  }
+  try {
+    const card = supabase.from('photos').select('id, quality_rejected').eq('damage_id', run.damage_id).eq('process_id', run.process_id).eq('is_active', true);
+    const photos = unwrap(await (run.zone_id ? card.eq('zone_id', run.zone_id) : card.is('zone_id', null))) ?? [];
+    const wanted = new Set(photoIds);
+    const chosen = photos.filter((p) => wanted.has(p.id));
+    await setPhotoMark(chosen.filter((p) => !p.quality_rejected).map((p) => p.id), true);
+    await setPhotoMark(photos.filter((p) => p.quality_rejected && !wanted.has(p.id)).map((p) => p.id), false);
+    return { outcome: 'done', marked: chosen.length, missing: wanted.size - chosen.length };
+  } catch (e) {
+    throw Object.assign(new Error(e.message), { review: reviewOf(run) });
+  }
+};
+
+/**
+ * Rechaza y después marca las fotos por repetir: el rechazo reabre un daño finalizado, y antes de eso la base no deja tocar sus fotos.
+ * `sent` es el envío que se revisó ({ attempt, submittedAt }): si el rechazo da error, sirve para saber si aun así se guardó (respuesta perdida).
+ * Devuelve lo mismo que `markPhotos`. Un error con `rejected: true` se reintenta con `markPhotos(runId, photoIds, error.review)`, no con `reject`:
+ * el rechazo se guardó y falló la marca (dos veces) o, con `unconfirmed: true`, no se pudo comprobar si se guardó.
+ */
+const reject = async (runId, comment, photoIds = [], sent = {}) => {
+  const fallback = { ...sent, comment };
+  let review = { comment }; // recién confirmado por la base: basta el motivo
+  try {
+    await rpc('review_process_run', { p_run: runId, p_approve: false, p_comment: comment });
+  } catch (e) {
+    const run = await readRun(runId).catch(() => {
+      throw Object.assign(new Error(e.message), { rejected: true, unconfirmed: true, review: fallback });
+    });
+    if (!isSameReject(run, fallback)) throw e;
+    review = reviewOf(run);
+  }
+  let failure;
+  for (let i = 0; i < 2; i += 1) {
+    try {
+      return await markPhotos(runId, photoIds, review);
+    } catch (e) {
+      failure = e;
+      review = e.review ?? review;
+    }
+  }
+  throw Object.assign(new Error(failure.message), { rejected: true, unconfirmed: false, review: review.reviewedAt ? review : fallback });
+};
+
 const repository = {
   listQueue,
   getDamageReview,
   listArchive,
   approve: (runId) => rpc('review_process_run', { p_run: runId, p_approve: true, p_comment: null }),
-  reject: (runId, comment) => rpc('review_process_run', { p_run: runId, p_approve: false, p_comment: comment }),
+  reject,
+  markPhotos,
   correctValue: (runId, key, value) => rpc('correct_process_run_value', { p_run: runId, p_key: key, p_value: value }),
 };
 

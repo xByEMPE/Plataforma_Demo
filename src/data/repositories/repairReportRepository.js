@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase';
+import { objectName } from '@/lib/photoPath';
 
 // Repositorio del informe de reparación PRO-002 (técnico, coordinador/planner, Calidad y cliente). Solo datos: sin textos de UI.
 // La base es la autoridad: RLS decide qué ve cada rol (el cliente solo versiones ACEPTADAS, sin borrador ni observaciones)
@@ -299,7 +300,7 @@ const listParameterTypes = async (keys) => {
 
 const photoUrl = async (storagePath) => {
   try {
-    const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(storagePath, SIGNED_URL_SECONDS);
+    const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(objectName(storagePath), SIGNED_URL_SECONDS);
     return error ? null : (data?.signedUrl ?? null);
   } catch {
     return null;
