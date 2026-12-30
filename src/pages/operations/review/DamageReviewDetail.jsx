@@ -12,7 +12,7 @@ import Skeleton from '@/components/feedback/Skeleton';
 import { getRepairReviewRepository } from '@/data/repositories/repairReviewRepository';
 import DamageMaterials from './DamageMaterials';
 import DamageTools from './DamageTools';
-import { fmtDate, joinParts, numberRepeats, show } from './reviewFormat';
+import { fmtDate, fmtDateTime, joinParts, numberRepeats, show } from './reviewFormat';
 import { paramLabel } from './parameterLabels';
 import { parseCorrection } from './parseCorrection';
 import { BTN_INFO, BTN_SECONDARY, INPUT } from '@/lib/classes';
@@ -84,7 +84,7 @@ const ValueRow = ({ run, value: rawValue, canEdit, editing, busy, onEdit, onSave
   );
 };
 
-const ProcessCard = ({ run, hasZones, actionable, busy, onApprove, onReject, onCorrect }) => {
+const ProcessCard = ({ run, hasZones, timeZone, actionable, busy, onApprove, onReject, onCorrect }) => {
   const [editingKey, setEditingKey] = useState(null);
   const zone = zoneLabel(run, hasZones);
   return (
@@ -100,7 +100,7 @@ const ProcessCard = ({ run, hasZones, actionable, busy, onApprove, onReject, onC
             {(STATUS[run.status] ?? (() => run.status))()}
           </span>
         </div>
-        <p className="text-sm">{run.technician} · {tx('Intento {{n}}', { n: run.attempt })}{run.submittedAt ? ` · ${fmtDate(run.submittedAt)}` : ''}</p>
+        <p className="text-sm">{run.technician} · {tx('Intento {{n}}', { n: run.attempt })}{run.submittedAt ? ` · ${fmtDateTime(run.submittedAt, timeZone)}` : ''}</p>
         <div>
           <h4 className="text-sm font-bold">{tx('Valores capturados')}</h4>
           {run.values.length === 0 ? <p className="text-sm text-ink-muted">{tx('Sin valores capturados')}</p> : (
@@ -188,7 +188,7 @@ const DamageReviewDetail = ({ damageId, canReview = false, readOnly = false, foc
             {d.released ? <p className="text-sm font-semibold text-status-done">{tx('Liberado el {{fecha}}', { fecha: fmtDate(d.releasedAt) })}</p> : null}
           </div>
           {data.processes.map((run) => (
-            <ProcessCard key={run.runId} run={run} hasZones={d.hasZones} busy={busy} actionable={Boolean(enabled) && run.status === 'ENVIADO_A_CALIDAD'}
+            <ProcessCard key={run.runId} run={run} hasZones={d.hasZones} timeZone={d.timeZone} busy={busy} actionable={Boolean(enabled) && run.status === 'ENVIADO_A_CALIDAD'}
               onApprove={(id) => act((r) => r.approve(id), tx('Proceso aprobado'))}
               onReject={(id) => setRejectingRun(id)}
               onCorrect={(id, key, value) => act((r) => r.correctValue(id, key, value), tx('Valor corregido'))} />

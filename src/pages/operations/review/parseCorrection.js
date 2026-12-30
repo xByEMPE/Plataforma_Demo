@@ -3,8 +3,11 @@ import { tx } from '@/i18n/tx';
 // Número con punto o coma decimal («38,5»); nada de unidades ni separadores de miles (la base valida igual, cal_05).
 const NUMBER_RE = /^[-+]?(\d+([.,]\d*)?|[.,]\d+)$/;
 
+// «º» (ordinal, la tecla del teclado en español) vale como «°» (grado, el del catálogo)
+const comparable = (s) => s.toLowerCase().replaceAll('º', '°');
+
 const withoutUnit = (text, unit) =>
-  (text.toLowerCase().endsWith(unit.toLowerCase()) ? text.slice(0, -unit.length).trim() : text);
+  (comparable(text).endsWith(comparable(unit)) ? text.slice(0, -unit.length).trim() : text);
 
 /**
  * Valida un valor escrito a mano según el tipo del catálogo (`valueType` de repair_parameters) o, si el parámetro no está en el

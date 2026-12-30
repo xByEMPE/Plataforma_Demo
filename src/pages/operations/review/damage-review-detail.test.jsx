@@ -307,8 +307,17 @@ describe('DamageReviewDetail', () => {
     await waitFor(() => expect(mocks.repo.correctValue).toHaveBeenCalledWith('r1', 'temp_curado', 38.5));
   });
 
-  it('Corregir numérico: quita la misma unidad antes de guardar', async () => {
-    await correct('Temp. de curado', '40 °C', [{ key: 'temp_curado', label: 'Temp', unit: '°C', valueType: 'numeric', value: 38, correction: null }]);
+  it('la fecha de envío sale en la zona del proyecto, igual que en Mi panel', async () => {
+    const at = (timeZone) => review({ damage: { ...review().damage, timeZone }, processes: [run({ submittedAt: '2026-12-21T12:30:00Z' })] });
+    setup(at('Pacific/Kiritimati')); // UTC+14: ya es 22
+    expect(await screen.findByText(/Intento 2 · 22 dic 2026, 02:30/)).toBeInTheDocument();
+    setup(at('Pacific/Pago_Pago')); // UTC-11
+    expect(await screen.findByText(/Intento 2 · 21 dic 2026, 01:30/)).toBeInTheDocument();
+  });
+
+  // «º» (ordinal) es la tecla del teclado en español; «°» (grado) es el del catálogo
+  it.each(['40 °C', '40 ºC', '40ºc'])('Corregir numérico: quita la misma unidad antes de guardar («%s»)', async (typed) => {
+    await correct('Temp. de curado', typed, [{ key: 'temp_curado', label: 'Temp', unit: '°C', valueType: 'numeric', value: 38, correction: null }]);
     await waitFor(() => expect(mocks.repo.correctValue).toHaveBeenCalledWith('r1', 'temp_curado', 40));
   });
 
