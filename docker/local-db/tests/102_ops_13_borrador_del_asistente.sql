@@ -11,9 +11,13 @@
 -- T1  insertar A con workflow_state = 'BORRADOR' → ok; no está en la cola de comercial (predicado de ops_05).
 -- T2  A: editar el nombre lo deja en BORRADOR; cambiar status → 22023; BORRADOR → EN_PLANEACION ok; EN_PLANEACION → BORRADOR
 --     → 22023. B: BORRADOR → APROBADO como planner → rechazo (guard de ops_05); como postgres → 22023 (guard de ops_13).
--- T3  B con aerogeneradores, parque, equipo con reparto, técnico T y un daño (con zona) → discard_project_draft lo borra todo
---     (0 filas en cada tabla para ese id) y queda la auditoría PROJECT_DRAFT_DISCARDED con el código.
--- T4  C con un daño y una fila en damage_day_progress → 42501 y no se borra nada; igual con una captura en repair_photos.
+-- T3  B con aerogeneradores, parque, equipo con reparto, técnico T, un daño con ubicación (location_id, lo que pone el paso 5),
+--     una foto del paso 5 (project_damage_photos) y una herramienta sin marcar (is_used = false) → discard_project_draft lo
+--     borra todo (0 filas en cada tabla para ese id, foto y herramienta incluidas) y queda la auditoría
+--     PROJECT_DRAFT_DISCARDED con el código.
+-- T4  C con un daño; cada caso en su propia subtransacción (se deshace al final): damage_day_progress, repair_photos,
+--     una zona (repair_damage_zones), un kit confirmado (repair_damage_tool_kits) o una herramienta marcada (is_used)
+--     → 42501 y no se borra nada.
 -- T5  D (EN_PLANEACION) → 22023; el cliente sobre C → 42501; planner_mtto sobre C (Palas) → 42501; un id que no existe → 42501;
 --     anon no ejecuta la RPC.
 
@@ -60,7 +64,8 @@ CREATE FUNCTION pg_temp.filas(p uuid) RETURNS jsonb LANGUAGE sql AS $$
     'project_team_turbines', (SELECT count(*) FROM public.project_team_turbines WHERE project_id = p),
     'project_technicians',   (SELECT count(*) FROM public.project_technicians WHERE project_id = p),
     'repair_damages',        (SELECT count(*) FROM public.repair_damages WHERE project_id = p),
-    'repair_damage_zones',   (SELECT count(*) FROM public.repair_damage_zones z JOIN public.repair_damages d ON d.id = z.damage_id
+    'project_damage_photos', (SELECT count(*) FROM public.project_damage_photos WHERE project_id = p),
+    'repair_damage_tools',   (SELECT count(*) FROM public.repair_damage_tools x JOIN public.repair_damages d ON d.id = x.damage_id
                                WHERE d.project_id = p));
 $$;
 
@@ -68,9 +73,9 @@ DO $$
 DECLARE
   u_plan uuid; u_mtto uuid; u_cli uuid; v_colab uuid;
   v_farm uuid := 'ff20c24a-ad3f-4ed1-ac3f-9cd804883df0';   -- SEDENA
-  t uuid[]; v_loc smallint; v_tipo uuid;
+  t uuid[]; v_loc smallint; v_tipo uuid; v_tool smallint; v_kit text;
   pA uuid; pB uuid; pC uuid; pD uuid; cB text; vT uuid; v_team uuid; dB uuid; dC uuid;
-  v_err text; v_n int; v_f jsonb; v_antes jsonb; v_audit public.audit_logs;
+  v_err text; v_n int; v_f jsonb; v_antes jsonb; v_audit public.audit_logs; v_r record;
   sql_proy text := 'INSERT INTO public.projects_backoffice (name, service_line, status, workflow_state, wind_farm_id, start_date, end_date) '
                    'VALUES (%L, ''PALAS'', ''planificacion'', %L, %L, ''2027-07-01'', ''2027-07-10'') RETURNING id::text';
   sql_upd text := 'UPDATE public.projects_backoffice SET %s WHERE id = %L';
@@ -85,7 +90,9 @@ BEGIN
   SELECT array_agg(id ORDER BY name) INTO t FROM public.wind_turbines WHERE farm_id = v_farm;
   SELECT id INTO v_loc FROM public.repair_locations WHERE zone = 'root' AND side = 'LW';
   SELECT id INTO v_tipo FROM public.repair_damage_types WHERE is_active ORDER BY name LIMIT 1;
-  IF num_nulls(u_plan, u_mtto, u_cli, v_colab, v_loc, v_tipo) > 0 OR cardinality(t) < 3 THEN
+  SELECT min(id) INTO v_tool FROM public.tools;
+  SELECT min(code) INTO v_kit FROM public.field_tool_kits;
+  IF num_nulls(u_plan, u_mtto, u_cli, v_colab, v_loc, v_tipo, v_tool, v_kit) > 0 OR cardinality(t) < 3 THEN
     RAISE EXCEPTION 'prueba 102: faltan cuentas, aerogeneradores o catálogos';
   END IF;
 
@@ -157,8 +164,12 @@ BEGIN
                                          pB, vT, v_team)) IS NULL, 'T3 no se pudo poner al técnico';
   dB := (pg_temp.como(u_plan, format(sql_crear, pB, jsonb_build_array(
            jsonb_build_object('turbine_id', t[1], 'blade_position', 'A', 'location_id', v_loc, 'damage_type_id', v_tipo, 'severity', 2))))::uuid[])[1];
-  PERFORM pg_temp.app(format('INSERT INTO public.repair_damage_zones (id, damage_id, location_id, added_by, added_at) '
-                             'VALUES (gen_random_uuid(), %L, %s, %L, now())', dB, v_loc, v_colab));
+  ASSERT (SELECT location_id FROM public.repair_damages WHERE id = dB) = v_loc, 'T3 el daño no quedó con su ubicación';
+  -- foto del paso 5 (como en la prueba 92) y una herramienta sin marcar (no es trabajo de campo: ops_11)
+  INSERT INTO public.project_damage_photos (project_id, damage_id, storage_path, source)
+  VALUES (pB, dB, 'prueba102/' || dB || '/paso5.jpg', 'captura');
+  PERFORM pg_temp.app(format('INSERT INTO public.repair_damage_tools (damage_id, tool_id, is_used, marked_by, marked_at) '
+                             'VALUES (%L, %s, false, %L, now())', dB, v_tool, v_colab));
   v_f := pg_temp.filas(pB);
   ASSERT NOT EXISTS (SELECT 1 FROM jsonb_each_text(v_f) e WHERE e.value::int = 0), format('T3 faltan datos antes de descartar: %s', v_f);
 
@@ -166,7 +177,8 @@ BEGIN
   ASSERT v_err IS NULL, format('T3 descartar B: %s', v_err);
   v_f := pg_temp.filas(pB);
   ASSERT NOT EXISTS (SELECT 1 FROM jsonb_each_text(v_f) e WHERE e.value::int <> 0), format('T3 quedaron filas: %s', v_f);
-  ASSERT NOT EXISTS (SELECT 1 FROM public.repair_damage_zones WHERE damage_id = dB), 'T3 quedó la zona';
+  ASSERT NOT EXISTS (SELECT 1 FROM public.project_damage_photos WHERE damage_id = dB), 'T3 quedó la foto del paso 5';
+  ASSERT NOT EXISTS (SELECT 1 FROM public.repair_damage_tools WHERE damage_id = dB), 'T3 quedó la herramienta sin marcar';
   ASSERT EXISTS (SELECT 1 FROM public.collaborators WHERE id = vT), 'T3 se borró el colaborador';
   SELECT * INTO v_audit FROM public.audit_logs WHERE action = 'PROJECT_DRAFT_DISCARDED' AND record_id = pB::text;
   ASSERT FOUND, 'T3 sin auditoría PROJECT_DRAFT_DISCARDED';
@@ -180,20 +192,47 @@ BEGIN
                                          pC, ARRAY[t[1], t[2]])) IS NULL, 'T4 no se pudieron poner los aerogeneradores';
   dC := (pg_temp.como(u_plan, format(sql_crear, pC, jsonb_build_array(
            jsonb_build_object('turbine_id', t[2], 'blade_position', 'B', 'location_id', v_loc, 'damage_type_id', v_tipo, 'severity', 2))))::uuid[])[1];
-  PERFORM pg_temp.app(format('INSERT INTO public.damage_day_progress (id, project_id, turbine_id, damage_id, report_id, report_date, '
-                             'done_count_at_close, state, recorded_by, recorded_at) '
-                             'VALUES (gen_random_uuid(), %L, %L, %L, gen_random_uuid(), current_date, 0, ''CONCLUIDO'', %L, now())',
-                             pC, t[2], dC, v_colab));
+  -- cada caso en su propia subtransacción: se mete el trabajo de campo, se intenta descartar y se deshace con U0102
+  FOR v_r IN SELECT * FROM (VALUES
+    ('damage_day_progress',
+     format('INSERT INTO public.damage_day_progress (id, project_id, turbine_id, damage_id, report_id, report_date, '
+            'done_count_at_close, state, recorded_by, recorded_at) '
+            'VALUES (gen_random_uuid(), %L, %L, %L, gen_random_uuid(), current_date, 0, ''CONCLUIDO'', %L, now())',
+            pC, t[2], dC, v_colab)),
+    ('repair_photos',
+     format('INSERT INTO public.repair_photos (project_id, turbine_id, source, file_name) '
+            'VALUES (%L, %L, ''reparacion'', ''prueba102.jpg'')', pC, t[1])),
+    ('repair_damage_zones',
+     format('INSERT INTO public.repair_damage_zones (id, damage_id, location_id, added_by, added_at) '
+            'VALUES (gen_random_uuid(), %L, %s, %L, now())', dC, v_loc, v_colab)),
+    ('repair_damage_tool_kits',
+     format('INSERT INTO public.repair_damage_tool_kits (damage_id, kit_code, tool_ids, confirmed_by, confirmed_at) '
+            'VALUES (%L, %L, ARRAY[%s]::smallint[], %L, now())', dC, v_kit, v_tool, v_colab)),
+    ('repair_damage_tools (is_used)',
+     format('INSERT INTO public.repair_damage_tools (damage_id, tool_id, is_used, marked_by, marked_at) '
+            'VALUES (%L, %s, true, %L, now())', dC, v_tool, v_colab))
+  ) AS x(caso, ins) LOOP
+    BEGIN
+      PERFORM pg_temp.app(v_r.ins);
+      v_antes := pg_temp.filas(pC);
+      v_err := pg_temp.error_de(u_plan, format(sql_descartar, pC));
+      ASSERT v_err = '42501 El borrador ya tiene trabajo de campo; no se puede descartar',
+             format('T4 descartar con %s: %s', v_r.caso, coalesce(v_err, 'sin error'));
+      ASSERT pg_temp.filas(pC) = v_antes, format('T4 %s: se borró algo: %s → %s', v_r.caso, v_antes, pg_temp.filas(pC));
+      ASSERT EXISTS (SELECT 1 FROM public.repair_damages WHERE id = dC), format('T4 %s: se borró el daño', v_r.caso);
+      RAISE NOTICE 'T4 % impide descartar', v_r.caso;
+      RAISE EXCEPTION 'deshacer el caso' USING ERRCODE = 'U0102';
+    EXCEPTION WHEN SQLSTATE 'U0102' THEN
+      NULL;
+    END;
+  END LOOP;
+  ASSERT NOT EXISTS (SELECT 1 FROM public.repair_damage_zones WHERE damage_id = dC)
+     AND NOT EXISTS (SELECT 1 FROM public.repair_damage_tool_kits WHERE damage_id = dC)
+     AND NOT EXISTS (SELECT 1 FROM public.repair_damage_tools WHERE damage_id = dC)
+     AND NOT EXISTS (SELECT 1 FROM public.damage_day_progress WHERE project_id = pC)
+     AND NOT EXISTS (SELECT 1 FROM public.repair_photos WHERE project_id = pC),
+         'T4 un caso no se deshizo';
   v_antes := pg_temp.filas(pC);
-  v_err := pg_temp.error_de(u_plan, format(sql_descartar, pC));
-  ASSERT v_err LIKE '42501 %', format('T4 descartar con avance: %s', coalesce(v_err, 'sin error'));
-  ASSERT pg_temp.filas(pC) = v_antes, format('T4 se borró algo: %s → %s', v_antes, pg_temp.filas(pC));
-  PERFORM pg_temp.app(format('DELETE FROM public.damage_day_progress WHERE project_id = %L', pC));
-  PERFORM pg_temp.app(format('INSERT INTO public.repair_photos (project_id, turbine_id, source, file_name) '
-                             'VALUES (%L, %L, ''reparacion'', ''prueba102.jpg'')', pC, t[1]));
-  v_err := pg_temp.error_de(u_plan, format(sql_descartar, pC));
-  ASSERT v_err LIKE '42501 %', format('T4 descartar con captura: %s', coalesce(v_err, 'sin error'));
-  ASSERT pg_temp.filas(pC) = v_antes, format('T4 se borró algo (captura): %s → %s', v_antes, pg_temp.filas(pC));
   ASSERT NOT EXISTS (SELECT 1 FROM public.audit_logs WHERE action = 'PROJECT_DRAFT_DISCARDED' AND record_id = pC::text),
          'T4 quedó auditoría de un descarte negado';
   RAISE NOTICE 'T4 ok: con trabajo de campo se niega y no se borra nada: %', v_err;

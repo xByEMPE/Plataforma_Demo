@@ -1,5 +1,6 @@
--- ops_13_borrador_del_asistente.sql  (APLICADA en avances-norm-db el 2026-12-30; pruebas 102, 49, 50, 76, 78, 87 y 90–101 en
--- verde. SOLO Docker; la nube de pruebas solo con aprobación del usuario)
+-- ops_13_borrador_del_asistente.sql  (APLICADA en avances-norm-db el 2026-12-30; reaplicada con la corrección 1 —zonas, kits,
+-- herramientas marcadas, firmas y material usado cuentan como trabajo de campo—; pruebas 102, 87, 91–95 y 101 en verde.
+-- SOLO Docker; la nube de pruebas solo con aprobación del usuario)
 -- Correcciones del planner, 29-dic (docs/superpowers/specs/2026-12-29-correcciones-planner-design.md, secciones 3, 4 y 5).
 --
 -- Por qué: el asistente de Palas crea el proyecto en el paso 1 y lo deja a medias si el planner sale; hoy queda en
@@ -25,8 +26,10 @@
 --      - trabajo de campo → 42501: damage_day_progress, repair_process_runs, repair_photos, daily_reports o photos del
 --        proyecto (o de sus daños). También process_runs, repair_material_consumptions, repair_blade_photos y
 --        hse_submissions: sus llaves (sin cascada) impedirían el borrado con un 23503 poco claro, y son trabajo de campo.
---      - borra en orden: hijos de daños sin cascada (repair_damage_zones, repair_damage_tools, repair_damage_tool_kits,
---        repair_damage_photos; las demás hijas caen en cascada), repair_damages, project_technicians,
+--        Y lo que solo crea la app de campo en un daño (mismo criterio que ops_11): repair_damage_zones, repair_damage_tool_kits,
+--        repair_damage_tools con is_used, repair_damage_signoffs y repair_material_usage.
+--      - borra en orden: hijos de daños sin cascada (repair_damage_tools sin marcar y repair_damage_photos; las demás hijas
+--        caen en cascada: project_damage_photos, las fotos del paso 5), repair_damages, project_technicians,
 --        project_team_turbines, project_teams, project_turbines (el guard de ops_11 pasa: ya no hay daños ni capturas),
 --        project_wind_farms y el proyecto (lo demás con cascada: planning_drafts, project_role_events, …). Sin apagar
 --        disparadores: cada borrado queda en audit_logs por audit_row_change.
@@ -142,15 +145,19 @@ BEGIN
      OR EXISTS (SELECT 1 FROM public.process_runs x WHERE x.damage_id = ANY (v_damages))
      OR EXISTS (SELECT 1 FROM public.repair_material_consumptions x WHERE x.project_id = p_project OR x.damage_id = ANY (v_damages))
      OR EXISTS (SELECT 1 FROM public.repair_blade_photos x WHERE x.project_id = p_project OR x.damage_id = ANY (v_damages))
-     OR EXISTS (SELECT 1 FROM public.hse_submissions x WHERE x.project_id = p_project) THEN
+     OR EXISTS (SELECT 1 FROM public.hse_submissions x WHERE x.project_id = p_project)
+     -- lo que solo crea la app de campo en un daño (criterio de ops_11); una herramienta sin marcar no cuenta
+     OR EXISTS (SELECT 1 FROM public.repair_damage_zones x WHERE x.damage_id = ANY (v_damages))
+     OR EXISTS (SELECT 1 FROM public.repair_damage_tool_kits x WHERE x.damage_id = ANY (v_damages))
+     OR EXISTS (SELECT 1 FROM public.repair_damage_tools x WHERE x.damage_id = ANY (v_damages) AND x.is_used)
+     OR EXISTS (SELECT 1 FROM public.repair_damage_signoffs x WHERE x.damage_id = ANY (v_damages))
+     OR EXISTS (SELECT 1 FROM public.repair_material_usage x WHERE x.damage_id = ANY (v_damages)) THEN
     RAISE EXCEPTION 'El borrador ya tiene trabajo de campo; no se puede descartar' USING ERRCODE = '42501';
   END IF;
 
-  -- Hijos de daños sin cascada; repair_damage_sections, repair_damage_signoffs, repair_material_usage y project_damage_photos
-  -- caen en cascada con el daño
-  DELETE FROM public.repair_damage_zones x WHERE x.damage_id = ANY (v_damages);
+  -- Hijos de daños sin cascada (zonas y kits ya se descartaron arriba: no hay; herramientas solo sin marcar);
+  -- repair_damage_sections y project_damage_photos (fotos del paso 5) caen en cascada con el daño
   DELETE FROM public.repair_damage_tools x WHERE x.damage_id = ANY (v_damages);
-  DELETE FROM public.repair_damage_tool_kits x WHERE x.damage_id = ANY (v_damages);
   DELETE FROM public.repair_damage_photos x WHERE x.damage_id = ANY (v_damages);
   DELETE FROM public.repair_damages x WHERE x.project_id = p_project;
 
