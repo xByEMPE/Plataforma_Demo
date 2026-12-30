@@ -19,8 +19,8 @@
 --    private.technician_conflicts(p_collaborator, p_project, p_start, p_end): asignaciones activas en proyectos vigentes
 --    (excepto p_project) que se cruzan con [p_start, p_end]; p_collaborator nulo = todos los colaboradores; sin alguna fecha
 --    → sin filas. Sin chequeo de permiso (la usan los disparadores y la RPC).
--- 2) public.technicians_busy(p_project, p_start, p_end) (RPC del paso 4): lo mismo para todos los colaboradores; solo código
---    y fechas del otro proyecto. Quien no tiene private.has_permission('projects','write') (el permiso con el que se crean y
+-- 2) public.technicians_busy(p_project, p_start, p_end) (RPC del paso 4): lo mismo para todos los colaboradores; solo
+--    collaborator_id, project_code, start_date y end_date (sin project_id ni otros datos del proyecto). Quien no tiene private.has_permission('projects','write') (el permiso con el que se crean y
 --    editan proyectos) → 42501. p_project nulo en el alta.
 -- 3) Disparador BEFORE INSERT OR UPDATE OF is_active, project_id, collaborator_id en project_technicians (solo si NEW está
 --    activo y es una asignación nueva: alta, reactivación o cambio de proyecto/colaborador; un upsert de una fila que ya
@@ -31,7 +31,7 @@
 --    técnico activo del proyecto (con su candado, en orden), rechaza (23P01, mismo mensaje) solo los choques que existen
 --    con NEW y no existían con OLD. Los choques que ya había no bloquean ediciones que no los empeoran.
 -- 5) NOTICE con los choques que ya existen (técnico y los dos códigos). No se corrigen.
--- Idempotente (CREATE OR REPLACE, DROP TRIGGER IF EXISTS). Verificación previa y verificación final.
+-- Idempotente (CREATE OR REPLACE, DROP … IF EXISTS). Verificación previa y verificación final.
 --
 -- Reversa (en este orden):
 --   DROP TRIGGER project_technicians_no_overlap ON public.project_technicians;
@@ -87,15 +87,18 @@ AS $$
 $$;
 
 -- 2) RPC del paso 4 ---------------------------------------------------------------------------------------------------------------
-CREATE OR REPLACE FUNCTION public.technicians_busy(p_project uuid, p_start date, p_end date)
- RETURNS TABLE (collaborator_id uuid, project_id uuid, project_code text, start_date date, end_date date)
+-- Solo código y fechas del otro proyecto (diseño §2), sin project_id. DROP antes de crear: una versión anterior de esta propuesta
+-- devolvía también project_id y CREATE OR REPLACE no puede cambiar el tipo de salida.
+DROP FUNCTION IF EXISTS public.technicians_busy(uuid, date, date);
+CREATE FUNCTION public.technicians_busy(p_project uuid, p_start date, p_end date)
+ RETURNS TABLE (collaborator_id uuid, project_code text, start_date date, end_date date)
  LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO ''
 AS $$
 BEGIN
   IF NOT coalesce((SELECT private.has_permission('projects', 'write')), false) THEN
     RAISE EXCEPTION 'Sin permiso para consultar técnicos ocupados' USING ERRCODE = '42501';
   END IF;
-  RETURN QUERY SELECT c.collaborator_id, c.project_id, c.project_code, c.start_date, c.end_date
+  RETURN QUERY SELECT c.collaborator_id, c.project_code, c.start_date, c.end_date
                  FROM private.technician_conflicts(NULL, p_project, p_start, p_end) c;
 END $$;
 

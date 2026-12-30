@@ -11,7 +11,8 @@
 -- T1  T en A; T en B → 23P01 con el código de A; T en C → ok.
 -- T2  B cancelado → T entra en B; B vuelve a planificacion → 23P01 (disparador de projects_backoffice).
 -- T3  C a 2027-03-20→2027-03-25 con T dentro → 23P01 con el código de A; C a junio → ok.
--- T4  technicians_busy(B, 2027-03-15, 2027-04-10) como planner_palas → T con el código de A (y nada de B ni de C);
+-- T4  technicians_busy(B, 2027-03-15, 2027-04-10) como planner_palas → T con el código y fechas de A (y nada de B ni de C);
+--     solo cuatro columnas (collaborator_id, project_code, start_date, end_date), sin project_id;
 --     con fechas nulas → 0 filas; el cliente → 42501; anon no la ejecuta.
 -- T5  choque previo (T en A y B, preparado con el disparador apagado): cambiar el nombre, el estatus o acortar B sin
 --     quitar el choque → ok; ampliar B hasta junio (cruza con C, donde está T) → 23P01 con el código de C.
@@ -49,7 +50,7 @@ DECLARE
   u_plan uuid; u_cli uuid;
   pA uuid; pB uuid; pC uuid; pE uuid; cA text; cB text; cC text;
   vT uuid; vU uuid; vV uuid;
-  v_err text; v_n int; v_tot int;
+  v_err text; v_n int; v_tot int; v_cols text[];
   sql_proy text := 'INSERT INTO public.projects_backoffice (name, service_line, status, workflow_state, start_date, end_date) '
                    'VALUES (%L, ''PALAS'', ''planificacion'', ''EN_PLANEACION'', %L::date, %L::date) RETURNING id::text';
   sql_alta text := 'INSERT INTO public.project_technicians (project_id, collaborator_id) VALUES (%L, %L)';
@@ -101,12 +102,21 @@ BEGIN
   -- T4 ------------------------------------------------------------------------------------------------------------------------
   PERFORM set_config('request.jwt.claims', json_build_object('sub', u_plan, 'role', 'authenticated')::text, true);
   SET LOCAL ROLE authenticated;
-  SELECT count(*) FILTER (WHERE b.project_id = pA AND b.project_code = cA
-                            AND b.start_date = '2027-03-01' AND b.end_date = '2027-03-31'),
+  SELECT count(*) FILTER (WHERE b.project_code = cA AND b.start_date = '2027-03-01' AND b.end_date = '2027-03-31'),
          count(*)
     INTO v_n, v_tot FROM public.technicians_busy(pB, '2027-03-15', '2027-04-10') b WHERE b.collaborator_id = vT;
+  SELECT array_agg(k ORDER BY k) INTO v_cols
+    FROM public.technicians_busy(pB, '2027-03-15', '2027-04-10') b, jsonb_object_keys(to_jsonb(b)) k
+   WHERE b.collaborator_id = vT;
   RESET ROLE;
   ASSERT v_n = 1 AND v_tot = 1, format('T4 T ocupado: %s filas con A de %s (se esperaba solo A)', v_n, v_tot);
+  -- solo código y fechas (diseño §2): cuatro columnas, sin project_id
+  ASSERT v_cols = ARRAY['collaborator_id', 'end_date', 'project_code', 'start_date'], format('T4 columnas de la RPC: %s', v_cols);
+  ASSERT pg_get_function_result('public.technicians_busy(uuid,date,date)'::regprocedure)
+         = 'TABLE(collaborator_id uuid, project_code text, start_date date, end_date date)',
+         format('T4 salida de la RPC: %s', pg_get_function_result('public.technicians_busy(uuid,date,date)'::regprocedure));
+  ASSERT position('project_id' IN pg_get_function_result('public.technicians_busy(uuid,date,date)'::regprocedure)) = 0,
+         'T4 la RPC devuelve project_id';
   ASSERT pg_temp.como(u_plan, format(sql_busy, NULL, NULL, NULL)) = '0', 'T4 con fechas nulas devolvió filas';
   ASSERT pg_temp.como(u_plan, format(sql_busy, NULL, '2027-03-15', NULL)) = '0', 'T4 sin fin devolvió filas';
   ASSERT pg_temp.como(u_plan, format(sql_busy, NULL, '2027-03-15', '2027-04-10'))::int >= 1, 'T4 alta (p_project nulo) sin filas';
