@@ -80,6 +80,9 @@ export const EXPORT_TEXTS = Object.freeze({
   // Excel
   EXCEL_TEAM_TOTAL: 'Total del equipo',
   EXCEL_BY_MEMBER: 'Horas por integrante',
+  EXCEL_FULL_NAME: 'Nombre completo',
+  EXCEL_DAYS_PRESENT: 'Días que estuvo',
+  EXCEL_PENDING_DAYS: '{{n}} día(s) sin totales (reporte abierto)',
 });
 
 export default EXPORT_TEXTS;

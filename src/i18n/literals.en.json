@@ -2111,5 +2111,8 @@
   "Sin firma del cliente": "Without client signature",
   "Detalle de la jornada": "Workday detail",
   "Total del equipo": "Team total",
-  "Horas por integrante": "Hours per member"
+  "Horas por integrante": "Hours per member",
+  "Nombre completo": "Full name",
+  "Días que estuvo": "Days present",
+  "{{n}} día(s) sin totales (reporte abierto)": "{{n}} day(s) without totals (open report)"
 }
