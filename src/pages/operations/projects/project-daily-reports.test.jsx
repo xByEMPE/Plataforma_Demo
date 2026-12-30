@@ -9,8 +9,10 @@ import ProjectDetailPage from './ProjectDetailPage';
 const mocks = vi.hoisted(() => ({
   daily: { listReports: vi.fn(), getReport: vi.fn(), listPending: vi.fn() },
   projects: { getProject: vi.fn(), getProjectProgress: vi.fn() },
+  exportRepo: { getDailyExport: vi.fn(), getWeeklyExport: vi.fn() },
   ctx: {},
 }));
+vi.mock('@/data/repositories/reportExportRepository', () => ({ getReportExportRepository: () => mocks.exportRepo }));
 vi.mock('@/data/repositories/dailyReportsRepository', () => ({ getDailyReportsRepository: () => mocks.daily }));
 vi.mock('@/data/repositories/projectsRepository', () => ({ getProjectsRepository: () => mocks.projects }));
 vi.mock('@/data/repositories/projectDamagesRepository', () => ({
@@ -47,6 +49,7 @@ beforeEach(() => {
   mocks.daily.listReports.mockReset().mockResolvedValue([row()]);
   mocks.daily.getReport.mockReset().mockResolvedValue(detail());
   mocks.daily.listPending.mockReset().mockResolvedValue([]);
+  mocks.exportRepo.getDailyExport.mockReset().mockResolvedValue(null);
 });
 afterEach(() => vi.useRealTimers());
 
@@ -140,6 +143,28 @@ describe('pestaña Reportes diarios (detalle)', () => {
     renderTab({ reportId: 'r1' });
     fireEvent.click(await screen.findByRole('button', { name: /Reintentar/ }));
     expect(await screen.findByRole('heading', { level: 2, name: /Cuadrilla A/ })).toBeInTheDocument();
+  });
+});
+
+describe('pestaña Reportes diarios (descargas)', () => {
+  it('el detalle ofrece las descargas antes del cuerpo y carga el modelo del reporte al pulsar', async () => {
+    renderTab({ reportId: 'r1' });
+    const pdf = await screen.findByRole('button', { name: 'Descargar PDF' });
+    expect(screen.getByRole('button', { name: 'Descargar Excel' })).toBeInTheDocument();
+    const heading = screen.getByRole('heading', { level: 2, name: /Cuadrilla A/ });
+    expect(pdf.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(mocks.exportRepo.getDailyExport).not.toHaveBeenCalled();
+    fireEvent.click(pdf);
+    await waitFor(() => expect(mocks.exportRepo.getDailyExport).toHaveBeenCalledWith('r1'));
+    // El repositorio simulado devuelve null: la pestaña lo muestra como «no encontramos el reporte para descargar».
+    expect(await screen.findByRole('alert')).toHaveTextContent('No encontramos el reporte para descargar.');
+  });
+
+  it('no hay descargas en la lista ni cuando el reporte no se encontró', async () => {
+    mocks.daily.getReport.mockResolvedValue(null);
+    renderTab({ reportId: 'nada' });
+    await screen.findByText('No encontramos este reporte.');
+    expect(screen.queryByRole('button', { name: 'Descargar PDF' })).toBeNull();
   });
 });
 

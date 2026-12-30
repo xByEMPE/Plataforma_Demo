@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { tx } from '@/i18n/tx';
 import { getWeeklyReportsRepository } from '@/data/repositories/weeklyReportsRepository';
+import { getReportExportRepository } from '@/data/repositories/reportExportRepository';
 import { todayIn } from '@/data/repositories/dailyPending';
 import { WEEK_STATE } from '@/data/repositories/weeklyState';
 import { usePermissions } from '@/contexts/PermissionsContext';
@@ -15,6 +16,7 @@ import TechnicianBreakdown from '@/components/weeklyReports/TechnicianBreakdown'
 import TeamNoteCard from '@/components/weeklyReports/TeamNoteCard';
 import ReopenWeekButton from '@/components/weeklyReports/ReopenWeekButton';
 import { shortDateIn, weekTitle } from '@/components/weeklyReports/weekLabels';
+import DownloadButtons from '@/components/reportExport/DownloadButtons';
 import EmptyState from '@/components/ui/EmptyState';
 import PageState from '@/components/feedback/PageState';
 import Skeleton from '@/components/feedback/Skeleton';
@@ -193,6 +195,7 @@ const WeekDetail = ({ project, weekStart }) => {
               {outcome.text}
             </p>
           ) : null}
+          <DownloadButtons kind="weekly" loadModel={() => getReportExportRepository().getWeeklyExport(project.id, weekStart)} />
           <WeekGaps gaps={data.gaps} title={data.state === WEEK_STATE.SIGNED ? 'Pendientes después de la firma' : undefined} />
           <WeekHours teams={data.teams} hrefForReport={reportHref(project)} />
           <TechnicianBreakdown technicians={data.technicians} />

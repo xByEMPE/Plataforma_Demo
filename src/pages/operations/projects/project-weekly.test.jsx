@@ -9,8 +9,10 @@ import ProjectDetailPage from './ProjectDetailPage';
 const mocks = vi.hoisted(() => ({
   weekly: { listWeeks: vi.fn(), getWeek: vi.fn(), saveTeamNote: vi.fn(), reopenWeek: vi.fn() },
   projects: { getProject: vi.fn(), getProjectProgress: vi.fn() },
+  exportRepo: { getDailyExport: vi.fn(), getWeeklyExport: vi.fn() },
   ctx: {},
 }));
+vi.mock('@/data/repositories/reportExportRepository', () => ({ getReportExportRepository: () => mocks.exportRepo }));
 vi.mock('@/data/repositories/weeklyReportsRepository', () => ({ getWeeklyReportsRepository: () => mocks.weekly }));
 vi.mock('@/data/repositories/projectsRepository', () => ({ getProjectsRepository: () => mocks.projects }));
 vi.mock('@/data/repositories/projectDamagesRepository', () => ({
@@ -61,6 +63,7 @@ beforeEach(() => {
   mocks.weekly.getWeek.mockReset().mockResolvedValue(detail());
   mocks.weekly.saveTeamNote.mockReset().mockResolvedValue(undefined);
   mocks.weekly.reopenWeek.mockReset().mockResolvedValue(undefined);
+  mocks.exportRepo.getWeeklyExport.mockReset().mockResolvedValue(null);
 });
 afterEach(() => vi.useRealTimers());
 
@@ -344,6 +347,32 @@ describe('pestaña Reporte semanal (detalle)', () => {
     resolveOld(detail());
     await new Promise((r) => { setTimeout(r, 10); });
     expect(screen.queryByRole('heading', { level: 2, name: /Semana 52/ })).toBeNull();
+  });
+});
+
+describe('pestaña Reporte semanal (descargas)', () => {
+  it('el detalle ofrece las descargas bajo el encabezado y antes de los faltantes, y carga el modelo de la semana al pulsar', async () => {
+    mocks.weekly.getWeek.mockResolvedValue(detail({
+      state: 'FALTAN_DIARIOS',
+      gaps: [{ teamId: 't1', teamName: 'Cuadrilla A', days: [{ date: '2026-12-22', kind: 'FALTA' }] }],
+    }));
+    renderTab({ weekStart: '2026-12-21' });
+    const pdf = await screen.findByRole('button', { name: 'Descargar PDF' });
+    expect(screen.getByRole('button', { name: 'Descargar Excel' })).toBeInTheDocument();
+    const header = screen.getByRole('heading', { level: 2, name: /Semana 52/ });
+    const gaps = screen.getByRole('heading', { level: 3, name: 'Cuáles faltan' });
+    expect(header.compareDocumentPosition(pdf) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(pdf.compareDocumentPosition(gaps) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.click(pdf);
+    await waitFor(() => expect(mocks.exportRepo.getWeeklyExport).toHaveBeenCalledWith(PID, '2026-12-21'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('No encontramos el reporte para descargar.');
+  });
+
+  it('no hay descargas cuando la semana no se encontró', async () => {
+    mocks.weekly.getWeek.mockResolvedValue(null);
+    renderTab({ weekStart: '2026-12-21' });
+    await screen.findByText('No encontramos esta semana.');
+    expect(screen.queryByRole('button', { name: 'Descargar PDF' })).toBeNull();
   });
 });
 

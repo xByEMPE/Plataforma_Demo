@@ -2114,5 +2114,10 @@
   "Horas por integrante": "Hours per member",
   "Nombre completo": "Full name",
   "Días que estuvo": "Days present",
-  "{{n}} día(s) sin totales (reporte abierto)": "{{n}} day(s) without totals (open report)"
+  "{{n}} día(s) sin totales (reporte abierto)": "{{n}} day(s) without totals (open report)",
+  "Descargar PDF": "Download PDF",
+  "Generando…": "Generating…",
+  "Archivo descargado": "File downloaded",
+  "No se pudo generar el archivo: {{error}}": "Could not generate the file: {{error}}",
+  "No encontramos el reporte para descargar.": "We could not find the report to download."
 }

@@ -81,6 +81,7 @@ const MIGRATED_FILES = [
   'components/dailyReports/DailyReportList.jsx',
   'components/dailyReports/DailyReportDetail.jsx',
   'components/dailyReports/StatusTag.jsx',
+  'components/reportExport/DownloadButtons.jsx',
   'components/weeklyReports/WeekStateTag.jsx',
   'components/weeklyReports/WeekRow.jsx',
   'components/weeklyReports/WeekGaps.jsx',

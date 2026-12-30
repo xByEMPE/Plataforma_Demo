@@ -75,6 +75,7 @@ const FILES = [
   'src/components/dailyReports/DailyReportList.jsx',
   'src/components/dailyReports/DailyReportDetail.jsx',
   'src/components/dailyReports/StatusTag.jsx',
+  'src/components/reportExport/DownloadButtons.jsx',
   'src/components/weeklyReports/weekLabels.js',
   'src/components/weeklyReports/WeekStateTag.jsx',
   'src/components/weeklyReports/WeekRow.jsx',

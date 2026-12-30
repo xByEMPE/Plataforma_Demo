@@ -3,11 +3,13 @@ import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { tx } from '@/i18n/tx';
 import { getDailyReportsRepository } from '@/data/repositories/dailyReportsRepository';
+import { getReportExportRepository } from '@/data/repositories/reportExportRepository';
 import { addDays, todayIn } from '@/data/repositories/dailyPending';
 import { usePermissions } from '@/contexts/PermissionsContext';
 import DailyReportList from '@/components/dailyReports/DailyReportList';
 import DailyReportDetail from '@/components/dailyReports/DailyReportDetail';
 import { shortDay } from '@/components/dailyReports/dailyReportLabels';
+import DownloadButtons from '@/components/reportExport/DownloadButtons';
 import EmptyState from '@/components/ui/EmptyState';
 import PageState from '@/components/feedback/PageState';
 import Skeleton from '@/components/feedback/Skeleton';
@@ -127,7 +129,12 @@ const ReportDetail = ({ project, reportId }) => {
   const found = data && data.report?.projectId === project.id;
   return (
     <PageState status={status} error={error} onRetry={load} skeleton={<Skeleton lines={8} />}>
-      {found ? <DailyReportDetail data={data} backTo={backHref(project)} /> : <NotFound project={project} />}
+      {found ? (
+        <div className="flex flex-col gap-4">
+          <DownloadButtons kind="daily" loadModel={() => getReportExportRepository().getDailyExport(reportId)} />
+          <DailyReportDetail data={data} backTo={backHref(project)} />
+        </div>
+      ) : <NotFound project={project} />}
     </PageState>
   );
 };
