@@ -231,7 +231,8 @@ describe('getReport', () => {
 
 describe('listPending', () => {
   const NOW = new Date('2026-12-30T18:00:00Z');
-  const project = { id: PID, code: 'PE-162-26', name: 'Uno', start_date: null, end_date: null, work_weekdays: null, time_zone: 'America/Hermosillo', farm: { name: 'P.E. Sierra' } };
+  // `listActiveFieldProjects` ya devuelve el proyecto mapeado (incluido su estado).
+  const project = { id: PID, code: 'PE-162-26', name: 'Uno', status: 'en_ejecucion', start_date: null, end_date: null, work_weekdays: null, time_zone: 'America/Hermosillo', farm: { name: 'P.E. Sierra' } };
 
   it('sin proyectos devuelve [] y no consulta daily_reports', async () => {
     state.responses.projects_backoffice = { data: [], error: null };
@@ -266,7 +267,32 @@ describe('listPending', () => {
     await repo.listPending({ line: 'Palas', now: NOW });
     const calls = callsOf('project_non_working_days');
     expect(opsOf(calls[0], 'gte')[0]).toEqual(['gte', 'non_working_on', '2026-12-22']);
+    expect(opsOf(calls[0], 'lte')[0]).toEqual(['lte', 'non_working_on', '2026-12-30']);
     expect(calls).toHaveLength(2);
+  });
+
+  it('un proyecto pausado no debe reportes: no hay pendientes ni consultas de equipos, días ni reportes', async () => {
+    state.responses.projects_backoffice = { data: [{ ...project, status: 'pausado' }], error: null };
+    state.responses.project_teams = {
+      data: [{ id: TID, project_id: PID, name: 'Equipo 1', mobilized_on: null, demobilized_on: null }],
+      error: null,
+    };
+    expect(await repo.listPending({ line: 'Palas', now: NOW })).toEqual([]);
+    expect(callsOf('project_teams')).toHaveLength(0);
+    expect(callsOf('project_non_working_days')).toHaveLength(0);
+    expect(callsOf('daily_reports')).toHaveLength(0);
+  });
+
+  it('con un proyecto en ejecución y otro pausado, solo el primero genera pendientes', async () => {
+    const OTHER = '44444444-4444-4444-8444-444444444444';
+    state.responses.projects_backoffice = { data: [project, { ...project, id: OTHER, status: 'pausado' }], error: null };
+    state.responses.project_teams = {
+      data: [{ id: TID, project_id: PID, name: 'Equipo 1', mobilized_on: null, demobilized_on: null }],
+      error: null,
+    };
+    const out = await repo.listPending({ line: 'Palas', now: NOW });
+    expect(out.map((p) => p.projectId)).toEqual([PID]);
+    expect(opsOf(callsOf('project_teams')[0], 'in')[0]).toEqual(['in', 'project_id', [PID]]);
   });
 
   it('un error de la base rechaza con su mensaje', async () => {

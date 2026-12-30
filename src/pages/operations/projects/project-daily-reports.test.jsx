@@ -62,7 +62,7 @@ describe('pestaña Reportes diarios (lista)', () => {
     mocks.daily.listPending.mockResolvedValue(pendingOf(['2026-12-29', '2026-12-28']));
     renderTab();
     expect(await screen.findByText('2 reportes pendientes: lun 28, mar 29')).toBeInTheDocument();
-    expect(mocks.daily.listPending).toHaveBeenCalledWith({ line: 'Mantenimiento', projectId: PID });
+    expect(mocks.daily.listPending).toHaveBeenCalledWith({ projectId: PID });
   });
 
   it('singular y sin aviso cuando no falta nada', async () => {

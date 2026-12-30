@@ -43,8 +43,8 @@ const FIELD_ROLES = new Set(['repairer', 'auxiliar']);
 
 /**
  * Detalle de proyecto del personal: encabezado con código, línea y estado · ciclo de vida · pestañas por URL · panel
- * lateral con avance y equipo. Información y equipo salen de la base; Diarios, Semanal, Documentación y Planeación
- * quedan en «En desarrollo» hasta que existan sus datos.
+ * lateral con avance y equipo. Información, equipo y Diarios (solo lectura) salen de la base; Semanal, Documentación y
+ * Planeación quedan en «En desarrollo» hasta que existan sus datos.
  */
 const StaffProjectDetail = ({ id, tab, reportId }) => {
   useTranslation();

@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { tx } from '@/i18n/tx';
 import { getDailyReportsRepository } from '@/data/repositories/dailyReportsRepository';
-import { todayIn } from '@/data/repositories/dailyPending';
+import { addDays, todayIn } from '@/data/repositories/dailyPending';
 import { usePermissions } from '@/contexts/PermissionsContext';
 import DailyReportList from '@/components/dailyReports/DailyReportList';
 import DailyReportDetail from '@/components/dailyReports/DailyReportDetail';
@@ -15,13 +15,6 @@ import { BTN_SECONDARY, FOCUS_RING } from '@/lib/classes';
 import { cn } from '@/lib/utils';
 
 const WINDOW_DAYS = 14;
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-/** 'YYYY-MM-DD' menos n días (aritmética en UTC; nunca se interpreta la cadena con la zona local). */
-const minusDays = (date, n) => {
-  const [y, m, d] = date.split('-').map(Number);
-  return new Date(Date.UTC(y, m - 1, d) - n * DAY_MS).toISOString().slice(0, 10);
-};
 
 const backHref = (project) => `/operaciones/proyectos/${project.id}/diarios`;
 
@@ -32,7 +25,7 @@ const PendingNotice = ({ project }) => {
     let cancelled = false;
     setInfo(null);
     getDailyReportsRepository()
-      .listPending({ line: project.line, projectId: project.id })
+      .listPending({ projectId: project.id })
       .then((list) => {
         if (cancelled) return;
         const mine = (list ?? []).find((p) => p.projectId === project.id);
@@ -44,7 +37,7 @@ const PendingNotice = ({ project }) => {
     return () => {
       cancelled = true;
     };
-  }, [project.id, project.line]);
+  }, [project.id]);
 
   if (!info) return null;
   return (
@@ -57,7 +50,7 @@ const PendingNotice = ({ project }) => {
 /** Lista de los últimos 14 días del proyecto; «Ver días anteriores» agrega 14 más. */
 const ReportsList = ({ project }) => {
   const today = todayIn(project.timeZone, new Date());
-  const [from, setFrom] = useState(() => minusDays(today, WINDOW_DAYS - 1));
+  const [from, setFrom] = useState(() => addDays(today, -(WINDOW_DAYS - 1)));
   const [state, setState] = useState({ status: 'loading', rows: [], error: '' });
 
   const load = useCallback(() => {
@@ -93,7 +86,7 @@ const ReportsList = ({ project }) => {
       {canGoBack && view !== 'loading' && view !== 'error' ? (
         <button
           type="button"
-          onClick={() => setFrom((f) => minusDays(f, WINDOW_DAYS))}
+          onClick={() => setFrom((f) => addDays(f, -WINDOW_DAYS))}
           disabled={status === 'loading'}
           className={cn(BTN_SECONDARY, 'min-h-11 self-center')}
         >

@@ -13,6 +13,8 @@ const parseDate = (iso) => {
   return Date.UTC(y, m - 1, d);
 };
 const formatDate = (ms) => new Date(ms).toISOString().slice(0, 10);
+/** 'YYYY-MM-DD' más `n` días (`n` puede ser negativo); aritmética en UTC, nunca con la zona local. */
+export const addDays = (iso, n) => formatDate(parseDate(iso) + n * DAY_MS);
 /** Día de la semana ISO: 1 = lunes … 7 = domingo. */
 const isoWeekday = (iso) => ((new Date(parseDate(iso)).getUTCDay() + 6) % 7) + 1;
 
@@ -32,9 +34,8 @@ const KIND_BY_STATUS = { OPEN: 'ABIERTO', INCOMPLETE: 'INCOMPLETO' };
 
 /** Fechas de la ventana (los 7 días anteriores a hoy), ascendentes. */
 function windowDates(today) {
-  const end = parseDate(today);
   const dates = [];
-  for (let i = PENDING_WINDOW_DAYS; i >= 1; i -= 1) dates.push(formatDate(end - i * DAY_MS));
+  for (let i = PENDING_WINDOW_DAYS; i >= 1; i -= 1) dates.push(addDays(today, -i));
   return dates;
 }
 

@@ -45,10 +45,10 @@ export const APP_ROUTES = Object.freeze([
   // Declarada antes de /:id/:tab; la prop `tab` gana al parámetro de la URL para mantener resaltada la pestaña.
   route('/operaciones/proyectos/:id/diarios/:reportId', SECTION_PERMISSIONS.proyectos, 'Reporte diario', 'Horas, cuadrilla, hitos y fotos de un reporte diario.',
     page(() => import('@/pages/operations/projects/ProjectDetailPage'), { tab: 'diarios' })),
-  route('/operaciones/proyectos/:id/:tab',SECTION_PERMISSIONS.proyectos, 'Detalle de proyecto', 'Información, reportes, documentación y planeación del proyecto.',
+  route('/operaciones/proyectos/:id/:tab', SECTION_PERMISSIONS.proyectos, 'Detalle de proyecto', 'Información, reportes, documentación y planeación del proyecto.',
     page(() => import('@/pages/operations/projects/ProjectDetailPage'))),
   route('/operaciones/planeacion', 'planning:read', 'Planeación (Gantt)', 'Barras por actividad y aerogenerador, con exportación a PDF.'),
-  route('/operaciones/reportes', 'field_reports:read', 'Reportes diarios y semanales', 'Tabla de reportes con filtros por proyecto, fecha y línea, y descarga individual o por lote.',
+  route('/operaciones/reportes', 'field_reports:read', 'Reportes diarios y semanales', 'Reportes diarios por semana y proyecto, con los pendientes de cada equipo.',
     page(() => import('@/pages/operations/reports/DailyReportsPage'))),
   // Basta uno de los dos: el cliente lee lo publicado; quien aprueba (Calidad) llega y se redirige a su pantalla
   route('/operaciones/revision', [SECTION_PERMISSIONS.revision, SECTION_PERMISSIONS.calrep], 'Revisión de reparaciones', 'Cola de revisión con vista previa, aprobación y rechazo con motivo.',

@@ -44,6 +44,16 @@ describe('PlannerDailySection', () => {
     expect(within(first).getByText('Ver reportes')).toBeInTheDocument();
   });
 
+  it('la línea mono muestra «código · parque»; sin parque (raya) solo el código', async () => {
+    mocks.repo.listPending.mockResolvedValue([project(), project({ projectId: 'p2', code: 'PE-170-26', parkName: '—' })]);
+    setup();
+    const first = await screen.findByRole('region', { name: /PE-162-26/ });
+    expect(within(first).getByText('PE-162-26 · P.E. PER I')).toBeInTheDocument();
+    const second = screen.getByRole('region', { name: /PE-170-26/ });
+    expect(within(second).getByText('PE-170-26')).toBeInTheDocument();
+    expect(within(second).queryByText(/·/)).toBeNull();
+  });
+
   it('consulta los pendientes de la línea del rol', async () => {
     setup({ line: 'Palas' });
     await screen.findByRole('region', { name: /PE-162-26/ });

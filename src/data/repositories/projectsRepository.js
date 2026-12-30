@@ -42,7 +42,7 @@ const DRAFT_SELECT = `
   technicians:project_technicians(collaborator_id, is_active, team_id)`;
 // Proyectos con la app de campo (reportes diarios pendientes): columnas mínimas y tamaño del tramo.
 const FIELD_SELECT = `
-  id, code, name, start_date, end_date, work_weekdays, time_zone,
+  id, code, name, status, start_date, end_date, work_weekdays, time_zone,
   farm:wind_farms!projects_backoffice_wind_farm_id_fkey(name)`;
 const FIELD_PAGE = 200;
 const NOT_FOUND = 'No encontramos este proyecto.';
@@ -832,7 +832,7 @@ const repository = {
    * Proyectos activos con la app de campo encendida (`field_app` no nulo), de una línea o de todas, con lo que necesita el
    * cálculo de reportes diarios pendientes. Recorre TODAS las páginas (tramos de 200). `projectId` con formato inválido → [].
    * @returns {Promise<{ id: string, code: string, name: string, parkName: string, startDate: string|null, endDate: string|null,
-   *   workWeekdays: number[]|null, timeZone: string|null }[]>}
+   *   workWeekdays: number[]|null, timeZone: string|null, status: string }[]>}
    */
   async listActiveFieldProjects({ line, projectId } = {}) {
     if (projectId != null && !UUID.test(String(projectId))) return [];
@@ -859,6 +859,7 @@ const repository = {
       endDate: r.end_date ?? null,
       workWeekdays: r.work_weekdays ?? null,
       timeZone: r.time_zone ?? null,
+      status: r.status,
     }));
   },
 

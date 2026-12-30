@@ -7,15 +7,16 @@ import { cn } from '@/lib/utils';
 import { PENDING_LABEL, shortDay } from './dailyReportLabels';
 
 const KIND_ORDER = ['FALTA', 'ABIERTO', 'INCOMPLETO'];
+const DASH = '—';
 
 /**
  * Tarjeta de un proyecto con reportes diarios pendientes: por equipo, una línea por tipo («Falta: lun 28, mar 29»).
  * Toda la tarjeta es un enlace a los reportes del proyecto; el tipo se dice con texto, no solo con color.
- * @param {{ project: { projectId: string, code: string, name: string, teams: Array<{ teamId: string, teamName: string, days: Array<{ date: string, kind: string }> }> } }} props
+ * @param {{ project: { projectId: string, code: string, name: string, parkName?: string, teams: Array<{ teamId: string, teamName: string, days: Array<{ date: string, kind: string }> }> } }} props
  */
 const PendingProjectCard = ({ project }) => {
   useTranslation();
-  const { projectId, code, name, teams } = project;
+  const { projectId, code, name, parkName, teams } = project;
   return (
     <section aria-label={`${code} · ${name}`}>
       <Link
@@ -24,7 +25,7 @@ const PendingProjectCard = ({ project }) => {
       >
         <span className="flex flex-wrap items-baseline gap-x-2">
           <span className="text-sm font-semibold text-ink">{name}</span>
-          <span className="font-mono text-xs text-ink-muted">{code}</span>
+          <span className="font-mono text-xs text-ink-muted">{parkName && parkName !== DASH ? `${code} · ${parkName}` : code}</span>
         </span>
         {teams.map((team) => (
           <span key={team.teamId} className="flex flex-col gap-0.5 text-sm">

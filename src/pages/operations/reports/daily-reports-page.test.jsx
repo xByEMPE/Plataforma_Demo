@@ -84,6 +84,42 @@ describe('Operaciones › Reportes (conectado a la base)', () => {
     expect(screen.getByRole('region', { name: /PE-170-26/ })).toBeInTheDocument();
   });
 
+  describe('al cambiar de consulta no quedan filas de la anterior', () => {
+    const deferred = () => {
+      let resolve;
+      const promise = new Promise((r) => { resolve = r; });
+      return { promise, resolve };
+    };
+    const weekSection = () => screen.getByRole('region', { name: 'Reportes de la semana' });
+
+    it('al elegir un proyecto', async () => {
+      mocks.daily.listReports.mockResolvedValueOnce([row({ teamName: 'Equipo Viejo' })]);
+      setup();
+      expect(await within(weekSection()).findByText('Equipo Viejo')).toBeInTheDocument();
+      const next = deferred();
+      mocks.daily.listReports.mockReturnValueOnce(next.promise);
+      fireEvent.focus(screen.getByLabelText('Proyecto'));
+      fireEvent.click(screen.getByRole('option', { name: 'PE-170-26 · Reparación de borde' }));
+      await waitFor(() => expect(mocks.daily.listReports).toHaveBeenLastCalledWith({ projectId: P2, from: '2026-12-28', to: '2027-01-03' }));
+      expect(within(weekSection()).queryByText('Equipo Viejo')).toBeNull();
+      next.resolve([row({ id: 'r2', projectId: P2, teamName: 'Equipo Nuevo' })]);
+      expect(await within(weekSection()).findByText('Equipo Nuevo')).toBeInTheDocument();
+    });
+
+    it('al cambiar de semana', async () => {
+      mocks.daily.listReports.mockResolvedValueOnce([row({ teamName: 'Equipo Viejo' })]);
+      setup();
+      expect(await within(weekSection()).findByText('Equipo Viejo')).toBeInTheDocument();
+      const next = deferred();
+      mocks.daily.listReports.mockReturnValueOnce(next.promise);
+      fireEvent.click(screen.getByRole('button', { name: 'Semana anterior' }));
+      await waitFor(() => expect(mocks.daily.listReports).toHaveBeenLastCalledWith({ projectIds: [P1, P2], from: '2026-12-21', to: '2026-12-27' }));
+      expect(within(weekSection()).queryByText('Equipo Viejo')).toBeNull();
+      next.resolve([row({ id: 'r3', date: '2026-12-22', teamName: 'Equipo Nuevo' })]);
+      expect(await within(weekSection()).findByText('Equipo Nuevo')).toBeInTheDocument();
+    });
+  });
+
   it('la primera opción es «Todos los proyectos»', async () => {
     setup();
     await screen.findByRole('link', { name: /3 técnicos/ });

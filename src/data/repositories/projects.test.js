@@ -1476,7 +1476,7 @@ describe('listActiveFieldProjects', () => {
   const PID = '11111111-1111-4111-8111-111111111111';
   const field = (i) => ({
     id: `p${i}`, code: `PE-${i}-26`, name: `Proyecto ${i}`, start_date: '2026-11-03', end_date: null,
-    work_weekdays: [1, 2, 3], time_zone: 'America/Hermosillo', farm: { name: 'P.E. Sierra' },
+    work_weekdays: [1, 2, 3], time_zone: 'America/Hermosillo', status: 'en_ejecucion', farm: { name: 'P.E. Sierra' },
   });
 
   it('pide field_app no nulo y los estados activos, y mapea la fila', async () => {
@@ -1485,7 +1485,7 @@ describe('listActiveFieldProjects', () => {
     const rows = await repo.listActiveFieldProjects({ line: 'Palas' });
     expect(rows).toEqual([{
       id: 'p1', code: 'PE-1-26', name: 'Proyecto 1', parkName: 'P.E. Sierra', startDate: '2026-11-03', endDate: null,
-      workWeekdays: [1, 2, 3], timeZone: 'America/Hermosillo',
+      workWeekdays: [1, 2, 3], timeZone: 'America/Hermosillo', status: 'en_ejecucion',
     }]);
     const call = callsOf('projects_backoffice')[0];
     expect(opsOf(call, 'in')[0]).toEqual(['in', 'status', ['en_ejecucion', 'pausado']]);

@@ -1,11 +1,29 @@
 import React from 'react';
-import { describe, it, expect, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, within, act } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import '@/i18n/i18n';
+import i18n from '@/i18n/i18n';
 import DailyReportList from './DailyReportList';
 import DailyReportDetail from './DailyReportDetail';
-import { timeIn } from './dailyReportLabels';
+import { timeIn, shortDay, dayHeading } from './dailyReportLabels';
+
+describe('shortDay y dayHeading', () => {
+  it('en español: «lun 28» y «lun 28 diciembre» (minúsculas, sin punto ni coma)', () => {
+    expect(shortDay('2026-12-28')).toBe('lun 28');
+    expect(shortDay('2026-12-30')).toBe('mié 30');
+    expect(dayHeading('2026-12-28')).toBe('lun 28 diciembre');
+  });
+
+  describe('en inglés', () => {
+    beforeEach(async () => { await act(async () => { await i18n.changeLanguage('en'); }); });
+    afterEach(async () => { await act(async () => { await i18n.changeLanguage('es'); }); });
+
+    it('«Mon 28» y «Mon 28 December»', () => {
+      expect(shortDay('2026-12-28')).toBe('Mon 28');
+      expect(dayHeading('2026-12-28')).toBe('Mon 28 December');
+    });
+  });
+});
 
 describe('timeIn', () => {
   it('convierte un instante UTC a la hora local de la zona del proyecto', () => {
@@ -37,7 +55,7 @@ describe('DailyReportList', () => {
       row({ id: 'b', date: '2026-12-29', teamId: 't2', teamName: 'Cuadrilla B' }),
       row({ id: 'c', date: '2026-12-28', teamName: 'Cuadrilla C' }),
     ]);
-    const headings = screen.getAllByRole('heading', { level: 4 });
+    const headings = screen.getAllByRole('heading', { level: 3 });
     expect(headings).toHaveLength(2);
     expect(headings[0]).toHaveTextContent('mar 29');
     expect(headings[1]).toHaveTextContent('lun 28');

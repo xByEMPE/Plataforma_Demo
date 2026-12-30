@@ -27,7 +27,7 @@ const DailyReportList = ({ rows, showProject = false, hrefFor }) => {
     <div className="flex flex-col gap-4">
       {groupByDate(rows).map(([date, items]) => (
         <section key={date} className="flex flex-col gap-2">
-          <h4 className="text-sm font-semibold capitalize text-ink">{dayHeading(date)}</h4>
+          <h3 className="text-sm font-semibold capitalize text-ink">{dayHeading(date)}</h3>
           <ul className="flex flex-col gap-2">
             {items.map((r) => (
               <li key={r.id}>

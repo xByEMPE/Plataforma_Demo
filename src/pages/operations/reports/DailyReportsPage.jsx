@@ -14,19 +14,11 @@ import DailyReportList from '@/components/dailyReports/DailyReportList';
 import { usePermissions } from '@/contexts/PermissionsContext';
 import { getDailyReportsRepository } from '@/data/repositories/dailyReportsRepository';
 import { getProjectsRepository } from '@/data/repositories/projectsRepository';
-import { todayIn } from '@/data/repositories/dailyPending';
+import { addDays, todayIn } from '@/data/repositories/dailyPending';
 import { DEFAULT_TIME_ZONE } from '@/data/repositories/projectWorkday';
 import { PANEL_BY_ROLE } from '@/pages/panel/panelSections';
 import { BTN_SECONDARY } from '@/lib/classes';
 import { cn } from '@/lib/utils';
-
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-/** 'YYYY-MM-DD' más n días (aritmética en UTC; la cadena nunca se interpreta con la zona local). */
-const addDays = (date, n) => {
-  const [y, m, d] = date.split('-').map(Number);
-  return new Date(Date.UTC(y, m - 1, d) + n * DAY_MS).toISOString().slice(0, 10);
-};
 
 /** Lunes (YYYY-MM-DD) de la semana de una fecha. */
 export const weekStart = (date) => {
@@ -84,39 +76,45 @@ const usePending = (line, projectId) => {
   return [state, () => setAttempt((n) => n + 1)];
 };
 
-/** Reportes de la semana; sin proyectos en la línea no consulta nada. */
+/**
+ * Reportes de la semana; sin proyectos en la línea no consulta nada. Las filas pertenecen a una consulta (`key`): al
+ * cambiar semana, proyecto o alcance se descartan; solo un reintento de la misma consulta conserva las anteriores.
+ */
 const useWeekReports = ({ scope, projectId, from, to }) => {
-  const [state, setState] = useState({ status: 'loading', rows: [], error: '' });
+  const [state, setState] = useState({ status: 'loading', rows: [], error: '', key: '' });
   const [attempt, setAttempt] = useState(0);
   const ids = scope.status === 'ready' ? scope.projects.map((p) => p.id) : null;
   const idsKey = ids ? ids.join(',') : null;
+  const key = `${projectId}|${idsKey}|${from}|${to}`;
   useEffect(() => {
     if (scope.status === 'loading') {
       setState((s) => ({ ...s, status: 'loading', error: '' }));
       return undefined;
     }
     if (scope.status === 'error') {
-      setState({ status: 'error', rows: [], error: scope.error });
+      setState({ status: 'error', rows: [], error: scope.error, key });
       return undefined;
     }
     if (!projectId && idsKey === '') {
-      setState({ status: 'ready', rows: [], error: '' });
+      setState({ status: 'ready', rows: [], error: '', key });
       return undefined;
     }
     let cancelled = false;
-    setState((s) => ({ ...s, status: 'loading', error: '' }));
+    setState((s) => ({ status: 'loading', rows: s.key === key ? s.rows : [], error: '', key }));
     const query = projectId ? { projectId, from, to } : { projectIds: idsKey.split(','), from, to };
     getDailyReportsRepository()
       .listReports(query)
-      .then((rows) => !cancelled && setState({ status: 'ready', rows: rows ?? [], error: '' }))
-      .catch((e) => !cancelled && setState({ status: 'error', rows: [], error: e?.message || '' }));
+      .then((rows) => !cancelled && setState({ status: 'ready', rows: rows ?? [], error: '', key }))
+      .catch((e) => !cancelled && setState({ status: 'error', rows: [], error: e?.message || '', key }));
     return () => {
       cancelled = true;
     };
     // `scope` se resume en su estado y en `idsKey`: un objeto nuevo con los mismos proyectos no repite la consulta.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scope.status, scope.error, idsKey, projectId, from, to, attempt]);
-  return [state, () => setAttempt((n) => n + 1)];
+  // En el render que sigue al cambio de consulta (antes de que corra el efecto) tampoco se ven filas ajenas.
+  const view = state.key === key ? state : { status: 'loading', rows: [], error: '', key };
+  return [view, () => setAttempt((n) => n + 1)];
 };
 
 /**

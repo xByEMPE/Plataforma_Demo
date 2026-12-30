@@ -1,6 +1,6 @@
 import { supabase } from '@/lib/supabase';
 import { getProjectsRepository } from './projectsRepository';
-import { computePending, todayIn } from './dailyPending';
+import { addDays, computePending, todayIn } from './dailyPending';
 import { DEFAULT_TIME_ZONE } from './projectWorkday';
 
 // Reportes diarios del campo (solo lectura, con la RLS existente). Las horas salen de las vistas `*_effective`
@@ -14,7 +14,6 @@ const PAGE = 1000;
 const IN_CHUNK = 100;
 /** Margen de la consulta de pendientes: la ventana (7 días) más un día por las zonas horarias. */
 const PENDING_QUERY_DAYS = 8;
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 const REPORT_SELECT = `
   id, project_id, team_id, report_date, status, technician_count, is_non_working_day, closed_offline, opened_at, closed_at,
@@ -77,8 +76,6 @@ const signPhotos = async (paths) => {
     return new Map();
   }
 };
-
-const dayShift = (iso, days) => new Date(Date.parse(`${iso}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
 
 const repository = {
   /**
@@ -173,16 +170,17 @@ const repository = {
   },
 
   /**
-   * Pendientes de los proyectos activos de una línea (o de uno): equipo × día esperado de los últimos 7 días sin reporte
-   * cerrado. Sin proyectos activos con la app de campo → [] sin más consultas. Pasa a `computePending` TODOS los
+   * Pendientes de los proyectos en ejecución de una línea (o de uno): equipo × día esperado de los últimos 7 días sin
+   * reporte cerrado. Un proyecto pausado no debe reportes. Sin proyectos en ejecución con la app de campo → [] sin más consultas. Pasa a `computePending` TODOS los
    * reportes de la ventana (un reporte abierto o incompleto cuenta aunque el día no fuera laborable).
    */
   async listPending({ line, projectId, now = new Date() } = {}) {
-    const projects = await getProjectsRepository().listActiveFieldProjects({ line, projectId });
+    const active = await getProjectsRepository().listActiveFieldProjects({ line, projectId });
+    const projects = active.filter((p) => p.status === 'en_ejecucion');
     if (projects.length === 0) return [];
     const projectIds = projects.map((p) => p.id);
     const to = todayIn('UTC', now);
-    const from = dayShift(to, -PENDING_QUERY_DAYS);
+    const from = addDays(to, -PENDING_QUERY_DAYS);
 
     const teams = [];
     const holidays = [];
@@ -206,6 +204,7 @@ const repository = {
           .select('project_id, non_working_on')
           .in('project_id', ids)
           .gte('non_working_on', from)
+          .lte('non_working_on', to)
           .order('non_working_on')
           .order('project_id')
           .range(a, b),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PENDING_WINDOW_DAYS, computePending, todayIn } from './dailyPending';
+import { PENDING_WINDOW_DAYS, addDays, computePending, todayIn } from './dailyPending';
 
 const NOW = new Date('2026-12-30T18:00:00Z'); // miércoles 30-dic
 
@@ -162,5 +162,13 @@ describe('todayIn', () => {
     expect(todayIn('', now)).toBe('2026-12-29');
     expect(todayIn('No/Existe', now)).toBe('2026-12-29');
     expect(todayIn(null, now)).toBe('2026-12-29');
+  });
+});
+
+describe('addDays', () => {
+  it('suma o resta días en UTC cruzando mes y año', () => {
+    expect(addDays('2026-12-30', 3)).toBe('2027-01-02');
+    expect(addDays('2027-01-01', -1)).toBe('2026-12-31');
+    expect(addDays('2026-12-28', 0)).toBe('2026-12-28');
   });
 });
