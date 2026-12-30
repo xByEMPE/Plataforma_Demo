@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { ClipboardCheck } from 'lucide-react';
 import { tx } from '@/i18n/tx';
@@ -20,11 +20,13 @@ const TABS = Object.freeze([
 /**
  * Calidad › Reportes de reparación: junta la cola de revisión de procesos («Por revisar»), la revisión de informes PRO-002 («Informes») y el archivo de reparaciones liberadas
  * («Archivo») en una sola pantalla. La pestaña va en la URL: /calidad/reportes/:tab; una desconocida cae en «Por revisar».
+ * `?dano=<id>` («Revisar» de Mi panel) abre ese daño en «Por revisar»; al elegir otro se quita de la dirección.
  */
 const RepairReportsPage = () => {
   useTranslation();
   const { tab } = useParams();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [dirty, setDirty] = useState(false); // cambios sin guardar del informe abierto en «Informes»
   const active = TABS.some((t) => t.id === tab) ? tab : TABS[0].id;
 
@@ -49,7 +51,9 @@ const RepairReportsPage = () => {
         navigate(`${BASE}/${next}`);
       }}
     >
-      {active === 'archivo' ? <RepairArchive /> : active === 'informes' ? <RepairReportsReview onDirtyChange={setDirty} /> : <RepairReviewPage embedded />}
+      {active === 'archivo' ? <RepairArchive /> : active === 'informes' ? <RepairReportsReview onDirtyChange={setDirty} /> : (
+        <RepairReviewPage embedded requestedId={searchParams.get('dano')} onSelect={() => setSearchParams({}, { replace: true })} />
+      )}
     </DetailTemplate>
   );
 };

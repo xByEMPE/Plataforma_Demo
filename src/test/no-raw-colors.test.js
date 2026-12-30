@@ -72,6 +72,7 @@ const MIGRATED_FILES = [
   'pages/quality/RepairReportReviewDetail.jsx',
   'pages/panel/sections/DocEvidenceSection.jsx',
   'pages/panel/sections/HsePendingSection.jsx',
+  'pages/panel/sections/RepairReviewsSection.jsx',
   'pages/panel/sections/WarehouseWeekSection.jsx',
   'pages/panel/sections/WarehouseTeamsSection.jsx',
   'pages/panel/sections/AssignMaterialDialog.jsx',

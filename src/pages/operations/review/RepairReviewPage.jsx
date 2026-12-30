@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ClipboardCheck } from 'lucide-react';
 import { tx } from '@/i18n/tx';
@@ -20,14 +20,20 @@ const toItem = (q, onOpen) => ({
   action: { label: tx('Revisar'), onClick: () => onOpen(q.damageId) },
 });
 
-/** Operaciones › Revisión de reparaciones: cola de daños con procesos enviados a Calidad y su detalle (datos reales). */
-const RepairReviewPage = ({ canReview: canReviewProp, embedded = false }) => {
+/**
+ * Operaciones › Revisión de reparaciones: cola de daños con procesos enviados a Calidad y su detalle (datos reales).
+ * `requestedId` es el daño pedido por un enlace: se abre al cargar la cola o, si ya no está pendiente, se avisa. `onSelect` avisa
+ * que la persona eligió otro daño de la lista.
+ */
+const RepairReviewPage = ({ canReview: canReviewProp, embedded = false, requestedId = null, onSelect }) => {
   useTranslation();
   const perms = useOptionalPermissions();
   // Solo quien tiene repair_reviews:approve ve las acciones (el cliente solo lee lo publicado); sin contexto, solo lectura.
   const canReview = canReviewProp ?? (perms ? perms.can('repair_reviews:approve') : false);
   const [list, setList] = useState({ status: 'loading', rows: [], error: '' });
   const [selected, setSelected] = useState(null);
+  const [gone, setGone] = useState(false);
+  const resolved = useRef(null); // el enlace se atiende una vez: aprobar el último proceso no debe cerrar el detalle
 
   const load = useCallback((quiet = false) => {
     if (!quiet) setList((l) => ({ ...l, status: 'loading', error: '' }));
@@ -37,6 +43,18 @@ const RepairReviewPage = ({ canReview: canReviewProp, embedded = false }) => {
       .catch((e) => setList((l) => ({ ...l, status: 'error', error: e?.message || '' })));
   }, []);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (!requestedId || list.status !== 'ready' || resolved.current === requestedId) return;
+    resolved.current = requestedId;
+    const pending = list.rows.some((q) => q.damageId === requestedId && q.pending > 0);
+    setGone(!pending);
+    setSelected(pending ? requestedId : null);
+  }, [requestedId, list]);
+  const open = (id) => {
+    setGone(false);
+    setSelected(id);
+    onSelect?.(id);
+  };
 
   const view = list.status === 'loading' && list.rows.length === 0 ? 'loading' : list.status === 'error' ? 'error' : list.rows.length === 0 && !selected ? 'empty' : 'ready'; // con un daño abierto no se desmonta el detalle aunque ya no queden procesos por revisar
   const description = tx('Procesos enviados a Calidad: apruébalos, recházalos con motivo o corrige un valor.');
@@ -55,6 +73,7 @@ const RepairReviewPage = ({ canReview: canReviewProp, embedded = false }) => {
           <PageHeader icon={<ClipboardCheck size={24} />} overline={tx('Operaciones')} title={tx('Revisión de reparaciones')} description={description} />
         </>
       )}
+      {gone ? <p role="status" className="rounded-lg border border-line-subtle bg-surface-card p-4 text-sm">{tx('La reparación que abriste ya no está pendiente de revisión.')}</p> : null}
       <PageState
         status={view}
         error={list.error}
@@ -65,8 +84,8 @@ const RepairReviewPage = ({ canReview: canReviewProp, embedded = false }) => {
       >
         <ReviewQueueTemplate
           queueWidth="wide"
-          queue={<AttentionQueue title={tx('Por revisar')} items={list.rows.map((q) => toItem(q, setSelected))} empty={tx('No hay reparaciones por revisar')} wrap />}
-          preview={selected ? <DamageReviewDetail key={selected} damageId={selected} canReview={canReview} onChanged={() => load(true)} /> : null}
+          queue={<AttentionQueue title={tx('Por revisar')} count={list.rows.filter((q) => q.pending > 0).length} items={list.rows.map((q) => toItem(q, open))} empty={tx('No hay reparaciones por revisar')} wrap />}
+          preview={selected ? <DamageReviewDetail key={selected} damageId={selected} canReview={canReview} focusTitle={selected === requestedId} onChanged={() => load(true)} /> : null}
           empty={tx('Elige un daño para revisarlo.')}
         />
       </PageState>

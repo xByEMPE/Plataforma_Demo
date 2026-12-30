@@ -12,7 +12,6 @@ export const PLACEHOLDER_TEXTS = Object.freeze({
   planner_daily: ['Reportes diarios pendientes', 'Proyectos con reportes diarios por entregar y el equipo asignado a cada uno.'],
   planner_weekly_monday: ['Reportes semanales por revisar', 'Los lunes: reportes semanales pendientes de revisión para compartirlos con el equipo.'],
   team_performance: ['Rendimiento por equipo', 'Avance de cada equipo en cada proyecto: si va a tiempo o con retraso, y el motivo.'],
-  repair_reviews: ['Reparaciones por revisar', 'Reportes de reparación pendientes de tu revisión, con el técnico que concluyó y envió cada uno.'],
   doc_reminders: ['Documentos por actualizar', 'Recordatorios de los documentos que debes actualizar para evitar paralizaciones.'],
   hse_month: ['Pendientes de recabar del mes', 'Lo que falta recabar de los proyectos activos del mes (RS, PT, JSA y SV), o crear el del mes siguiente.'],
   rh_expiring: ['Cursos y certificaciones por vencer', 'Certificaciones y cursos del personal próximos a vencer.'],

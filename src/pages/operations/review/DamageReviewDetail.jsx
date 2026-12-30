@@ -127,9 +127,10 @@ const ProcessCard = ({ run, hasZones, actionable, busy, onApprove, onReject, onC
 /**
  * Detalle de un daño para revisión: procesos (valores, fotos, correcciones), materiales y herramientas. Liberar el daño ya no se hace aquí: lo libera Calidad al aceptar el informe.
  * Las acciones solo salen con `canReview` y sin `readOnly`; tras cada una se recarga el detalle y se avisa con `onChanged`.
- * @param {{ damageId: string, canReview?: boolean, readOnly?: boolean, onChanged?: () => void }} props
+ * Con `focusTitle` (se llegó por un enlace) el foco va al título al abrir: en pantallas chicas el detalle queda debajo de la lista.
+ * @param {{ damageId: string, canReview?: boolean, readOnly?: boolean, focusTitle?: boolean, onChanged?: () => void }} props
  */
-const DamageReviewDetail = ({ damageId, canReview = false, readOnly = false, onChanged }) => {
+const DamageReviewDetail = ({ damageId, canReview = false, readOnly = false, focusTitle = false, onChanged }) => {
   useTranslation();
   const [state, setState] = useState({ status: 'loading', data: null, error: '' });
   const [rejectingRun, setRejectingRun] = useState(null);
@@ -146,6 +147,14 @@ const DamageReviewDetail = ({ damageId, canReview = false, readOnly = false, onC
     }
   }, [damageId]);
   useEffect(() => { load(); }, [load]);
+
+  const title = useRef(null);
+  const ready = state.status === 'ready';
+  useEffect(() => {
+    if (!focusTitle || !ready) return;
+    title.current?.focus({ preventScroll: true });
+    title.current?.scrollIntoView?.({ block: 'center' });
+  }, [focusTitle, ready]);
 
   const act = async (fn, okMessage) => {
     if (lock.current) return false;
@@ -175,7 +184,7 @@ const DamageReviewDetail = ({ damageId, canReview = false, readOnly = false, onC
       {data ? (
         <section aria-label={tx('Detalle del daño')} className="space-y-4">
           <div>
-            <h2 className="text-lg font-semibold">{[d.projectCode, d.turbine, d.blade ? `${tx('Pala')} ${d.blade}` : null, d.location, d.damageType].filter(Boolean).join(' · ')}</h2>
+            <h2 ref={title} tabIndex={-1} className="text-lg font-semibold focus:outline-none">{[d.projectCode, d.turbine, d.blade ? `${tx('Pala')} ${d.blade}` : null, d.location, d.damageType].filter(Boolean).join(' · ')}</h2>
             {d.released ? <p className="text-sm font-semibold text-status-done">{tx('Liberado el {{fecha}}', { fecha: fmtDate(d.releasedAt) })}</p> : null}
           </div>
           {data.processes.map((run) => (

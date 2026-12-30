@@ -101,6 +101,62 @@ describe('Revisión de reparaciones (datos reales)', () => {
     expect(screen.queryByRole('button', { name: /Liberar/ })).not.toBeInTheDocument();
   });
 
+  it('el número de la cola cuenta solo los daños con procesos por revisar (el mismo de «Mi panel»)', async () => {
+    mocks.repo.listQueue = vi.fn().mockResolvedValue([item(), item({ damageId: 'd2', pending: 0, readyToRelease: true })]);
+    render(<RepairReviewPage canReview />);
+    expect(await screen.findByRole('heading', { name: /Por revisar/ })).toHaveTextContent(/^Por revisar1$/);
+    expect(screen.getAllByRole('listitem')).toHaveLength(2);
+  });
+
+  describe('daño pedido por enlace', () => {
+    const GONE = 'La reparación que abriste ya no está pendiente de revisión.';
+
+    it('abre ese daño ya seleccionado y lleva el foco a su título', async () => {
+      render(<RepairReviewPage canReview requestedId="d2" />);
+      await waitFor(() => expect(screen.getByRole('heading', { level: 2, name: /WTG-01/ })).toHaveFocus());
+      expect(mocks.repo.getDamageReview.mock.calls).toEqual([['d2']]);
+      expect(screen.queryByText(GONE)).not.toBeInTheDocument();
+    });
+
+    it.each([
+      ['no está en la cola', [item()]],
+      ['ya tiene todo aprobado', [item(), item({ damageId: 'd9', pending: 0, readyToRelease: true })]],
+    ])('si %s, lo dice, muestra la lista y no abre nada', async (_name, rows) => {
+      mocks.repo.listQueue = vi.fn().mockResolvedValue(rows);
+      render(<RepairReviewPage canReview requestedId="d9" />);
+      expect(await screen.findByText(GONE)).toBeInTheDocument();
+      expect(screen.getAllByRole('listitem')).toHaveLength(rows.length);
+      expect(mocks.repo.getDamageReview).not.toHaveBeenCalled();
+    });
+
+    it('ya no pendiente y con la cola vacía: el aviso y el estado vacío', async () => {
+      mocks.repo.listQueue = vi.fn().mockResolvedValue([]);
+      render(<RepairReviewPage canReview requestedId="d9" />);
+      expect(await screen.findByText(GONE)).toBeInTheDocument();
+      expect(screen.getByText('No hay reparaciones por revisar')).toBeInTheDocument();
+    });
+
+    it('al elegir otro daño se quita el aviso y se avisa a la página', async () => {
+      const onSelect = vi.fn();
+      render(<RepairReviewPage canReview requestedId="d9" onSelect={onSelect} />);
+      await screen.findByText(GONE);
+      fireEvent.click(screen.getAllByRole('button', { name: 'Revisar' })[0]);
+      expect(await screen.findByRole('article', { name: /Laminación/ })).toBeInTheDocument();
+      expect(screen.queryByText(GONE)).not.toBeInTheDocument();
+      expect(onSelect).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole('heading', { level: 2, name: /WTG-01/ })).not.toHaveFocus();
+    });
+
+    it('aprobar el último proceso no cierra el detalle ni dice que ya no está pendiente', async () => {
+      mocks.repo.listQueue = vi.fn().mockResolvedValueOnce([item({ pending: 1 })]).mockResolvedValue([]);
+      render(<RepairReviewPage canReview requestedId="d1" />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Aprobar' }));
+      await waitFor(() => expect(mocks.repo.listQueue).toHaveBeenCalledTimes(2));
+      expect(await screen.findByRole('article', { name: /Laminación/ })).toBeInTheDocument();
+      expect(screen.queryByText(GONE)).not.toBeInTheDocument();
+    });
+  });
+
   it('sin permiso de aprobar el detalle no tiene botones de acción', async () => {
     render(<RepairReviewPage canReview={false} />);
     fireEvent.click(within((await screen.findAllByRole('listitem'))[0]).getByRole('button', { name: 'Revisar' }));

@@ -1345,7 +1345,6 @@
   "Recordatorios de los documentos que debes actualizar para evitar paralizaciones.": "Reminders of the documents you must update to avoid work stoppages.",
   "Rendimiento por equipo": "Performance by team",
   "Reparaciones por revisar": "Repairs to review",
-  "Reportes de reparación pendientes de tu revisión, con el técnico que concluyó y envió cada uno.": "Repair reports pending your review, with the technician who completed and sent each one.",
   "Reportes diarios pendientes": "Pending daily reports",
   "Reportes publicados": "Published reports",
   "Reportes semanales por revisar": "Weekly reports to review",
@@ -1970,5 +1969,10 @@
   "Zona {{zona}}": "Zone {{zona}}",
   "Daño principal": "Main damage",
   "Zona sin nombre": "Unnamed zone",
-  "Escribe el valor en {{unidad}}, sin otra unidad.": "Enter the value in {{unidad}}, with no other unit."
+  "Escribe el valor en {{unidad}}, sin otra unidad.": "Enter the value in {{unidad}}, with no other unit.",
+  "Espera desde {{fecha}}": "Waiting since {{fecha}}",
+  "Ir a Reportes de reparación": "Go to Repair reports",
+  "La reparación que abriste ya no está pendiente de revisión.": "The repair you opened is no longer pending review.",
+  "No tienes reparaciones por revisar": "You have no repairs to review",
+  "Ver los {{n}}": "View all {{n}}"
 }

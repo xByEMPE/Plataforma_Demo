@@ -65,6 +65,7 @@ const FILES = [
   'src/pages/panel/sections/TiTicketsSection.jsx',
   'src/pages/panel/sections/DocEvidenceSection.jsx',
   'src/pages/panel/sections/HsePendingSection.jsx',
+  'src/pages/panel/sections/RepairReviewsSection.jsx',
   'src/pages/panel/sections/WarehouseWeekSection.jsx',
   'src/pages/panel/sections/WarehouseTeamsSection.jsx',
   'src/pages/panel/sections/AssignMaterialDialog.jsx',

@@ -66,7 +66,7 @@ describe('listQueue', () => {
     expect(q.map((i) => i.damageId)).toEqual(['d2', 'd1']);
     expect(q[1]).toEqual({
       damageId: 'd1', projectCode: 'PE-1-26', projectName: 'Proyecto Uno', turbine: 'WTG-07', blade: 'B',
-      location: 'root-LE', damageType: 'Erosión', technician: 'Luis', lastSubmittedAt: '2026-12-03T10:00:00Z', pending: 2, readyToRelease: false,
+      location: 'root-LE', damageType: 'Erosión', technician: 'Luis', lastSubmittedAt: '2026-12-03T10:00:00Z', pendingSince: '2026-12-02T10:00:00Z', timeZone: null, pending: 2, readyToRelease: false,
     });
     expect(q[0].technician).toBe('Ana');
     const runs = callsOf('process_runs')[0];
@@ -77,6 +77,16 @@ describe('listQueue', () => {
     state.responses.process_runs = ok([]);
     state.responses.repair_damages = ok([]);
     expect(await repo.listQueue()).toEqual([]);
+  });
+
+  it('espera desde el envío más antiguo (sin importar el orden de llegada) y lleva la zona horaria del proyecto', async () => {
+    state.responses.process_runs = ok([
+      { damage_id: 'd1', collaborator_id: 'c1', submitted_at: '2026-12-03T10:00:00Z', updated_at: '2026-12-09T10:00:00Z' },
+      { damage_id: 'd1', collaborator_id: 'c1', submitted_at: null, updated_at: '2026-12-01T10:00:00Z' },
+    ]);
+    state.responses.repair_damages = ok([damageRow('d1', { project: { code: 'PE-1-26', name: 'Uno', time_zone: 'America/Tijuana' } })]);
+    state.responses.collaborators = ok([{ id: 'c1', full_name: 'Ana' }]);
+    expect((await repo.listQueue())[0]).toMatchObject({ pendingSince: '2026-12-01T10:00:00Z', lastSubmittedAt: '2026-12-03T10:00:00Z', timeZone: 'America/Tijuana' });
   });
 
   const rr = (status, at = '2026-12-05T10:00:00Z') => ({ status, collaborator_id: 'c1', submitted_at: at, updated_at: at });
@@ -102,7 +112,7 @@ describe('listQueue', () => {
       readyRow('no-finalizado', [rr('APROBADO')], { status: 'en_proceso' }),
     ]);
     expect(q.map((i) => i.damageId)).toEqual(['ok', 'otra-firma']);
-    expect(q[0]).toMatchObject({ pending: 0, readyToRelease: true, technician: 'Ana', projectCode: 'PE-1-26' });
+    expect(q[0]).toMatchObject({ pending: 0, pendingSince: null, readyToRelease: true, technician: 'Ana', projectCode: 'PE-1-26' });
     const call = callsOf('repair_damages')[0];
     expect(call.ops).toEqual(expect.arrayContaining([['eq', 'status', 'finalizado'], ['eq', 'is_archived', false]]));
   });

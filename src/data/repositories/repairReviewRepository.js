@@ -225,8 +225,9 @@ const listQueue = async () => {
   const groups = new Map();
   runs.forEach((r) => {
     const at = r.submitted_at ?? r.updated_at;
-    const g = groups.get(r.damage_id) ?? { pending: 0, last: null, lastAt: '' };
+    const g = groups.get(r.damage_id) ?? { pending: 0, last: null, lastAt: '', since: at };
     g.pending += 1;
+    if (at < g.since) g.since = at;
     if (at >= g.lastAt) {
       g.lastAt = at;
       g.last = r;
@@ -234,7 +235,8 @@ const listQueue = async () => {
     groups.set(r.damage_id, g);
   });
 
-  const item = (d, technicianId, lastSubmittedAt, pending) => ({
+  // `pendingSince`: el envío más antiguo que sigue por revisar (nulo si ya no queda ninguno)
+  const item = (d, technicianId, lastSubmittedAt, pending, pendingSince = null) => ({
     damageId: d.id,
     projectCode: d.project?.code ?? null,
     projectName: d.project?.name ?? null,
@@ -244,6 +246,8 @@ const listQueue = async () => {
     damageType: d.damage_type?.name ?? null,
     technician: collabs.get(technicianId)?.full_name ?? null,
     lastSubmittedAt,
+    pendingSince,
+    timeZone: d.project?.time_zone ?? null,
     pending,
     readyToRelease: pending === 0,
   });
@@ -251,7 +255,7 @@ const listQueue = async () => {
 
   const pendingItems = [...groups.entries()]
     .filter(([id]) => damageMap.has(id))
-    .map(([id, g]) => item(damageMap.get(id), g.last.collaborator_id, g.lastAt, g.pending))
+    .map(([id, g]) => item(damageMap.get(id), g.last.collaborator_id, g.lastAt, g.pending, g.since))
     .sort(byOldest);
 
   // Los listos para liberar van después de los pendientes (cada grupo, del más viejo al más nuevo).
