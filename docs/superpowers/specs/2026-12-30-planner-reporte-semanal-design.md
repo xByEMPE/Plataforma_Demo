@@ -180,18 +180,78 @@ sus piezas siguen en el código y este módulo se apoya en ellas en vez de dupli
   (Ordinarias, Extras, Standby, Standby fuera de jornada, No computable, Total) y su nota aclaratoria, no los cinco
   conceptos del detalle del diario; las horas se muestran con `hoursMinutes`.
 
-## Descargas en PDF y Excel — EN DEFINICIÓN (el usuario enviará los formatos)
+## Descargas en PDF y Excel (segundo plan de este diseño)
 
 Pedido del usuario (30-dic): los reportes diarios y semanales de las planners se descargan en **PDF** y en **Excel**. Esto
-deja de ser «no meta» del módulo. Falta recibir los formatos para fijar columnas, encabezados y orden.
+deja de ser «no meta». Se construye como **plan aparte, después del plan de pantallas del semanal** (decisión mía: son
+entregables independientes). Formatos entregados por el usuario el 30-dic: `Ejemplo reporte diario.pdf` (2 páginas) y
+`Ejemplo reporte semanal.pdf` (página 1 de 13), impresos del sistema anterior (Clever). No traen texto: se leyeron
+renderizados. No se entregó un formato de Excel: sus reglas son las que el usuario dictó (abajo).
 
-Reglas del Excel de horas (diarias y semanales) ya dichas por el usuario:
+### PDF del reporte diario — «Reporte diario» (bitácora operativa)
+
+En este orden, como el ejemplo:
+
+1. **Encabezado:** «BITÁCORA OPERATIVA | {fecha}», título «Reporte diario», nombre del proyecto; a la derecha logo
+   VINDGROUP y «Operación en parque eólico».
+2. **Jornada por concepto** (horas‑persona, HH:MM:SS): Traslados, Trabajo efectivo, Tiempo extra. **Datos de operación:**
+   Parque, Servicio, Técnico (jefe de equipo), «Torres: {aerogeneradores del día}».
+3. Leyenda: «Documento operativo de Vindgroup. Su contenido y evidencias deben compartirse únicamente con los
+   responsables autorizados del proyecto.»
+4. **Ficha del proyecto:** Nombre del proyecto, Cliente, Responsable del cliente, Fecha de reporte, Nombre del parque,
+   Tipo de servicio, Torres, Categoría, Medio de acceso, % de avance («0.00% (0 finalizados de 64 asignados; 2
+   trabajados)»), Propiedad de herramientas, Jefe de equipo, Supervisor.
+5. **Cronología y trazabilidad:** tabla Hora inicio · Hora fin · Actividades realizadas · WTG · Tiempo traslado · Hrs.
+   efectivas trabajadas · Hrs. extra, una fila por tramo; pie con «# técnicos», los nombres completos, «Total» (del
+   equipo) y «Total Gral.» (× técnicos).
+6. **Evidencias fotográficas:** fotos en orden con su pie (el hito y el aerogenerador) — el mismo orden y descripción
+   del detalle en pantalla.
+7. **Autorizaciones:** Fecha, Responsable de firma, Firma.
+
+De dónde sale cada dato (todo existe ya en la base): tramos y horas de `daily_report_segments_effective` y
+`daily_report_time_totals_effective`; cuadrilla de `daily_report_crew`; fotos y pies de `photos` + hitos; firma de
+`report_signatures`; ficha de `projects_backoffice` (`client_contact_id`, `service_category`, `access_method_code`,
+`tools_ownership`, supervisor) y `wind_farms`; % de avance de `project_repair_progress` (solo palas; en mantenimiento
+se omite la fila).
+
+### PDF del reporte semanal — «Reporte semanal · {lunes} — {domingo}»
+
+1. **Encabezado:** «VINDGROUP · CONTROL OPERATIVO», título con el rango, subtítulo «Consolidado semanal y detalle de
+   jornadas», logo.
+2. **Ficha:** Proyecto, Cliente, Supervisor, Parque, Servicio, Jefe de equipo.
+3. Leyenda: «Totales horas‑persona: suma exacta de las casillas visibles de todos los reportes diarios incluidos en la
+   semana, expresada en HH:MM. Después del concentrado se incluye el detalle completo de cada jornada, sus actividades
+   y evidencias.»
+4. **Concentrado:** tabla Fecha · WTGs · Técnicos · Traslados · Trabajo efectivo · Tiempo extra · Standby por cliente ·
+   Standby por clima, una fila por día con reporte, y «Totales semanales».
+5. **Detalle de cada jornada:** a continuación, el reporte diario completo de cada día (secciones 2 y 5–7 del diario).
+
+Decisiones mías sobre lo que el ejemplo no resuelve:
+
+- **Varios equipos:** el ejemplo es de un solo equipo (un «Jefe de equipo»). Con varios, un concentrado por equipo, cada
+  uno con su jefe, y antes un concentrado total del proyecto. El PDF diario es por equipo (un diario = un equipo).
+- **Standby por material u otro motivo:** la base tiene cuatro motivos (clima, cliente, material, otro) y el formato dos
+  columnas. Se agrega la columna «Standby otros» solo cuando haya minutos de material u otro.
+- **Desglose por técnico** (pedido del usuario): después del concentrado, tabla Técnico (nombre completo) · Días que
+  estuvo · horas por concepto · Total, para reflejar los cambios de integrante.
+- **Estado de la semana:** si no está firmada, el PDF lleva la marca «Sin firma del cliente» en el encabezado; si lo
+  está, «Autorizaciones» muestra nombre, fecha y firma del cliente.
+- Horas‑persona = minutos del reporte × integrantes de la cuadrilla de ese día (coincide con el ejemplo: 9:11:22 × 3 =
+  27:34:06).
+
+### Excel de horas (diario y semanal)
+
+Columnas iguales a las del concentrado del PDF. Reglas del usuario:
 
 - Si el proyecto tiene **2 o más integrantes**, el libro lleva:
   - el **concentrado total del equipo**; con **varios equipos, una hoja por equipo**;
   - el **concentrado de horas por cada miembro del equipo**, con su **nombre completo**.
-- (Lectura mía, por confirmar con los formatos) el concentrado por miembro va en la misma hoja de su equipo, debajo del
-  total; con un solo integrante basta el concentrado del equipo.
+- (Lectura mía; no hubo formato de Excel) el concentrado por miembro va en la misma hoja de su equipo, debajo del
+  total; con un solo integrante basta el concentrado del equipo. El Excel del diario lleva las filas de la cronología y
+  el reparto por miembro de ese día; el del semanal, una fila por día.
+- **Dónde se descarga:** botones «Descargar PDF» y «Descargar Excel» en el detalle del diario y en el detalle de la
+  semana. Se generan en el navegador con los datos que la persona ya puede ver (sin funciones nuevas en la base); el PDF
+  lleva texto real, no una imagen de la pantalla.
 - **Horas de cada miembro (decidido por el usuario, 30-dic):** la suma de horas del día de un equipo se **divide en
   partes iguales entre el número de integrantes** de ese día. Con los datos de la base: el total del equipo en un día es
   horas‑persona (horas del reporte × integrantes de la cuadrilla de ese día, `daily_report_crew`) y a cada integrante le
