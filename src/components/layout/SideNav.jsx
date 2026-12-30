@@ -88,9 +88,10 @@ const SideNav = ({ collapsed = false }) => {
     <aside
       aria-label={tx('Menú principal')}
       aria-hidden={collapsed || undefined}
+      inert={collapsed ? '' : undefined}
       className={cn(
-        'sticky top-16 flex h-[calc(100vh-4rem)] shrink-0 flex-col gap-2 overflow-y-auto border-r border-line-subtle bg-surface-panel transition-[width,padding] duration-200',
-        collapsed ? 'w-0 overflow-hidden border-r-0 p-0' : 'w-64 p-3',
+        'fixed left-0 top-16 z-40 flex h-[calc(100vh-4rem)] shrink-0 flex-col gap-2 overflow-y-auto border-r border-line-subtle bg-surface-panel transition-[width,padding] duration-200 md:sticky md:z-auto',
+        collapsed ? 'w-0 overflow-hidden border-r-0 p-0' : 'w-64 max-w-[85vw] p-3 md:max-w-none',
       )}
     >
       {/* «Ver como rol»: decide el rol efectivo (Dirección aterriza en Proyectos y no tiene Mi panel) */}

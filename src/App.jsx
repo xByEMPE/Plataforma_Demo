@@ -27,6 +27,7 @@ import WtgGeneratorPage from '@/pages/WtgGeneratorPage';
 import ProjectProgressPage from '@/pages/operations/ProjectProgressPage';
 import AdminRegistryPage from '@/pages/admin/AdminRegistryPage';
 import AppShell from '@/components/layout/AppShell';
+import { useMenuCollapsed } from '@/components/layout/useMenuCollapsed';
 import PermissionGuard from '@/components/auth/PermissionGuard';
 import { SECTION_PERMISSIONS, USERS_PERMISSIONS } from '@/lib/permissions/catalog';
 import SectionPlaceholderPage from '@/pages/SectionPlaceholderPage';
@@ -79,9 +80,11 @@ const App = () => {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [menuCollapsed, setMenuCollapsed] = useState(false);
   const knownUserIdRef = useRef(null);
   const location = useLocation();
+  const { collapsed: menuCollapsed, toggle: toggleMenu, close: closeMenu, reset: resetMenu } = useMenuCollapsed(
+    location.pathname,
+  );
   const navigate = useNavigate();
   const { t } = useTranslation('common');
 
@@ -143,7 +146,7 @@ const App = () => {
           knownUserIdRef.current = null;
           setUser(null);
           setIsAuthenticated(false);
-          setMenuCollapsed(false); // al volver a ingresar, el menú arranca abierto
+          resetMenu(); // al volver a ingresar, el menú arranca como al inicio (cerrado en teléfono)
         }
         
         setLoading(false);
@@ -151,7 +154,7 @@ const App = () => {
     );
 
     return () => subscription.unsubscribe();
-  }, []);
+  }, [resetMenu]); // resetMenu es estable (useCallback sin dependencias)
 
   const handleLogin = (userData) => {
     // El login solo pasa { email }: si la sesión ya dejó al usuario completo (con id), no se pisa. Sin id, los permisos
@@ -165,7 +168,7 @@ const App = () => {
       await supabase.auth.signOut();
       setUser(null);
       setIsAuthenticated(false);
-      setMenuCollapsed(false);
+      resetMenu();
     } catch (error) {
       console.error('Error al cerrar sesión:', error);
     }
@@ -203,11 +206,11 @@ const App = () => {
           onLogout={handleLogout}
           showMenuToggle={showShell}
           menuCollapsed={menuCollapsed}
-          onToggleMenu={() => setMenuCollapsed((v) => !v)}
+          onToggleMenu={toggleMenu}
         />
       )}
       <main>
-        <AppShell enabled={showShell} collapsed={menuCollapsed}>
+        <AppShell enabled={showShell} collapsed={menuCollapsed} onClose={closeMenu}>
         <Routes>
           {/* Rutas públicas */}
           <Route path="/invite" element={<InvitePage />} />
