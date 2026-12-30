@@ -1,0 +1,201 @@
+-- ops_13_borrador_del_asistente.sql  (APLICADA en avances-norm-db el 2026-12-30; pruebas 102, 49, 50, 76, 78, 87 y 90–101 en
+-- verde. SOLO Docker; la nube de pruebas solo con aprobación del usuario)
+-- Correcciones del planner, 29-dic (docs/superpowers/specs/2026-12-29-correcciones-planner-design.md, secciones 3, 4 y 5).
+--
+-- Por qué: el asistente de Palas crea el proyecto en el paso 1 y lo deja a medias si el planner sale; hoy queda en
+-- EN_PLANEACION (cola de comercial) y aparta a sus técnicos aunque nadie lo haya terminado.
+--
+-- Regla: un proyecto de Palas nace en workflow_state = 'BORRADOR' (lo pone el front) y solo sale de ahí de dos formas:
+--   «Terminar» (PATCH workflow_state = 'EN_PLANEACION' donde workflow_state = 'BORRADOR') o «Descartar borrador» (RPC).
+--   BORRADOR no está en la cola de comercial (ops_05 solo mira POR_APROBAR_COMERCIAL y EN_PLANEACION sin motivo).
+--
+-- Qué hace:
+-- 1) private.guard_project_draft + disparador BEFORE UPDATE OF workflow_state, status en projects_backoffice (para todos,
+--    también funciones SECURITY DEFINER):
+--      de BORRADOR solo a BORRADOR o EN_PLANEACION; de otro estado a BORRADOR → 22023; el status de un borrador no cambia
+--      (no se pausa ni se cancela un borrador) → 22023. El guard de ops_05 (que corre antes, por nombre) ya impide que un
+--      planner salte a APROBADO con 42501; este también lo impide a quien llega sin pasar por él.
+-- 2) public.discard_project_draft(p_project uuid) RETURNS void, SECURITY DEFINER:
+--      - private.has_permission('projects','write') y el proyecto dentro del alcance de escritura del llamador: el mismo
+--        predicado que el USING de la política projects_backoffice_admin_write, evaluado sobre la fila. Sin permiso, fuera
+--        de alcance o inexistente → 42501 (el mismo mensaje: no revela si existe).
+--      - SELECT … FOR UPDATE del proyecto (dos descartes o un «Terminar» al mismo tiempo: el segundo espera y ve el cambio;
+--        un alta de trabajo de campo que apunta al proyecto espera su candado KEY SHARE y luego falla por la llave).
+--      - no BORRADOR → 22023.
+--      - trabajo de campo → 42501: damage_day_progress, repair_process_runs, repair_photos, daily_reports o photos del
+--        proyecto (o de sus daños). También process_runs, repair_material_consumptions, repair_blade_photos y
+--        hse_submissions: sus llaves (sin cascada) impedirían el borrado con un 23503 poco claro, y son trabajo de campo.
+--      - borra en orden: hijos de daños sin cascada (repair_damage_zones, repair_damage_tools, repair_damage_tool_kits,
+--        repair_damage_photos; las demás hijas caen en cascada), repair_damages, project_technicians,
+--        project_team_turbines, project_teams, project_turbines (el guard de ops_11 pasa: ya no hay daños ni capturas),
+--        project_wind_farms y el proyecto (lo demás con cascada: planning_drafts, project_role_events, …). Sin apagar
+--        disparadores: cada borrado queda en audit_logs por audit_row_change.
+--      - audita PROJECT_DRAFT_DISCARDED (old_data: código, nombre, línea; metadata: cuántas filas se borraron).
+--      Errores: 'Sin permiso para descartar este proyecto' (42501), 'Solo se puede descartar un proyecto en borrador' (22023),
+--               'El borrador ya tiene trabajo de campo; no se puede descartar' (42501).
+-- Idempotente (CREATE OR REPLACE, DROP TRIGGER IF EXISTS). Verificación previa y verificación final.
+--
+-- Reversa:
+--   DROP TRIGGER projects_backoffice_guard_draft ON public.projects_backoffice;
+--   DROP FUNCTION private.guard_project_draft();
+--   DROP FUNCTION public.discard_project_draft(uuid);
+--   (y pasar los borradores que queden a EN_PLANEACION: UPDATE … SET workflow_state = 'EN_PLANEACION' WHERE workflow_state = 'BORRADOR')
+-- Pruebas: docker/local-db/tests/102_ops_13_borrador_del_asistente.sql
+
+BEGIN;
+
+-- 0) Verificación previa ---------------------------------------------------------------------------------------------------------
+DO $$
+BEGIN
+  IF to_regprocedure('private.has_permission(text,text)') IS NULL OR to_regprocedure('private.project_scope_all()') IS NULL
+     OR to_regprocedure('private.my_project_lines()') IS NULL OR to_regprocedure('private.my_collaborator_id()') IS NULL
+     OR to_regprocedure('private.my_team_project_ids()') IS NULL OR to_regprocedure('private.my_client_company_ids()') IS NULL
+     OR to_regprocedure('private.visible_project_ids()') IS NULL OR to_regprocedure('private.actor_identity(uuid)') IS NULL THEN
+    RAISE EXCEPTION 'ops_13: faltan funciones de permisos o de alcance (base_01, per_*)';
+  END IF;
+  IF to_regprocedure('private.guard_commercial_approval()') IS NULL THEN
+    RAISE EXCEPTION 'ops_13: falta ops_05 (private.guard_commercial_approval)';
+  END IF;
+  IF to_regprocedure('private.guard_project_turbine()') IS NULL OR to_regclass('public.repair_damage_zones') IS NULL
+     OR to_regclass('public.repair_damage_tool_kits') IS NULL OR to_regclass('public.damage_day_progress') IS NULL THEN
+    RAISE EXCEPTION 'ops_13: faltan ops_09/ops_11 o las tablas de la app (app_04, app_07, app_08, app_09)';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'public' AND tablename = 'projects_backoffice'
+                                             AND policyname = 'projects_backoffice_admin_write') THEN
+    RAISE EXCEPTION 'ops_13: falta la política projects_backoffice_admin_write (su USING es el alcance de escritura)';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.projects_backoffice WHERE workflow_state = 'BORRADOR') THEN
+    RAISE NOTICE 'ops_13: ya hay % borradores', (SELECT count(*) FROM public.projects_backoffice WHERE workflow_state = 'BORRADOR');
+  END IF;
+  IF to_regprocedure('public.discard_project_draft(uuid)') IS NOT NULL THEN
+    RAISE NOTICE 'ops_13 ya aplicada: se vuelve a correr';
+  END IF;
+END $$;
+
+-- 1) Guard del borrador ----------------------------------------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION private.guard_project_draft()
+ RETURNS trigger LANGUAGE plpgsql SET search_path TO ''
+AS $$
+BEGIN
+  IF OLD.workflow_state IS NOT DISTINCT FROM 'BORRADOR' THEN
+    IF NEW.workflow_state IS DISTINCT FROM 'BORRADOR' AND NEW.workflow_state IS DISTINCT FROM 'EN_PLANEACION' THEN
+      RAISE EXCEPTION 'Un borrador solo puede terminarse (pasar a planeación) o descartarse' USING ERRCODE = '22023';
+    END IF;
+    IF NEW.status IS DISTINCT FROM OLD.status THEN
+      RAISE EXCEPTION 'El estatus de un borrador no cambia: termínalo o descártalo' USING ERRCODE = '22023';
+    END IF;
+  ELSIF NEW.workflow_state IS NOT DISTINCT FROM 'BORRADOR' THEN
+    RAISE EXCEPTION 'Un proyecto que ya salió de borrador no vuelve a borrador' USING ERRCODE = '22023';
+  END IF;
+  RETURN NEW;
+END $$;
+
+DROP TRIGGER IF EXISTS projects_backoffice_guard_draft ON public.projects_backoffice;
+CREATE TRIGGER projects_backoffice_guard_draft
+  BEFORE UPDATE OF workflow_state, status ON public.projects_backoffice
+  FOR EACH ROW EXECUTE FUNCTION private.guard_project_draft();
+
+-- 2) Descartar borrador ----------------------------------------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.discard_project_draft(p_project uuid)
+ RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path TO ''
+AS $$
+DECLARE
+  v public.projects_backoffice%ROWTYPE;
+  v_found boolean;
+  v_me uuid;
+  v_damages uuid[];
+  v_n_turbines int; v_n_teams int; v_n_technicians int;
+BEGIN
+  IF NOT coalesce((SELECT private.has_permission('projects', 'write')), false) THEN
+    RAISE EXCEPTION 'Sin permiso para descartar este proyecto' USING ERRCODE = '42501';
+  END IF;
+
+  SELECT * INTO v FROM public.projects_backoffice p WHERE p.id = p_project FOR UPDATE;
+  v_found := FOUND;
+  v_me := (SELECT private.my_collaborator_id());
+
+  -- Alcance de escritura: el USING de projects_backoffice_admin_write sobre esta fila (has_permission write ya se revisó).
+  -- coalesce: un NULL (sin responsables, sin cliente) cuenta como «no», igual que en la política.
+  IF NOT v_found OR NOT coalesce(
+       ((SELECT private.has_permission('projects', 'read'))
+        AND ((SELECT private.project_scope_all()) OR v.service_line IN (SELECT unnest(private.my_project_lines()))))
+       OR v_me = v.planner_id OR v_me = v.supervisor_id OR v_me = v.coordinator_id
+       OR v.id IN (SELECT private.my_team_project_ids())
+       OR v.client_id IN (SELECT private.my_client_company_ids())
+       OR v.id IN (SELECT private.visible_project_ids()),
+       false) THEN
+    RAISE EXCEPTION 'Sin permiso para descartar este proyecto' USING ERRCODE = '42501';
+  END IF;
+
+  IF v.workflow_state IS DISTINCT FROM 'BORRADOR' THEN
+    RAISE EXCEPTION 'Solo se puede descartar un proyecto en borrador' USING ERRCODE = '22023';
+  END IF;
+
+  SELECT coalesce(array_agg(d.id), '{}'::uuid[]) INTO v_damages FROM public.repair_damages d WHERE d.project_id = p_project;
+
+  IF EXISTS (SELECT 1 FROM public.damage_day_progress x WHERE x.project_id = p_project OR x.damage_id = ANY (v_damages))
+     OR EXISTS (SELECT 1 FROM public.repair_process_runs x WHERE x.damage_id = ANY (v_damages))
+     OR EXISTS (SELECT 1 FROM public.repair_photos x WHERE x.project_id = p_project OR x.damage_id = ANY (v_damages))
+     OR EXISTS (SELECT 1 FROM public.daily_reports x WHERE x.project_id = p_project)
+     OR EXISTS (SELECT 1 FROM public.photos x WHERE x.project_id = p_project OR x.damage_id = ANY (v_damages))
+     -- también: sin cascada, impedirían el borrado
+     OR EXISTS (SELECT 1 FROM public.process_runs x WHERE x.damage_id = ANY (v_damages))
+     OR EXISTS (SELECT 1 FROM public.repair_material_consumptions x WHERE x.project_id = p_project OR x.damage_id = ANY (v_damages))
+     OR EXISTS (SELECT 1 FROM public.repair_blade_photos x WHERE x.project_id = p_project OR x.damage_id = ANY (v_damages))
+     OR EXISTS (SELECT 1 FROM public.hse_submissions x WHERE x.project_id = p_project) THEN
+    RAISE EXCEPTION 'El borrador ya tiene trabajo de campo; no se puede descartar' USING ERRCODE = '42501';
+  END IF;
+
+  -- Hijos de daños sin cascada; repair_damage_sections, repair_damage_signoffs, repair_material_usage y project_damage_photos
+  -- caen en cascada con el daño
+  DELETE FROM public.repair_damage_zones x WHERE x.damage_id = ANY (v_damages);
+  DELETE FROM public.repair_damage_tools x WHERE x.damage_id = ANY (v_damages);
+  DELETE FROM public.repair_damage_tool_kits x WHERE x.damage_id = ANY (v_damages);
+  DELETE FROM public.repair_damage_photos x WHERE x.damage_id = ANY (v_damages);
+  DELETE FROM public.repair_damages x WHERE x.project_id = p_project;
+
+  DELETE FROM public.project_technicians x WHERE x.project_id = p_project;
+  GET DIAGNOSTICS v_n_technicians = ROW_COUNT;
+  DELETE FROM public.project_team_turbines x WHERE x.project_id = p_project;
+  DELETE FROM public.project_teams x WHERE x.project_id = p_project;
+  GET DIAGNOSTICS v_n_teams = ROW_COUNT;
+  DELETE FROM public.project_turbines x WHERE x.project_id = p_project;
+  GET DIAGNOSTICS v_n_turbines = ROW_COUNT;
+  DELETE FROM public.project_wind_farms x WHERE x.project_id = p_project;
+  DELETE FROM public.projects_backoffice x WHERE x.id = p_project;
+
+  INSERT INTO public.audit_logs (user_id, user_role, action, table_name, record_id, old_data, new_data, metadata)
+  SELECT auth.uid(), a.role, 'PROJECT_DRAFT_DISCARDED', 'public.projects_backoffice', p_project::text,
+         jsonb_build_object('code', v.code, 'name', v.name, 'service_line', v.service_line, 'workflow_state', v.workflow_state),
+         NULL,
+         jsonb_strip_nulls(jsonb_build_object(
+           'actor_email', coalesce((SELECT auth.jwt() ->> 'email'), a.email),
+           'damages', cardinality(v_damages), 'turbines', v_n_turbines, 'teams', v_n_teams, 'technicians', v_n_technicians,
+           'txid', txid_current()))
+    FROM (SELECT 1) AS one LEFT JOIN private.actor_identity(auth.uid()) AS a ON true;
+END $$;
+
+-- 3) Dueño y permisos de ejecución ------------------------------------------------------------------------------------------------
+ALTER FUNCTION private.guard_project_draft() OWNER TO postgres;
+ALTER FUNCTION public.discard_project_draft(uuid) OWNER TO postgres;
+REVOKE ALL ON FUNCTION private.guard_project_draft() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.discard_project_draft(uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.discard_project_draft(uuid) TO authenticated;
+
+-- 4) Verificación final -----------------------------------------------------------------------------------------------------------
+DO $$
+BEGIN
+  ASSERT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = 'public.projects_backoffice'::regclass AND NOT tgisinternal
+                   AND tgname = 'projects_backoffice_guard_draft' AND tgenabled = 'O'),
+         'V1 falta el disparador projects_backoffice_guard_draft';
+  ASSERT (SELECT p.prosecdef AND p.proconfig @> ARRAY['search_path=""'] FROM pg_proc p
+           WHERE p.oid = 'public.discard_project_draft(uuid)'::regprocedure),
+         'V2 discard_project_draft sin SECURITY DEFINER o sin search_path vacío';
+  ASSERT has_function_privilege('authenticated', 'public.discard_project_draft(uuid)', 'EXECUTE')
+     AND NOT has_function_privilege('anon', 'public.discard_project_draft(uuid)', 'EXECUTE'),
+         'V3 permisos de discard_project_draft';
+  ASSERT NOT has_function_privilege('authenticated', 'private.guard_project_draft()', 'EXECUTE'),
+         'V4 authenticated ejecuta una función privada';
+END $$;
+
+COMMIT;
