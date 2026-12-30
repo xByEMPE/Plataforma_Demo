@@ -36,7 +36,7 @@ const PageState = ({ status, skeleton, empty, error, onRetry, keepPrevious = fal
       </>
     );
   }
-  return <>{children}</>;
+  return <>{null}{children}</>; // `null` ocupa el lugar del aviso de error: así, con `keepPrevious`, el contenido no se vuelve a montar
 };
 
 export default PageState;

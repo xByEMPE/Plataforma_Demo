@@ -9,6 +9,7 @@ import { ROLE_BANNERS } from '../pages/operations/projects/projectView';
 import { PLACEHOLDER_TEXTS } from '../pages/panel/sections/PlaceholderSections';
 import { SEVERITY_LABEL, STATUS_LABEL } from '../pages/ti/ticketView';
 import { PENDING_LABEL, STATUS_LABEL as STATUS_LABEL_DAILY, STANDBY_LABEL, MILESTONE_LABEL, ROLE_LABEL } from '../components/dailyReports/dailyReportLabels';
+import * as REPORT_LABELS from '../pages/operations/reports/reportLabels';
 
 // Front-end por rol: todo texto fijo que pasa por tx() (literal en el archivo o dato de una constante)
 // debe tener su traducción al inglés en literals.en.json.
@@ -72,6 +73,7 @@ const FILES = [
   'src/components/dailyReports/DailyReportDetail.jsx',
   'src/components/dailyReports/StatusTag.jsx',
   'src/pages/operations/projects/ProjectDailyReportsTab.jsx',
+  'src/pages/panel/sections/RepairReviewsSection.jsx',
   'src/pages/panel/sections/WarehouseWeekSection.jsx',
   'src/pages/panel/sections/WarehouseTeamsSection.jsx',
   'src/pages/panel/sections/AssignMaterialDialog.jsx',
@@ -86,9 +88,20 @@ const FILES = [
   'src/components/admin/TempPasswordDialog.jsx',
   'src/pages/admin/CollaboratorsByPositionSection.jsx',
   'src/pages/operations/reports/DailyReportsPage.jsx',
+  'src/pages/operations/reports/ReportDetail.jsx',
+  'src/pages/operations/reports/WeeklyView.jsx',
+  'src/pages/operations/reports/weeklyReports.js',
+  'src/pages/operations/reports/reportLabels.js',
   'src/pages/operations/review/RepairReviewPage.jsx',
   'src/pages/quality/RepairReportsPage.jsx',
   'src/pages/operations/review/DamageReviewDetail.jsx',
+  'src/pages/operations/review/DamageMaterials.jsx',
+  'src/pages/operations/review/PhotosToRepeat.jsx',
+  'src/pages/operations/review/UnmarkedPhotosAlert.jsx',
+  'src/pages/operations/review/markMessages.js',
+  'src/data/repositories/repairReviewRepository.js',
+  'src/pages/operations/review/DamageTools.jsx',
+  'src/components/photos/ZoomablePhoto.jsx',
   'src/pages/quality/RepairArchive.jsx',
   'src/pages/quality/RepairReportsReview.jsx',
   'src/pages/quality/RepairReportReviewDetail.jsx',
@@ -113,6 +126,7 @@ const FROM_CONSTANTS = [
   'Horas por concepto', 'Cuadrilla', 'Línea del día', 'Fotos', 'Traslado', 'Trabajo', 'Standby', 'Horas extra', 'Total',
   'Sin horas registradas', 'Sin cuadrilla registrada', 'Sin hitos registrados', 'Sin fotos',
   ...Object.values(SEVERITY_LABEL), ...Object.values(STATUS_LABEL),
+  ...Object.entries(REPORT_LABELS).filter(([name]) => name.endsWith('_LABEL')).flatMap(([, labels]) => Object.values(labels)),
   'Severidad', 'Ticket', 'Módulo', 'Reportó', 'Estado', 'Creado', 'Pantalla', 'Rol al reportar', 'Todos',
   'Aún no hay tickets.', 'Ningún ticket coincide con los filtros.',
   'Incidencias abiertas', 'Urgentes', 'Resueltas este mes',

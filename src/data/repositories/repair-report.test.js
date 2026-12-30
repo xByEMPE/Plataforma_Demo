@@ -368,6 +368,11 @@ describe('photoUrl', () => {
     expect(state.signed).toHaveBeenCalledWith('field-photos', 'p/a.jpg', 3600);
   });
 
+  it('quita el nombre del bucket que guarda la app antes de firmar', async () => {
+    await expect(repo.photoUrl('field-photos/p/a.jpg')).resolves.toBe('https://x/p/a.jpg');
+    expect(state.signed).toHaveBeenCalledWith('field-photos', 'p/a.jpg', 3600);
+  });
+
   it('da null si hay error o si lanza', async () => {
     state.signed.mockResolvedValue({ data: null, error: { message: 'x' } });
     expect(await repo.photoUrl('p')).toBeNull();

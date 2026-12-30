@@ -2,6 +2,10 @@ import { supabase } from '@/lib/supabase';
 import { getProjectsRepository } from './projectsRepository';
 import { addDays, computePending, todayIn } from './dailyPending';
 import { DEFAULT_TIME_ZONE } from './projectWorkday';
+import { objectName } from '@/lib/photoPath';
+// Lo que construyó Operaciones sobre los datos de la app (lista con semanas y detalle con tramos y firma): mismas
+// funciones, en su propio módulo. Se exponen aquí para que haya un solo repositorio de reportes diarios.
+import { getDailyReportsRepository as getAppDailyReportsRepository } from './appDailyReportsRepository';
 
 // Reportes diarios del campo (solo lectura, con la RLS existente). Las horas salen de las vistas `*_effective`
 // (con los ajustes del planner), nunca de las tablas crudas.
@@ -65,19 +69,26 @@ const totalMinutesOf = async (reportIds) => {
   return minutes;
 };
 
-/** URLs firmadas por ruta de almacenamiento. Si firmar falla, un mapa vacío: el detalle abre sin fotos. */
+/**
+ * URLs firmadas por ruta de almacenamiento (la llave es la ruta tal como viene en `photos.storage_path`). La app de campo
+ * guarda la ruta con el nombre del bucket al inicio y Storage firma la ruta DENTRO del bucket: se firma `objectName(ruta)`.
+ * Si firmar falla, un mapa vacío: el detalle abre sin fotos.
+ */
 const signPhotos = async (paths) => {
   if (paths.length === 0) return new Map();
   try {
-    const { data, error } = await supabase.storage.from(PHOTO_BUCKET).createSignedUrls(paths, PHOTO_URL_SECONDS);
+    const names = paths.map(objectName);
+    const { data, error } = await supabase.storage.from(PHOTO_BUCKET).createSignedUrls(names, PHOTO_URL_SECONDS);
     if (error || !data) return new Map();
-    return new Map(data.filter((d) => d?.signedUrl && !d.error).map((d) => [d.path, d.signedUrl]));
+    const byName = new Map(data.filter((d) => d?.signedUrl && !d.error).map((d) => [d.path, d.signedUrl]));
+    return new Map(paths.filter((p) => byName.has(objectName(p))).map((p) => [p, byName.get(objectName(p))]));
   } catch {
     return new Map();
   }
 };
 
 const repository = {
+  ...getAppDailyReportsRepository(), // listDailyReports, getDailyReport
   /**
    * Reportes de un proyecto (`projectId`) o de varios (`projectIds`) entre dos fechas (YYYY-MM-DD, ambas incluidas), por
    * fecha descendente y luego nombre de equipo. `totalMinutes` es null si el reporte aún no tiene totales.

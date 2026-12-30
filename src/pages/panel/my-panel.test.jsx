@@ -13,9 +13,11 @@ const mocks = vi.hoisted(() => ({
   access: { listPending: vi.fn(), setStatus: vi.fn() },
   hse: { listPendingMonth: vi.fn() },
   daily: { listPending: vi.fn() },
+  reviews: { listQueue: vi.fn() },
   warehouse: { listTeamBalances: vi.fn(), listWeek: vi.fn(), listOveruse: vi.fn(), listProjects: vi.fn() },
 }));
 vi.mock('@/data/repositories/warehouseRepository', () => ({ getWarehouseRepository: () => mocks.warehouse }));
+vi.mock('@/data/repositories/repairReviewRepository', () => ({ getRepairReviewRepository: () => mocks.reviews }));
 vi.mock('@/data/repositories/hseRepository', () => ({ getHseRepository: () => mocks.hse }));
 vi.mock('@/data/repositories/dailyReportsRepository', () => ({ getDailyReportsRepository: () => mocks.daily }));
 vi.mock('@/data/repositories/accessRepository', () => ({ getAccessRepository: () => mocks.access }));
@@ -54,6 +56,7 @@ beforeEach(() => {
   mocks.access.setStatus.mockReset().mockResolvedValue(undefined);
   mocks.hse.listPendingMonth.mockReset().mockResolvedValue([]);
   mocks.daily.listPending.mockReset().mockResolvedValue([]);
+  mocks.reviews.listQueue.mockReset().mockResolvedValue([]);
   mocks.warehouse.listTeamBalances.mockReset().mockResolvedValue([]);
   mocks.warehouse.listWeek.mockReset().mockResolvedValue([]);
   mocks.warehouse.listOveruse.mockReset().mockResolvedValue([]);
@@ -91,7 +94,9 @@ describe('MyPanelPage', () => {
   it('coordinador: "Requiere tu atención" precede al seguimiento en el DOM', async () => {
     setup('coord_palas');
     const attention = await screen.findByRole('region', { name: /Requiere tu atención/ });
-    expect(within(attention).getByText('Reparaciones por revisar')).toBeInTheDocument();
+    expect(within(attention).getByRole('heading', { name: /Reparaciones por revisar/ })).toBeInTheDocument();
+    expect(await within(attention).findByText('No tienes reparaciones por revisar')).toBeInTheDocument(); // datos reales, no el provisional
+    expect(within(attention).queryByText(/se está desarrollando/)).toBeNull();
     const progress = await screen.findByText('Avance de proyectos de reparación e inspección');
     expect(attention.compareDocumentPosition(progress) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });

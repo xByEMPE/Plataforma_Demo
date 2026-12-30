@@ -86,6 +86,23 @@ describe('RejectReasonDialog', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 
+  it('sin contenido adicional, el diálogo no cambia de estructura', () => {
+    open();
+    const dialog = screen.getByRole('dialog');
+    expect(screen.getByRole('textbox').parentElement).toBe(dialog);
+    expect(dialog.className).not.toMatch(/max-h-|flex-col/);
+  });
+
+  it('con contenido adicional, este se desplaza y el error y los botones quedan fuera, siempre a la vista', () => {
+    render(<RejectReasonDialog open onOpenChange={vi.fn()} onConfirm={vi.fn()}><p>Adicional</p></RejectReasonDialog>);
+    const scroll = screen.getByText('Adicional').parentElement;
+    expect(scroll).toHaveClass('overflow-y-auto', 'min-h-0');
+    expect(scroll).toContainElement(screen.getByRole('textbox'));
+    fireEvent.click(screen.getByRole('button', { name: 'Rechazar' }));
+    expect(scroll).not.toContainElement(screen.getByRole('alert'));
+    expect(scroll).not.toContainElement(screen.getByRole('button', { name: 'Rechazar' }));
+  });
+
   it('el error se limpia al escribir', () => {
     open();
     fireEvent.click(screen.getByRole('button', { name: 'Rechazar' }));
