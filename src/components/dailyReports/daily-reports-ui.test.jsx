@@ -106,8 +106,10 @@ const DATA = (over = {}) => ({
     { seq: 2, milestone: 'INICIO_STANDBY', occurredAt: '2026-12-29T17:05:00+00:00', turbineName: 'WTG-12', standbyReason: 'CLIMA', photoUrl: null },
   ],
   photos: [
-    { id: 'f1', url: 'https://x/f1.jpg', capturedAt: '2026-12-29T15:30:00+00:00', comment: null },
-    { id: 'f2', url: 'https://x/f2.jpg', capturedAt: '2026-12-29T16:10:00+00:00', comment: 'Borde' },
+    { id: 'f1', url: 'https://x/f1.jpg', capturedAt: '2026-12-29T15:30:00+00:00', comment: null, milestone: 'LLEGADA_PARQUE', turbineName: null, standbyReason: null },
+    { id: 'f2', url: 'https://x/f2.jpg', capturedAt: '2026-12-29T16:10:00+00:00', comment: 'Borde', milestone: null, turbineName: null, standbyReason: null },
+    { id: 'f3', url: 'https://x/f3.jpg', capturedAt: '2026-12-29T17:05:00+00:00', comment: 'Nublado', milestone: 'INICIO_STANDBY', turbineName: 'WTG-12', standbyReason: 'CLIMA' },
+    { id: 'f4', url: 'https://x/f4.jpg', capturedAt: '2026-12-29T17:20:00+00:00', comment: null, milestone: null, turbineName: null, standbyReason: null },
   ],
   ...over,
 });
@@ -156,7 +158,7 @@ describe('DailyReportDetail', () => {
     renderDetail();
     expect(screen.getByText('07:45')).toBeInTheDocument(); // 14:45Z en Hermosillo
     expect(screen.queryByText('14:45')).toBeNull();
-    expect(screen.getByAltText('Foto de las 08:30')).toBeInTheDocument(); // 15:30Z
+    expect(screen.getByAltText('Foto de las 08:30: Llegada al parque')).toBeInTheDocument(); // 15:30Z
   });
 
   it('tolera crew, hitos y fotos ausentes, y omite fotos sin url; sin llaves repetidas con técnicos homónimos', () => {
@@ -183,15 +185,28 @@ describe('DailyReportDetail', () => {
     expect(screen.getByText('Técnico · Ayudante')).toBeInTheDocument();
   });
 
-  it('fotos: cuadrícula con enlaces a pestaña nueva y alt con la hora', () => {
-    renderDetail();
-    const img = screen.getByAltText('Foto de las 08:30');
+  it('fotos: lista en orden, enlaces a pestaña nueva, hora local y descripción de cada caso', () => {
+    renderDetail(DATA({ photos: [...DATA().photos].reverse() }));
+    const img = screen.getByAltText('Foto de las 08:30: Llegada al parque');
     const link = img.closest('a');
     expect(link).toHaveAttribute('href', 'https://x/f1.jpg');
     expect(link).toHaveAttribute('target', '_blank');
     expect(link).toHaveAttribute('rel', 'noopener noreferrer');
-    expect(link.parentElement.parentElement.className).toContain('grid-cols-2');
-    expect(link.parentElement.parentElement.className).toContain('sm:grid-cols-3');
+    const list = link.closest('ul');
+    expect(list.className).toContain('sm:grid-cols-2');
+    expect(list.className).toContain('lg:grid-cols-3');
+    const items = within(list).getAllByRole('listitem');
+    expect(items.map((li) => li.querySelector('img').getAttribute('src'))).toEqual([
+      'https://x/f1.jpg', 'https://x/f2.jpg', 'https://x/f3.jpg', 'https://x/f4.jpg',
+    ]);
+    expect(within(items[0]).getByText('08:30')).toBeInTheDocument();
+    expect(within(items[0]).getByText('Llegada al parque')).toBeInTheDocument(); // hito sin comentario
+    expect(within(items[1]).getByText('Borde')).toBeInTheDocument(); // solo comentario
+    expect(within(items[2]).getByText('10:05')).toBeInTheDocument();
+    expect(within(items[2]).getByText(/Inicio de standby · WTG-12 · /)).toBeInTheDocument();
+    expect(within(items[2]).getByText('Nublado')).toBeInTheDocument(); // comentario en segunda línea
+    expect(within(items[3]).getByText('Sin descripción')).toBeInTheDocument();
+    expect(items[3].querySelector('img')).toHaveAttribute('alt', 'Foto de las 10:20');
   });
 
   it('estados vacíos: sin totales, fotos ni cuadrilla', () => {

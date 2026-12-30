@@ -18,6 +18,8 @@ const Section = ({ title, children }) => (
   </section>
 );
 
+const byTime = (a, b) => String(a.capturedAt).localeCompare(String(b.capturedAt)) || String(a.id).localeCompare(String(b.id));
+
 const Empty = ({ children }) => <p className="text-sm text-ink-muted">{tx(children)}</p>;
 
 /**
@@ -91,14 +93,37 @@ const DailyReportDetail = ({ data, backTo }) => {
 
       <Section title="Fotos">
         {photos.length === 0 ? <Empty>Sin fotos</Empty> : (
-          <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-            {photos.map((p) => (
-              <li key={p.id}>
-                <a href={p.url} target="_blank" rel="noopener noreferrer" className={cn('block min-h-11 overflow-hidden rounded-lg border border-line-subtle', FOCUS_RING)}>
-                  <img src={p.url} alt={tx('Foto de las {{hora}}', { hora: hhmm(p.capturedAt) })} loading="lazy" className="aspect-square w-full object-cover" />
-                </a>
-              </li>
-            ))}
+          <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {[...photos].sort(byTime).map((p) => {
+              const time = hhmm(p.capturedAt);
+              const label = p.milestone
+                ? `${tx(MILESTONE_LABEL[p.milestone] ?? p.milestone)}${p.turbineName ? ` · ${p.turbineName}` : ''}${p.standbyReason ? ` · ${tx(STANDBY_LABEL[p.standbyReason] ?? p.standbyReason)}` : ''}`
+                : null;
+              const description = label ?? p.comment ?? null;
+              return (
+                <li key={p.id} className="flex min-w-0 gap-3 overflow-hidden rounded-lg border border-line-subtle p-2 sm:flex-col sm:p-0">
+                  <a href={p.url} target="_blank" rel="noopener noreferrer" className={cn('block size-24 shrink-0 overflow-hidden rounded-md sm:aspect-square sm:size-auto sm:w-full sm:rounded-none', FOCUS_RING)}>
+                    <img
+                      src={p.url}
+                      alt={description ? tx('Foto de las {{hora}}: {{descripcion}}', { hora: time, descripcion: description }) : tx('Foto de las {{hora}}', { hora: time })}
+                      loading="lazy"
+                      className="size-full object-cover"
+                    />
+                  </a>
+                  <div className="flex min-w-0 flex-1 flex-col gap-0.5 break-words text-sm sm:px-3 sm:pb-3">
+                    <span className="font-medium tabular-nums text-ink">{time}</span>
+                    {label ? (
+                      <>
+                        <span className="min-w-0 break-words text-ink">{label}</span>
+                        {p.comment && <span className="min-w-0 break-words text-ink-muted">{p.comment}</span>}
+                      </>
+                    ) : (
+                      <span className={cn('min-w-0 break-words', p.comment ? 'text-ink' : 'text-ink-muted')}>{p.comment || tx('Sin descripción')}</span>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         )}
       </Section>

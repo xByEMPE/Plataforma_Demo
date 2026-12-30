@@ -136,7 +136,7 @@ const repository = {
         .order('seq'),
       supabase
         .from('photos')
-        .select('id, storage_path, captured_at, comment')
+        .select('id, storage_path, captured_at, comment, replaces_photo_id')
         .eq('report_id', id)
         .eq('context', 'DAILY_REPORT')
         .eq('is_active', true)
@@ -145,6 +145,8 @@ const repository = {
     const totalsRow = unwrap(totals);
     const photoRows = unwrap(photos) ?? [];
     const urls = await signPhotos(photoRows.map((p) => p.storage_path));
+    const milestoneRows = unwrap(milestones) ?? [];
+    const byPhoto = new Map(milestoneRows.filter((m) => m.photo_id).map((m) => [m.photo_id, m]));
     const urlOf = new Map(photoRows.map((p) => [p.id, urls.get(p.storage_path) ?? null]));
     return {
       report: {
@@ -166,7 +168,7 @@ const repository = {
       crew: (unwrap(crew) ?? [])
         .map((c) => ({ name: c.name_snapshot, position: c.position_snapshot, dayRole: c.day_role, isLeader: Boolean(c.is_leader) }))
         .sort((a, b) => Number(b.isLeader) - Number(a.isLeader) || a.name.localeCompare(b.name, 'es')),
-      milestones: (unwrap(milestones) ?? []).map((m) => ({
+      milestones: milestoneRows.map((m) => ({
         seq: m.seq,
         milestone: m.milestone,
         occurredAt: m.occurred_at,
@@ -176,7 +178,20 @@ const repository = {
       })),
       photos: photoRows
         .filter((p) => urls.has(p.storage_path))
-        .map((p) => ({ id: p.id, url: urls.get(p.storage_path), capturedAt: p.captured_at, comment: p.comment ?? null })),
+        .map((p) => {
+          // El hito apunta a la foto original; si la foto la reemplazó otra, se empareja por `replaces_photo_id`.
+          const m = byPhoto.get(p.id) ?? byPhoto.get(p.replaces_photo_id) ?? null;
+          return {
+            id: p.id,
+            url: urls.get(p.storage_path),
+            capturedAt: p.captured_at,
+            comment: p.comment ?? null,
+            milestone: m?.milestone ?? null,
+            turbineName: m?.turbine?.name ?? null,
+            standbyReason: m?.standby_reason ?? null,
+          };
+        })
+        .sort((a, b) => String(a.capturedAt).localeCompare(String(b.capturedAt)) || String(a.id).localeCompare(String(b.id))),
     };
   },
 

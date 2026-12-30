@@ -192,12 +192,42 @@ describe('getReport', () => {
       { seq: 1, milestone: 'LLEGADA_TORRE', occurredAt: '2026-12-29T15:00:00Z', turbineName: 'WTG 3', standbyReason: null, photoUrl: 'https://f/1' },
     ]);
     expect(out.photos).toEqual([
-      { id: 'ph1', url: 'https://f/1', capturedAt: '2026-12-29T15:00:00Z', comment: null },
-      { id: 'ph2', url: 'https://f/2', capturedAt: '2026-12-29T16:00:00Z', comment: 'Pala B' },
+      { id: 'ph1', url: 'https://f/1', capturedAt: '2026-12-29T15:00:00Z', comment: null, milestone: 'LLEGADA_TORRE', turbineName: 'WTG 3', standbyReason: null },
+      { id: 'ph2', url: 'https://f/2', capturedAt: '2026-12-29T16:00:00Z', comment: 'Pala B', milestone: null, turbineName: null, standbyReason: null },
     ]);
     const photos = callsOf('photos')[0];
     expect(opsOf(photos, 'eq')).toEqual([['eq', 'report_id', RID], ['eq', 'context', 'DAILY_REPORT'], ['eq', 'is_active', true]]);
     expect(state.sign).toHaveBeenCalledWith('field-photos', ['a/1.jpg', 'a/2.jpg'], 3600);
+  });
+
+  it('fotos: hito por photo_id, respaldo por replaces_photo_id, orden ascendente por hora y sin hito → null', async () => {
+    fill();
+    state.responses.daily_report_milestones = {
+      data: [
+        { seq: 1, milestone: 'INICIO_STANDBY', occurred_at: '2026-12-29T15:00:00Z', standby_reason: 'CLIMA', photo_id: 'ph1', turbine: { name: 'WTG 3' } },
+        { seq: 2, milestone: 'FIN_STANDBY', occurred_at: '2026-12-29T17:00:00Z', standby_reason: null, photo_id: 'old', turbine: null },
+      ],
+      error: null,
+    };
+    state.responses.photos = {
+      data: [
+        { id: 'ph3', storage_path: 'a/3.jpg', captured_at: '2026-12-29T18:00:00Z', comment: null, replaces_photo_id: null },
+        { id: 'ph2', storage_path: 'a/2.jpg', captured_at: '2026-12-29T17:30:00Z', comment: 'Nueva', replaces_photo_id: 'old' },
+        { id: 'ph1', storage_path: 'a/1.jpg', captured_at: '2026-12-29T15:00:00Z', comment: null, replaces_photo_id: null },
+        { id: 'ph0', storage_path: 'a/0.jpg', captured_at: '2026-12-29T15:00:00Z', comment: null, replaces_photo_id: null },
+      ],
+      error: null,
+    };
+    state.sign.mockResolvedValue({
+      data: ['0', '1', '2', '3'].map((n) => ({ path: `a/${n}.jpg`, signedUrl: `https://f/${n}`, error: null })),
+      error: null,
+    });
+    const out = await repo.getReport(RID);
+    expect(out.photos.map((p) => p.id)).toEqual(['ph0', 'ph1', 'ph2', 'ph3']);
+    expect(out.photos.map((p) => [p.milestone, p.turbineName, p.standbyReason])).toEqual([
+      [null, null, null], ['INICIO_STANDBY', 'WTG 3', 'CLIMA'], ['FIN_STANDBY', null, null], [null, null, null],
+    ]);
+    expect(JSON.stringify(opsOf(callsOf('photos')[0], 'select'))).toContain('replaces_photo_id');
   });
 
   it('si firmar las fotos falla, photos queda [] y el resto del detalle sigue', async () => {
