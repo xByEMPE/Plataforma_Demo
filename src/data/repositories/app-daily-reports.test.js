@@ -80,13 +80,15 @@ describe('listDailyReports', () => {
   it('trae las semanas que tocan el rango, solo de los proyectos de esos diarios', async () => {
     state.responses.daily_reports = ok([reportRow('r1'), reportRow('r2', { project_id: 'p2' }), reportRow('r3')]);
     state.responses.weekly_report_status = ok([{
-      project_id: 'p1', week_start: '2026-12-14', open_dailies: 1, missing_signatures: 2,
-      signer_name: 'Ana', signed: false, ready_to_sign: false,
+      project_id: 'p1', week_start: '2026-12-14', week_end: '2026-12-20', daily_reports: 5, open_dailies: 1, missing_signatures: 2,
+      signer_name: 'Ana', signed_at: '2026-12-21T10:00:00Z', signed: false, ready_to_sign: false,
     }]);
     const { weeks } = await repo.listDailyReports({ from: '2026-12-16', to: '2026-12-30' });
     expect(weeks).toEqual([{
-      projectId: 'p1', weekStart: '2026-12-14', openDailies: 1, missingSignatures: 2, signerName: 'Ana', signed: false, readyToSign: false,
+      projectId: 'p1', weekStart: '2026-12-14', weekEnd: '2026-12-20', dailyReports: 5, openDailies: 1, missingSignatures: 2,
+      signerName: 'Ana', signedAt: '2026-12-21T10:00:00Z', signed: false, readyToSign: false,
     }]);
+    expect(opOf(callsOf('weekly_report_status')[0], 'select')[1]).toContain('week_end, daily_reports');
     const [call] = callsOf('weekly_report_status');
     expect(call.ops).toContainEqual(['lte', 'week_start', '2026-12-30']);
     expect(call.ops).toContainEqual(['gte', 'week_end', '2026-12-16']);

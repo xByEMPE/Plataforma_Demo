@@ -26,14 +26,14 @@ const fetchAll = async (build) => {
 };
 
 // Se nombra la llave de cada relación: `daily_reports` tiene dos hacia `project_teams` y PostgREST rechaza las ambiguas.
-const REPORT_SELECT = `id, report_date, status, planned_minutes, technician_count, project_id, team_id,
+export const REPORT_SELECT = `id, report_date, status, planned_minutes, technician_count, project_id, team_id,
   project:projects_backoffice!daily_reports_project_id_fkey(code, name, time_zone),
   team:project_teams!daily_reports_team_id_fkey(name)`;
 
 const TOTALS_SELECT = `report_id, travel_minutes, work_minutes, standby_minutes, overtime_minutes,
   offworkday_standby_minutes, non_computable_minutes, total_minutes`;
 
-const WEEK_SELECT = 'project_id, week_start, open_dailies, missing_signatures, signer_name, signed, ready_to_sign';
+const WEEK_SELECT = 'project_id, week_start, week_end, daily_reports, open_dailies, missing_signatures, signer_name, signed_at, signed, ready_to_sign';
 
 // Un reporte abierto todavía no tiene totales: queda nulo (no cero).
 const toTotals = (t) => (t ? {
@@ -47,7 +47,7 @@ const toTotals = (t) => (t ? {
   total: t.total_minutes,
 } : null);
 
-const toReport = (r, totals) => ({
+export const toReport = (r, totals) => ({
   id: r.id,
   date: r.report_date,
   status: r.status,
@@ -62,26 +62,29 @@ const toReport = (r, totals) => ({
   totals: toTotals(totals),
 });
 
-const toWeek = (w) => ({
+export const toWeek = (w) => ({
   projectId: w.project_id,
   weekStart: w.week_start,
+  weekEnd: w.week_end,
+  dailyReports: w.daily_reports,
   openDailies: w.open_dailies,
   missingSignatures: w.missing_signatures,
   signerName: w.signer_name ?? null,
+  signedAt: w.signed_at ?? null,
   signed: w.signed === true,
   readyToSign: w.ready_to_sign === true,
 });
 
 const chunksOf = (ids) => Array.from({ length: Math.ceil(ids.length / IN_CHUNK) }, (_, i) => ids.slice(i * IN_CHUNK, (i + 1) * IN_CHUNK));
 
-const fetchTotals = async (reportIds) => {
+export const fetchTotals = async (reportIds) => {
   const pages = await Promise.all(chunksOf(reportIds).map((ids) =>
     supabase.from('daily_report_time_totals_effective').select(TOTALS_SELECT).in('report_id', ids).then(unwrap)));
   return new Map(pages.flatMap((rows) => rows ?? []).map((t) => [t.report_id, t]));
 };
 
 // `weekly_report_status` da todas las semanas a cualquier interno, también de proyectos que no ve: se piden solo las de `projectIds`.
-const fetchWeeks = async ({ from, to }, projectIds) => {
+export const fetchWeeks = async ({ from, to }, projectIds) => {
   const pages = await Promise.all(chunksOf(projectIds).map((ids) =>
     fetchAll((a, b) =>
       supabase

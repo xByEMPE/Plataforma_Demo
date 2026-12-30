@@ -27,7 +27,7 @@ export const isValidRange = ({ from, to }) => isFullDate(from) && isFullDate(to)
 
 const SUM_KEYS = ['ordinary', 'overtime', 'standby', 'offworkdayStandby', 'nonComputable', 'total'];
 
-const buildTeam = ({ teamId, teamName, reports }, start) => {
+export const buildTeam = ({ teamId, teamName, reports }, start) => {
   const byDate = new Map(reports.map((r) => [r.date, r]));
   const closed = reports.filter((r) => r.totals);
   return {
