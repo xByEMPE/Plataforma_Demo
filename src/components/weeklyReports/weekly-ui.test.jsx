@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, within, act, waitFor, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import i18n from '@/i18n/i18n';
-import { WEEK_STATE_LABEL, GAP_LABEL, weekRangeLabel } from './weekLabels';
+import { WEEK_STATE_LABEL, GAP_LABEL, HOUR_CONCEPTS, weekRangeLabel, shortDateIn } from './weekLabels';
 import WeekStateTag from './WeekStateTag';
 import WeekRow from './WeekRow';
 import WeekGaps from './WeekGaps';
@@ -11,6 +11,7 @@ import WeekHours from './WeekHours';
 import TechnicianBreakdown from './TechnicianBreakdown';
 import TeamNoteCard from './TeamNoteCard';
 import ReopenWeekButton from './ReopenWeekButton';
+import { ALERT_DESTRUCTIVE } from '@/lib/classes';
 
 // El repo no trae user-event: un envoltorio mínimo sobre fireEvent con la misma forma de uso.
 const userEvent = {
@@ -31,6 +32,19 @@ describe('weekLabels', () => {
   it('weekRangeLabel: mismo mes «21–27 dic»; cruza de mes «28 dic – 3 ene»', () => {
     expect(weekRangeLabel('2026-12-21')).toBe('21–27 dic');
     expect(weekRangeLabel('2026-12-28')).toBe('28 dic – 3 ene');
+  });
+
+  it('shortDateIn: el día local de la zona dada, no el UTC; inválido → zona por defecto o «—»', () => {
+    expect(shortDateIn('2026-12-28T02:00:00Z', 'America/Mexico_City')).toBe('27 dic');
+    expect(shortDateIn('2026-12-28T02:00:00Z', 'UTC')).toBe('28 dic');
+    expect(shortDateIn('2026-12-28T02:00:00Z', 'No/Existe')).toBe('27 dic');
+    expect(shortDateIn('2026-12-28T02:00:00Z', '')).toBe('27 dic');
+    expect(shortDateIn(null, 'America/Mexico_City')).toBe('—');
+    expect(shortDateIn('basura', 'America/Mexico_City')).toBe('—');
+  });
+
+  it('HOUR_CONCEPTS: el conjunto único de conceptos de horas', () => {
+    expect(HOUR_CONCEPTS.map(([key]) => key)).toEqual(['ordinary', 'overtime', 'standby', 'offworkdayStandby', 'nonComputable', 'total']);
   });
 
   describe('en inglés', () => {
@@ -81,6 +95,14 @@ describe('WeekGaps', () => {
     for (let i = 1; i < lines.length; i += 1) {
       expect(lines[i - 1].compareDocumentPosition(lines[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     }
+  });
+
+  it('el título es un h3 y se puede cambiar con la prop title', () => {
+    const { rerender } = render(<WeekGaps gaps={gaps} />);
+    expect(screen.getByRole('heading', { level: 3, name: 'Cuáles faltan' })).toBeInTheDocument();
+    rerender(<WeekGaps gaps={gaps} title="Pendientes después de la firma" />);
+    expect(screen.getByRole('heading', { level: 3, name: 'Pendientes después de la firma' })).toBeInTheDocument();
+    expect(screen.queryByText('Cuáles faltan')).not.toBeInTheDocument();
   });
 
   it('sin faltantes no pinta nada', () => {
@@ -142,6 +164,11 @@ describe('WeekHours', () => {
     expect(desk.getAllByRole('button', { name: /Abrir reporte/ })).toHaveLength(2);
   });
 
+  it('tiene el encabezado h3 «Horas de la semana»', () => {
+    renderHours();
+    expect(screen.getByRole('heading', { level: 3, name: 'Horas de la semana' })).toBeInTheDocument();
+  });
+
   it('incluye la nota aclaratoria del standby', () => {
     renderHours();
     expect(screen.getAllByText(/El standby en jornada ya está dentro de las ordinarias/).length).toBeGreaterThan(0);
@@ -152,17 +179,18 @@ describe('TechnicianBreakdown', () => {
   const technicians = [{
     name: 'María de los Ángeles Hernández Pérez',
     days: ['2026-12-21', '2026-12-22', '2026-12-23'],
-    minutes: { travel: 60, work: 420, standby: 30, overtime: 90, total: 600 },
+    minutes: { ordinary: 600, overtime: 90, standby: 30, offworkdayStandby: 15, nonComputable: 45, total: 705 },
   }];
 
   it('nombre completo, días y horas por concepto con total', () => {
     render(<TechnicianBreakdown technicians={technicians} />);
-    expect(screen.getByText('Horas por técnico')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 3, name: 'Horas por técnico' })).toBeInTheDocument();
     expect(screen.getByText('María de los Ángeles Hernández Pérez')).toBeInTheDocument();
     expect(screen.getByText('Días: lun 21, mar 22, mié 23')).toBeInTheDocument();
-    ['Traslado', 'Trabajo', 'Standby', 'Horas extra', 'Total'].forEach((c) => expect(screen.getByText(c)).toBeInTheDocument());
-    expect(screen.getByText('1:00')).toBeInTheDocument();
+    ['Ordinarias', 'Extras', 'Standby', 'Standby fuera de jornada', 'No computable', 'Total'].forEach((c) => expect(screen.getByText(c)).toBeInTheDocument());
+    expect(screen.queryByText('Traslado')).not.toBeInTheDocument();
     expect(screen.getByText('10:00')).toBeInTheDocument();
+    expect(screen.getByText('11:45')).toBeInTheDocument();
   });
 
   it('vacío: «Sin cuadrilla registrada en la semana»', () => {
@@ -229,12 +257,17 @@ describe('TeamNoteCard', () => {
   });
 
   it('solo lectura: sin textarea; nota, «Detiene el trabajo» y fecha', () => {
-    render(<TeamNoteCard note={{ ...note, note: 'Sin acceso al parque', stopsWork: true, writtenAt: '2026-12-24T15:00:00Z' }} editable={false} onSave={vi.fn()} />);
+    render(<TeamNoteCard note={{ ...note, note: 'Sin acceso al parque', stopsWork: true, writtenAt: '2026-12-24T15:00:00Z' }} editable={false} onSave={vi.fn()} timeZone="America/Mexico_City" />);
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
     expect(screen.getByText('Cuadrilla A')).toBeInTheDocument();
     expect(screen.getByText('Sin acceso al parque')).toBeInTheDocument();
     expect(screen.getByText('Detiene el trabajo')).toBeInTheDocument();
     expect(screen.getByText(/Escrita el 24 dic/)).toBeInTheDocument();
+  });
+
+  it('solo lectura: «Escrita el» muestra el día local de la zona, no el UTC', () => {
+    render(<TeamNoteCard note={{ ...note, note: 'Texto', writtenAt: '2026-12-28T02:00:00Z' }} editable={false} onSave={vi.fn()} timeZone="America/Mexico_City" />);
+    expect(screen.getByText(/Escrita el 27 dic/)).toBeInTheDocument();
   });
 
   it('solo lectura sin nota: «Sin nota»', () => {
@@ -244,9 +277,9 @@ describe('TeamNoteCard', () => {
 });
 
 describe('ReopenWeekButton', () => {
-  const setup = (onConfirm) => {
+  const setup = (onConfirm, signedAt = '2026-12-28T16:00:00Z') => {
     const user = userEvent.setup();
-    render(<ReopenWeekButton signerName="Ana Ruiz" signedAt="2026-12-28T16:00:00Z" onConfirm={onConfirm} />);
+    render(<ReopenWeekButton signerName="Ana Ruiz" signedAt={signedAt} timeZone="America/Mexico_City" onConfirm={onConfirm} />);
     return user;
   };
 
@@ -255,6 +288,19 @@ describe('ReopenWeekButton', () => {
     await user.click(screen.getByRole('button', { name: 'Reabrir semana' }));
     const dialog = await screen.findByRole('alertdialog');
     expect(dialog).toHaveTextContent('Se borrará la firma de Ana Ruiz del 28 dic. El cliente tendrá que firmar de nuevo. Esto no se puede deshacer.');
+  });
+
+  it('la fecha del aviso es el día local: firmada a las 02:00Z del 28 fue el 27', async () => {
+    const user = setup(vi.fn(), '2026-12-28T02:00:00Z');
+    await user.click(screen.getByRole('button', { name: 'Reabrir semana' }));
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent('Se borrará la firma de Ana Ruiz del 27 dic.');
+  });
+
+  it('la acción de confirmar usa el estilo destructivo', async () => {
+    const user = setup(vi.fn());
+    await user.click(screen.getByRole('button', { name: 'Reabrir semana' }));
+    const confirm = within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Reabrir semana' });
+    ALERT_DESTRUCTIVE.split(/\s+/).filter(Boolean).slice(0, 1).forEach((c) => expect(confirm.className).toContain(c));
   });
 
   it('cancelar no llama a onConfirm', async () => {

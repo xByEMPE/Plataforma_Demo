@@ -37,7 +37,7 @@ const detail = (over = {}) => ({
     teamId: 't1', teamName: 'Cuadrilla A', plannedMinutes: 2880, pending: 0, totals,
     days: DAYS.map((date, i) => ({ date, report: i === 0 ? { id: 'r1', status: 'CLOSED', totals } : null })),
   }],
-  technicians: [{ name: 'Ana Pérez', days: ['2026-12-21'], minutes: { travel: 0, work: 480, standby: 0, overtime: 0, total: 480 } }],
+  technicians: [{ name: 'Ana Pérez', days: ['2026-12-21'], minutes: { ordinary: 480, overtime: 0, standby: 0, offworkdayStandby: 0, nonComputable: 0, total: 480 } }],
   notes: [{ teamId: 't1', teamName: 'Cuadrilla A', note: null, stopsWork: false, writtenAt: null, writtenBy: null }],
   ...over,
 });
@@ -125,10 +125,12 @@ describe('pestaña Reporte semanal (detalle)', () => {
       back,
       screen.getByRole('heading', { level: 2, name: /Semana 52 · 21–27 dic/ }),
       screen.getAllByText('Faltan diarios')[0],
-      screen.getByText('Cuáles faltan'),
+      screen.getByRole('heading', { level: 3, name: 'Cuáles faltan' }),
+      screen.getByRole('heading', { level: 3, name: 'Horas de la semana' }),
       screen.getAllByText('Total de la semana')[0],
+      screen.getByRole('heading', { level: 3, name: 'Horas por técnico' }),
       screen.getByText('Ana Pérez'),
-      screen.getByRole('heading', { name: 'Notas por equipo' }),
+      screen.getByRole('heading', { level: 3, name: 'Notas por equipo' }),
       screen.getByText('Sin nota'),
     ];
     for (let i = 1; i < nodes.length; i += 1) {
@@ -137,14 +139,37 @@ describe('pestaña Reporte semanal (detalle)', () => {
     expect(screen.getAllByRole('link').some((l) => l.getAttribute('href') === `/operaciones/proyectos/${PID}/diarios/r1`)).toBe(true);
   });
 
-  it('semana firmada: «Firmada por {nombre} el {fecha}» y los faltantes también se avisan', async () => {
+  it('semana firmada: «Firmada por {nombre} el {fecha}» y los faltantes se avisan como pendientes tras la firma', async () => {
     mocks.weekly.getWeek.mockResolvedValue(detail({
       state: 'FIRMADA', status: signed,
       gaps: [{ teamId: 't1', teamName: 'Cuadrilla A', days: [{ date: '2026-12-22', kind: 'FALTA' }] }],
     }));
     renderTab({ weekStart: '2026-12-21' });
     expect(await screen.findByText(/Firmada por Marta Cliente el 29 dic/)).toBeInTheDocument();
-    expect(screen.getByText('Cuáles faltan')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 3, name: 'Pendientes después de la firma' })).toBeInTheDocument();
+    expect(screen.queryByText('Cuáles faltan')).toBeNull();
+  });
+
+  it('la fecha de la firma es el día local del proyecto: 02:00Z del 28 se firmó el 27', async () => {
+    mocks.weekly.getWeek.mockResolvedValue(detail({ state: 'FIRMADA', status: { ...signed, signedAt: '2026-12-28T02:00:00Z' } }));
+    renderTab({ weekStart: '2026-12-21' });
+    expect(await screen.findByText(/Firmada por Marta Cliente el 27 dic/)).toBeInTheDocument();
+  });
+
+  it('sin tarjetas de notas dice «Sin equipos en esta semana.»', async () => {
+    mocks.weekly.getWeek.mockResolvedValue(detail({ notes: [] }));
+    renderTab({ weekStart: '2026-12-21' });
+    expect(await screen.findByText('Sin equipos en esta semana.')).toBeInTheDocument();
+  });
+
+  it('un rechazo sin mensaje dice «error desconocido» en el aviso de la página', async () => {
+    asPlanner();
+    mocks.weekly.saveTeamNote.mockRejectedValue(new Error());
+    renderTab({ weekStart: '2026-12-21' });
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Nota de Cuadrilla A' }), { target: { value: 'x' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }));
+    await waitFor(() => expect(mocks.weekly.getWeek).toHaveBeenCalledTimes(2));
+    expect((await screen.findAllByRole('alert')).map((a) => a.textContent).join('|')).toContain('No se guardó la nota de Cuadrilla A: error desconocido');
   });
 
   it('planner en EN_CURSO ve el formulario y saveTeamNote recibe teamId, weekStart, nota y stopsWork booleano', async () => {

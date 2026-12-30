@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { tx } from '@/i18n/tx';
 import { BTN_PRIMARY, FOCUS_RING } from '@/lib/classes';
 import { cn } from '@/lib/utils';
-import { shortDate } from '@/pages/operations/projects/projectView';
+import { shortDateIn } from './weekLabels';
 
 const TEXTAREA = cn(
   'min-h-24 w-full rounded-md border border-line-subtle bg-surface-card p-3 text-base text-ink placeholder:text-ink-muted sm:text-sm',
@@ -11,13 +11,13 @@ const TEXTAREA = cn(
 );
 
 /** Nota semanal de un equipo en solo lectura: la nota, si detiene el trabajo y cuándo se escribió. */
-const ReadOnlyNote = ({ note }) => (
+const ReadOnlyNote = ({ note, timeZone }) => (
   <>
     {note.note ? (
       <>
         <p className="whitespace-pre-wrap break-words text-sm text-ink">{note.note}</p>
         {note.stopsWork && <p className="text-sm font-medium text-status-alert">{tx('Detiene el trabajo')}</p>}
-        {note.writtenAt && <p className="text-xs text-ink-muted">{tx('Escrita el {{fecha}}', { fecha: shortDate(note.writtenAt) })}</p>}
+        {note.writtenAt && <p className="text-xs text-ink-muted">{tx('Escrita el {{fecha}}', { fecha: shortDateIn(note.writtenAt, timeZone) })}</p>}
       </>
     ) : (
       <p className="text-sm text-ink-muted">{tx('Sin nota')}</p>
@@ -72,14 +72,14 @@ const NoteForm = ({ note, onSave }) => {
 
 /**
  * Nota semanal de un equipo.
- * @param {{ note: { teamName: string, note: string|null, stopsWork: boolean, writtenAt: string|null }, editable: boolean, onSave: (v: { note: string, stopsWork: boolean }) => Promise<void> }} props
+ * @param {{ note: { teamName: string, note: string|null, stopsWork: boolean, writtenAt: string|null }, editable: boolean, onSave: (v: { note: string, stopsWork: boolean }) => Promise<void>, timeZone?: string|null }} props
  */
-const TeamNoteCard = ({ note, editable, onSave }) => {
+const TeamNoteCard = ({ note, editable, onSave, timeZone }) => {
   useTranslation();
   return (
     <section aria-label={note.teamName} className="space-y-2 rounded-lg border border-line-subtle bg-surface p-3">
       <h4 className="break-words text-sm font-semibold text-ink">{note.teamName}</h4>
-      {editable ? <NoteForm note={note} onSave={onSave} /> : <ReadOnlyNote note={note} />}
+      {editable ? <NoteForm note={note} onSave={onSave} /> : <ReadOnlyNote note={note} timeZone={timeZone} />}
     </section>
   );
 };

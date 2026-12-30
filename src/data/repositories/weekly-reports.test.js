@@ -113,7 +113,7 @@ describe('getWeek', () => {
     expect(week.teams[0].days[0].report).toMatchObject({ id: 'r0', status: 'CLOSED', totals: { total: 540 } });
     expect(week.teams[0].days[4].report).toBeNull();
     expect(week.technicians).toEqual([
-      { name: 'Ana', days: ['2026-12-21', '2026-12-22'], minutes: { travel: 60, work: 800, standby: 40, overtime: 180, total: 1080 } },
+      { name: 'Ana', days: ['2026-12-21', '2026-12-22'], minutes: { ordinary: 900, overtime: 180, standby: 40, offworkdayStandby: 0, nonComputable: 0, total: 1080 } },
     ]);
     expect(week.notes).toEqual([
       { teamId: TID, teamName: 'Equipo 1', note: 'Lluvia el jueves', stopsWork: true, writtenAt: '2026-12-26T10:00:00Z', writtenBy: null },
@@ -137,6 +137,26 @@ describe('getWeek', () => {
     expect(week.gaps).toEqual([
       { teamId: TID, teamName: 'Equipo 1', days: [{ date: '2026-12-28', kind: 'FALTA' }, { date: '2026-12-29', kind: 'FALTA' }] },
     ]);
+    // El equipo movilizado el jueves no debe días aún, pero es de la semana: tiene su tarjeta de nota.
+    expect(week.notes.map((n) => n.teamId)).toEqual([TID, TID2]);
+  });
+
+  it('semana en curso en su lunes y sin reportes: una nota (note null) por equipo activo; el desmovilizado antes no aparece', async () => {
+    const monday = new Date('2026-12-28T18:00:00Z');
+    state.responses.projects_backoffice = ok(projectRow());
+    state.responses.project_teams = ok([teamRow(), teamRow({ id: TID2, name: 'Equipo 2', demobilized_on: '2026-12-20' })]);
+    state.responses.weekly_report_status = ok([]);
+    const week = await repo.getWeek(PID, '2026-12-28', { now: monday });
+    expect(week.state).toBe('EN_CURSO');
+    expect(week.gaps).toEqual([]);
+    expect(week.teams.map((t) => t.teamId)).toEqual([TID]);
+    expect(week.notes).toEqual([{ teamId: TID, teamName: 'Equipo 1', note: null, stopsWork: false, writtenAt: null, writtenBy: null }]);
+  });
+
+  it('una semana futura (después del lunes de hoy) → null; la de hoy sí', async () => {
+    state.responses.projects_backoffice = ok(projectRow());
+    expect(await repo.getWeek(PID, '2027-01-04', { now: NOW })).toBeNull();
+    expect(await repo.getWeek(PID, '2026-12-28', { now: NOW })).not.toBeNull();
   });
 
   it('firmada: el estado sale de la vista y los datos de la firma se devuelven', async () => {

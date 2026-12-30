@@ -25,7 +25,7 @@ const LIST_SELECT = `
   technicians:project_technicians(is_active, collaborator:collaborators(${PERSON}))`;
 const DETAIL_SELECT = `
   id, code, name, status, workflow_state, start_date, end_date, actual_start_date, actual_end_date, planning_approved_at,
-  commercial_approved_at, return_reason, turbines_planned_norm, turbines_involved, service_line,
+  commercial_approved_at, return_reason, turbines_planned_norm, turbines_involved, service_line, time_zone,
   client:companies!projects_backoffice_client_id_fkey(name),
   farm:wind_farms!projects_backoffice_wind_farm_id_fkey(name, turbine_count, city, ...mx_states(state:name), wtg_model, manufacturer),
   service:services!projects_backoffice_service_id_fkey(name, category),
@@ -524,6 +524,7 @@ const repository = {
       planningApprovedAt: data.planning_approved_at ?? null,
       commercialApprovedAt: data.commercial_approved_at ?? null,
       workflowState: data.workflow_state ?? null,
+      timeZone: data.time_zone ?? null,
       team: { supervisor: person(data.supervisor), planner: person(data.planner), coordinator: person(data.coordinator) },
     };
   },

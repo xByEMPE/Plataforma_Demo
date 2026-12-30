@@ -12,6 +12,16 @@ const touchesWeek = (team, weekStart, weekEnd) =>
   (!team.mobilizedOn || team.mobilizedOn <= weekEnd) && (!team.demobilizedOn || team.demobilizedOn >= weekStart);
 
 /**
+ * Equipos de la semana: los ACTIVOS cuyo rango [mobilizedOn, demobilizedOn] toca la semana, más cualquier equipo
+ * (activo o no) con un reporte en ella. Conserva el orden de `teams`.
+ */
+export function weekTeams({ teams, reports, weekStart }) {
+  const weekEnd = addDays(weekStart, 6);
+  const reported = new Set(reports.filter((r) => r.date >= weekStart && r.date <= weekEnd).map((r) => r.teamId));
+  return teams.filter((team) => (team.isActive && touchesWeek(team, weekStart, weekEnd)) || reported.has(team.id));
+}
+
+/**
  * Faltantes de la semana por equipo (solo equipos con faltantes). Un reporte CLOSED con
  * `signed === false` es SIN_FIRMA; OPEN e INCOMPLETE no miran la firma.
  */
@@ -19,9 +29,8 @@ export function weekGaps({ project, teams, reports, holidays, weekStart }) {
   const weekEnd = addDays(weekStart, 6);
   const weekReports = reports.filter((r) => r.date >= weekStart && r.date <= weekEnd);
   const result = [];
-  for (const team of teams) {
+  for (const team of weekTeams({ teams, reports: weekReports, weekStart })) {
     const teamReports = weekReports.filter((r) => r.teamId === team.id);
-    if (!(team.isActive && touchesWeek(team, weekStart, weekEnd)) && !teamReports.length) continue;
     const days = gapsInRange({ project, team, reports: teamReports, holidays, from: weekStart, to: weekEnd });
     for (const r of teamReports) {
       const unsigned = r.status === 'CLOSED' && r.signed === false;
@@ -47,7 +56,7 @@ export function weekStateOf({ status, gaps, weekStart, today }) {
   return WEEK_STATE.READY;
 }
 
-const MINUTE_KEYS = ['travel', 'work', 'standby', 'overtime', 'total'];
+const MINUTE_KEYS = ['ordinary', 'overtime', 'standby', 'offworkdayStandby', 'nonComputable', 'total'];
 
 /**
  * Minutos y días por persona. A cada persona de la cuadrilla de un día se le suman los minutos

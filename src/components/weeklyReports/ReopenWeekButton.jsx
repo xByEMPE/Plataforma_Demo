@@ -5,14 +5,14 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader,
   AlertDialogTitle, AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
-import { BTN_SECONDARY } from '@/lib/classes';
-import { shortDate } from '@/pages/operations/projects/projectView';
+import { ALERT_DESTRUCTIVE, BTN_SECONDARY } from '@/lib/classes';
+import { shortDateIn } from './weekLabels';
 
 /**
  * «Reabrir semana»: pide confirmar (borra la firma del cliente) y muestra el rechazo de la base dentro del diálogo.
- * @param {{ signerName: string, signedAt: string, onConfirm: () => Promise<void> }} props
+ * @param {{ signerName: string, signedAt: string, timeZone?: string|null, onConfirm: () => Promise<void> }} props
  */
-const ReopenWeekButton = ({ signerName, signedAt, onConfirm }) => {
+const ReopenWeekButton = ({ signerName, signedAt, timeZone, onConfirm }) => {
   useTranslation();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -49,14 +49,14 @@ const ReopenWeekButton = ({ signerName, signedAt, onConfirm }) => {
           <AlertDialogTitle>{tx('¿Reabrir la semana?')}</AlertDialogTitle>
           <AlertDialogDescription>
             {tx('Se borrará la firma de {{nombre}} del {{fecha}}. El cliente tendrá que firmar de nuevo. Esto no se puede deshacer.', {
-              nombre: signerName, fecha: shortDate(signedAt),
+              nombre: signerName, fecha: shortDateIn(signedAt, timeZone),
             })}
           </AlertDialogDescription>
         </AlertDialogHeader>
         {error && <p role="alert" className="text-sm text-error-text">{error}</p>}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={busy}>{tx('Cancelar')}</AlertDialogCancel>
-          <AlertDialogAction disabled={busy} onClick={confirm}>{tx('Reabrir semana')}</AlertDialogAction>
+          <AlertDialogAction disabled={busy} onClick={confirm} className={ALERT_DESTRUCTIVE}>{tx('Reabrir semana')}</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

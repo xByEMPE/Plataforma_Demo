@@ -312,6 +312,18 @@ describe('getProject', () => {
   });
 });
 
+describe('getProject: zona horaria', () => {
+  const ID = '11111111-1111-4111-8111-111111111111';
+  it('el detalle pide time_zone y lo expone como timeZone (null si falta)', async () => {
+    state.responses.projects_backoffice = { data: row({ time_zone: 'America/Tijuana' }), error: null };
+    const p = await repo.getProject(ID);
+    expect(opsOf(callsOf('projects_backoffice')[0], 'select')[0][1]).toMatch(/time_zone/);
+    expect(p.timeZone).toBe('America/Tijuana');
+    state.responses.projects_backoffice = { data: row({}), error: null };
+    expect((await repo.getProject(ID)).timeZone).toBeNull();
+  });
+});
+
 describe('getProjectProgress', () => {
   it('pide los conteos a la base (project_repair_progress): 3 de 4 → 75%; sin daños → null', async () => {
     state.rpc.mockResolvedValue({ data: [{ project_id: 'a', done: 3, total: 4 }], error: null });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { WEEK_STATE, technicianBreakdown, weekGaps, weekStateOf, weeksBetween } from './weeklyState';
+import { WEEK_STATE, technicianBreakdown, weekGaps, weekStateOf, weekTeams, weeksBetween } from './weeklyState';
 
 const WEEK = '2026-12-21';
 const project = { startDate: '2026-12-01', endDate: '2027-01-31', workWeekdays: [1, 2, 3, 4, 5], timeZone: 'America/Mexico_City' };
@@ -59,6 +59,22 @@ describe('weekGaps', () => {
   });
 });
 
+describe('weekTeams', () => {
+  const list = (teams, reports = []) => weekTeams({ teams, reports, weekStart: WEEK }).map((t) => t.id);
+
+  it('un equipo activo cuyo rango toca la semana aparece sin reportes', () => {
+    expect(list([team(), team({ id: 't2', mobilizedOn: '2026-12-23' })])).toEqual(['t1', 't2']);
+  });
+  it('un equipo activo movilizado después o desmovilizado antes de la semana no aparece', () => {
+    expect(list([team({ mobilizedOn: '2026-12-28' }), team({ id: 't2', demobilizedOn: '2026-12-20' })])).toEqual([]);
+  });
+  it('un equipo inactivo aparece solo si tiene un reporte en la semana', () => {
+    expect(list([team({ isActive: false })])).toEqual([]);
+    expect(list([team({ isActive: false })], [rep('2026-12-22')])).toEqual(['t1']);
+    expect(list([team({ isActive: false })], [rep('2026-12-29')])).toEqual([]);
+  });
+});
+
 describe('weekStateOf', () => {
   const base = { status: { signed: false, readyToSign: true }, gaps: [], weekStart: WEEK, today: '2026-12-30' };
 
@@ -102,7 +118,7 @@ describe('technicianBreakdown', () => {
     expect(rows.map((r) => r.name)).toEqual(['Ana', 'Beto']);
     expect(rows[0].days).toHaveLength(3);
     expect(rows[0].minutes.total).toBe(1710);
-    expect(rows[0].minutes.travel).toBe(90);
+    expect(rows[0].minutes.ordinary).toBe(1710);
     expect(rows[1].days).toHaveLength(2);
     expect(rows[1].minutes.total).toBe(1140);
   });
@@ -120,7 +136,7 @@ describe('technicianBreakdown', () => {
   it('un reporte sin totals suma el día y 0 minutos', () => {
     const rows = technicianBreakdown([{ date: '2026-12-21', totals: null, crew: crewA }]);
     expect(rows[0].days).toEqual(['2026-12-21']);
-    expect(rows[0].minutes).toEqual({ travel: 0, work: 0, standby: 0, overtime: 0, total: 0 });
+    expect(rows[0].minutes).toEqual({ ordinary: 0, overtime: 0, standby: 0, offworkdayStandby: 0, nonComputable: 0, total: 0 });
   });
 });
 

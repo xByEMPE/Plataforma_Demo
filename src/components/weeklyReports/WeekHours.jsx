@@ -8,16 +8,13 @@ import { hoursMinutes } from '@/lib/workHours';
 import { TeamWeek } from '@/pages/operations/reports/WeeklyView';
 import { shortDay } from '@/components/dailyReports/dailyReportLabels';
 import StatusTag from '@/components/dailyReports/StatusTag';
+import { HOUR_CONCEPTS } from './weekLabels';
 
 const DASH = '—';
-const CONCEPTS = [
-  ['ordinary', 'Ordinarias'], ['overtime', 'Extras'], ['standby', 'Standby'],
-  ['offworkdayStandby', 'Standby fuera de jornada'], ['nonComputable', 'No computable'], ['total', 'Total'],
-];
 
 const Concepts = ({ totals }) => (
   <dl className="grid grid-cols-1 gap-y-0.5 text-sm">
-    {CONCEPTS.map(([key, label]) => (
+    {HOUR_CONCEPTS.map(([key, label]) => (
       <div key={key} className="flex items-baseline justify-between gap-3">
         <dt className="text-ink-muted">{tx(label)}</dt>
         <dd className="tabular-nums text-ink">{hoursMinutes(totals?.[key])}</dd>
@@ -81,6 +78,7 @@ const WeekHours = ({ teams, hrefForReport }) => {
   const navigate = useNavigate();
   return (
     <div className="space-y-4">
+      <h3 className="text-sm font-semibold text-ink">{tx('Horas de la semana')}</h3>
       <p className="text-sm text-ink-muted">
         {tx('El standby en jornada ya está dentro de las ordinarias. El standby fuera de jornada solo suma al total y lo no computable (comida) no suma.')}
       </p>

@@ -1,7 +1,7 @@
 import { supabase } from '@/lib/supabase';
 import { getProjectsRepository } from './projectsRepository';
 import { addDays, todayIn } from './dailyPending';
-import { WEEK_STATE, technicianBreakdown, weekGaps, weekStateOf, weeksBetween } from './weeklyState';
+import { WEEK_STATE, technicianBreakdown, weekGaps, weekStateOf, weekTeams, weeksBetween } from './weeklyState';
 import { REPORT_SELECT, fetchTotals, fetchWeeks, toReport, toWeek } from './appDailyReportsRepository';
 import { buildTeam, buildWeeks } from '@/pages/operations/reports/weeklyReports';
 
@@ -87,18 +87,15 @@ const loadRange = async (projects, from, to, { totals = false } = {}) => {
   const holidayRows = [];
   const reportRows = [];
   for (const part of chunks(ids, IN_CHUNK)) {
-    teamRows.push(
-      ...(unwrap(
-        await supabase
-          .from('project_teams')
-          .select('id, project_id, name, is_active, mobilized_on, demobilized_on')
-          .in('project_id', part)
-          .order('sort_order')
-          .order('created_at'),
-      ) ?? []),
-    );
-    holidayRows.push(
-      ...(await fetchAll((a, b) =>
+    const [teamPart, holidayPart, reportPart] = await Promise.all([
+      supabase
+        .from('project_teams')
+        .select('id, project_id, name, is_active, mobilized_on, demobilized_on')
+        .in('project_id', part)
+        .order('sort_order')
+        .order('created_at')
+        .then(unwrap),
+      fetchAll((a, b) =>
         supabase
           .from('project_non_working_days')
           .select('project_id, non_working_on')
@@ -107,10 +104,8 @@ const loadRange = async (projects, from, to, { totals = false } = {}) => {
           .lte('non_working_on', to)
           .order('non_working_on')
           .order('project_id')
-          .range(a, b))),
-    );
-    reportRows.push(
-      ...(await fetchAll((a, b) =>
+          .range(a, b)),
+      fetchAll((a, b) =>
         supabase
           .from('daily_reports')
           .select(REPORT_SELECT)
@@ -119,8 +114,11 @@ const loadRange = async (projects, from, to, { totals = false } = {}) => {
           .lte('report_date', to)
           .order('report_date')
           .order('id')
-          .range(a, b))),
-    );
+          .range(a, b)),
+    ]);
+    teamRows.push(...(teamPart ?? []));
+    holidayRows.push(...holidayPart);
+    reportRows.push(...reportPart);
   }
   const [totalsById, weeks] = await Promise.all([
     totals ? fetchTotals(reportRows.map((r) => r.id)) : new Map(),
@@ -191,7 +189,7 @@ const byIds = async (table, column, select, ids, extra = (q) => q) => {
 const repository = {
   /**
    * Una semana de un proyecto con estado, faltantes, horas por equipo y día, por técnico y notas. `null` si el proyecto
-   * no es UUID, `weekStart` no es un lunes válido, el proyecto no se puede leer o la semana es anterior a su inicio.
+   * no es UUID, `weekStart` no es un lunes válido, el proyecto no se puede leer, la semana es anterior a su inicio o es futura.
    */
   async getWeek(projectId, weekStart, { now = new Date() } = {}) {
     if (!UUID.test(String(projectId ?? '')) || !isMonday(weekStart)) return null;
@@ -199,6 +197,8 @@ const repository = {
     if (!project) return null;
     const weekEnd = addDays(weekStart, 6);
     if (project.startDate && weekEnd < project.startDate) return null;
+    const today = todayIn(project.timeZone, now);
+    if (weekStart > weeksBetween(today, today)[0]) return null; // semana futura: aún no existe
 
     const data = await loadRange([project], weekStart, weekEnd, { totals: true });
     const weekReports = (data.reports.get(project.id) ?? []).filter((r) => r.date >= weekStart && r.date <= weekEnd);
@@ -212,15 +212,14 @@ const repository = {
     const signedIds = new Set(signatures.map((s) => s.report_id));
     data.reports.set(project.id, weekReports.map((r) => ({ ...r, signed: signedIds.has(r.id) })));
 
-    const today = todayIn(project.timeZone, now);
     const week = evaluateWeek(project, data, weekStart, today);
 
     const crewByReport = groupBy(crew, (c) => c.report_id, (c) => ({ collaboratorId: c.collaborator_id, name: c.name_snapshot }));
     const noteOf = new Map(noteRows.map((n) => [n.team_id, n]));
     const built = new Map((buildWeeks(week.reports, [])[0]?.teams ?? []).map((t) => [t.teamId, t]));
     const nameOf = new Map(projectTeams.map((t) => [t.id, t.name]));
-    // Equipos de la semana: los que reportaron, los que deben días y los que ya tienen nota.
-    const teamIds = new Set([...built.keys(), ...week.gaps.map((g) => g.teamId), ...noteOf.keys()]);
+    // Equipos de la semana: los activos cuyo rango la toca, los que reportaron y los que ya tienen nota.
+    const teamIds = new Set([...weekTeams({ teams: projectTeams, reports: week.reports, weekStart }).map((t) => t.id), ...built.keys(), ...noteOf.keys()]);
     const teams = [...teamIds]
       .map((id) => built.get(id) ?? buildTeam({ teamId: id, teamName: nameOf.get(id) ?? null, reports: [] }, weekStart))
       .sort((a, b) => String(a.teamName ?? '').localeCompare(String(b.teamName ?? '')));

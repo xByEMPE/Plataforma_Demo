@@ -8,14 +8,14 @@ const KIND_ORDER = ['FALTA', 'ABIERTO', 'INCOMPLETO', 'SIN_FIRMA'];
 
 /**
  * «Cuáles faltan»: por equipo, una línea por tipo («Falta: vie 25»). El tipo se dice con texto; nada si no falta nada.
- * @param {{ gaps: Array<{ teamId: string, teamName: string, days: Array<{ date: string, kind: string }> }> }} props
+ * @param {{ gaps: Array<{ teamId: string, teamName: string, days: Array<{ date: string, kind: string }> }>, title?: string }} props
  */
-const WeekGaps = ({ gaps }) => {
+const WeekGaps = ({ gaps, title = 'Cuáles faltan' }) => {
   useTranslation();
   if (!gaps?.length) return null;
   return (
-    <section aria-label={tx('Cuáles faltan')} className="space-y-2">
-      <h4 className="text-sm font-semibold text-ink">{tx('Cuáles faltan')}</h4>
+    <section aria-label={tx(title)} className="space-y-2">
+      <h3 className="text-sm font-semibold text-ink">{tx(title)}</h3>
       {gaps.map((team) => (
         <div key={team.teamId} className="flex flex-col gap-0.5 text-sm">
           <span className="break-words font-medium text-ink">{team.teamName}</span>

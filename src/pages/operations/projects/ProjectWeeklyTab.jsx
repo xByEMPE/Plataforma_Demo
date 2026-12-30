@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { tx } from '@/i18n/tx';
 import { getWeeklyReportsRepository } from '@/data/repositories/weeklyReportsRepository';
 import { todayIn } from '@/data/repositories/dailyPending';
+import { WEEK_STATE } from '@/data/repositories/weeklyState';
 import { usePermissions } from '@/contexts/PermissionsContext';
 import { isoWeekStart, shiftWeek } from '@/lib/isoWeek';
 import WeekRow from '@/components/weeklyReports/WeekRow';
@@ -13,13 +14,12 @@ import WeekHours from '@/components/weeklyReports/WeekHours';
 import TechnicianBreakdown from '@/components/weeklyReports/TechnicianBreakdown';
 import TeamNoteCard from '@/components/weeklyReports/TeamNoteCard';
 import ReopenWeekButton from '@/components/weeklyReports/ReopenWeekButton';
-import { weekTitle } from '@/components/weeklyReports/weekLabels';
+import { shortDateIn, weekTitle } from '@/components/weeklyReports/weekLabels';
 import EmptyState from '@/components/ui/EmptyState';
 import PageState from '@/components/feedback/PageState';
 import Skeleton from '@/components/feedback/Skeleton';
 import { BTN_SECONDARY, FOCUS_RING } from '@/lib/classes';
 import { cn } from '@/lib/utils';
-import { shortDate } from './projectView';
 
 const WINDOW_WEEKS = 8;
 const PLANNER_ROLES = new Set(['planner_palas', 'planner_mtto']);
@@ -152,7 +152,7 @@ const WeekDetail = ({ project, weekStart }) => {
       await action();
       setOutcome({ ok: true, text: okText });
     } catch (e) {
-      setOutcome({ ok: false, text: failText(e?.message || '') });
+      setOutcome({ ok: false, text: failText(e?.message || tx('error desconocido')) });
       throw e;
     } finally {
       await read({ keepOnError: true });
@@ -181,7 +181,7 @@ const WeekDetail = ({ project, weekStart }) => {
             </div>
             {data.status?.signed ? (
               <p className="text-sm text-ink-muted">
-                {tx('Firmada por {{nombre}} el {{fecha}}', { nombre: data.status.signerName, fecha: shortDate(data.status.signedAt) })}
+                {tx('Firmada por {{nombre}} el {{fecha}}', { nombre: data.status.signerName, fecha: shortDateIn(data.status.signedAt, data.project.timeZone) })}
               </p>
             ) : null}
           </header>
@@ -193,24 +193,26 @@ const WeekDetail = ({ project, weekStart }) => {
               {outcome.text}
             </p>
           ) : null}
-          <WeekGaps gaps={data.gaps} />
+          <WeekGaps gaps={data.gaps} title={data.state === WEEK_STATE.SIGNED ? 'Pendientes después de la firma' : undefined} />
           <WeekHours teams={data.teams} hrefForReport={reportHref(project)} />
           <TechnicianBreakdown technicians={data.technicians} />
           <section aria-label={tx('Notas por equipo')} className="flex flex-col gap-3">
             <h3 className="text-sm font-semibold text-ink">{tx('Notas por equipo')}</h3>
+            {data.notes.length === 0 ? <p className="text-sm text-ink-muted">{tx('Sin equipos en esta semana.')}</p> : null}
             {data.notes.map((n) => (
               <TeamNoteCard
                 // Al releer la semana la tarjeta se vuelve a montar con la nota de la base (guarda su formulario por dentro).
                 key={`${n.teamId}/${n.writtenAt ?? ''}`}
                 note={n}
-                editable={isPlanner && data.state === 'EN_CURSO'}
+                editable={isPlanner && data.state === WEEK_STATE.RUNNING}
+                timeZone={data.project.timeZone}
                 onSave={(values) => saveNote(n.teamId, n.teamName, values)}
               />
             ))}
           </section>
-          {isPlanner && data.state === 'FIRMADA' ? (
+          {isPlanner && data.state === WEEK_STATE.SIGNED ? (
             <div>
-              <ReopenWeekButton signerName={data.status?.signerName} signedAt={data.status?.signedAt} onConfirm={reopen} />
+              <ReopenWeekButton signerName={data.status?.signerName} signedAt={data.status?.signedAt} timeZone={data.project.timeZone} onConfirm={reopen} />
             </div>
           ) : null}
         </div>
