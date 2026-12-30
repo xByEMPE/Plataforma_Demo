@@ -192,9 +192,17 @@ Reglas del Excel de horas (diarias y semanales) ya dichas por el usuario:
   - el **concentrado de horas por cada miembro del equipo**, con su **nombre completo**.
 - (Lectura mía, por confirmar con los formatos) el concentrado por miembro va en la misma hoja de su equipo, debajo del
   total; con un solo integrante basta el concentrado del equipo.
-- (Por confirmar) **Horas de cada miembro:** la base guarda las horas por reporte de equipo y la cuadrilla de cada día
-  (`daily_report_crew`, con `name_snapshot`), no horas por persona. Propuesta: a cada integrante presente en la cuadrilla
-  de un día se le cuentan las horas del reporte de ese día.
+- **Horas de cada miembro (decidido por el usuario, 30-dic):** la suma de horas del día de un equipo se **divide en
+  partes iguales entre el número de integrantes** de ese día. Con los datos de la base: el total del equipo en un día es
+  horas‑persona (horas del reporte × integrantes de la cuadrilla de ese día, `daily_report_crew`) y a cada integrante le
+  toca total ÷ integrantes, es decir, las horas del reporte. No se capturan horas distintas por persona.
+- **Cambio de integrante (decidido por el usuario):** al técnico que sale se le cuentan las horas hasta el último día que
+  estuvo; al que entra, desde su primer día. El semanal muestra **el nombre de cada técnico y los días de esa semana en
+  que estuvo**, con sus horas. Sale directo de la cuadrilla de cada diario (una persona aparece solo en los días en que
+  figuró en la cuadrilla).
+- (Límite, decisión mía) La cuadrilla se guarda por día, no por hora: si el relevo ocurre a media jornada y ambos figuran
+  en la cuadrilla de ese día, las horas de ese día se reparten en partes iguales entre todos los que figuran.
+- El detalle del semanal en pantalla también lleva este desglose por técnico (nombre, días y horas), no solo el Excel.
 
 Estado técnico: el proyecto ya incluye `jspdf` (sin uso en `src`); no hay librería de Excel — se agrega una (decisión
 del constructor, con `npm audit` limpio).
