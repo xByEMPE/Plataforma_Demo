@@ -1,15 +1,14 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FileText } from 'lucide-react';
 import { tx } from '@/i18n/tx';
-import { FOCUS_RING } from '@/lib/classes';
 import { hoursMinutes, zonedDateTime } from '@/lib/workHours';
 import BentoCard from '@/components/ui/BentoCard';
 import EmptyState from '@/components/ui/EmptyState';
 import PageState from '@/components/feedback/PageState';
 import Skeleton from '@/components/feedback/Skeleton';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
+import ZoomablePhoto, { RemoteImage } from '@/components/photos/ZoomablePhoto';
 import { getDailyReportsRepository } from '@/data/repositories/dailyReportsRepository';
 import { DASH, KIND_LABEL, MILESTONE_LABEL, REASON_LABEL, ROLE_LABEL, SIGNER_LABEL, STATUS_LABEL, bucketLabel, labelOf } from './reportLabels';
 import { Pill, ScrollTable, TD, TH } from './reportParts';
@@ -42,55 +41,20 @@ const Totals = ({ totals, status }) => {
   );
 };
 
-/** Imagen con enlace firmado; sin enlace, o si no carga (enlace vencido, sin red), muestra `fallback`. */
-const RemoteImage = ({ src, alt, fallback, onFail, ...props }) => {
-  const [failed, setFailed] = useState(false);
-  if (!src || failed) return fallback;
-  return <img src={src} alt={alt} onError={() => { setFailed(true); onFail?.(); }} {...props} />;
-};
-
-const PhotoMissing = ({ className = '' }) => (
-  <div className={`flex w-full items-center justify-center rounded-md border border-line-subtle p-2 text-center text-ink-muted ${className}`}>{tx('Foto no disponible')}</div>
-);
-
-const Thumbnail = ({ photo, alt, onOpen }) => {
-  const [failed, setFailed] = useState(!photo.url);
-  if (failed) return <PhotoMissing className="aspect-square" />; // sin imagen tampoco hay nada que ampliar
-  return (
-    <button type="button" className={`block w-full rounded-md ${FOCUS_RING}`} onClick={onOpen} aria-label={tx('Ampliar foto: {{foto}}', { foto: alt })}>
-      <RemoteImage src={photo.url} alt={alt} fallback={null} onFail={() => setFailed(true)} loading="lazy" className="aspect-square w-full rounded-md object-cover" />
-    </button>
-  );
-};
-
 const Photos = ({ photos, timeOf }) => {
-  const [open, setOpen] = useState(null);
-  const thumbnail = useRef(null); // miniatura que abrió el diálogo: al cerrarlo recupera el foco
   if (photos.length === 0) return <p className="text-sm text-ink-muted">{tx('Sin fotos')}</p>;
-  const altOf = (p) => `${p.milestone ? labelOf(MILESTONE_LABEL, p.milestone) : tx('Foto')}, ${timeOf(p.at)}`;
   return (
-    <>
-      <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-2">
-        {photos.map((p) => (
+    <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-2">
+      {photos.map((p) => {
+        const alt = `${p.milestone ? labelOf(MILESTONE_LABEL, p.milestone) : tx('Foto')}, ${timeOf(p.at)}`;
+        return (
           <li key={p.id} className="min-w-0 text-xs">
-            <Thumbnail photo={p} alt={altOf(p)} onOpen={(e) => { thumbnail.current = e.currentTarget; setOpen(p); }} />
-            <p className="mt-1 break-words text-ink-muted">{altOf(p)}</p>
+            <ZoomablePhoto src={p.url} alt={alt} description={p.watermark} />
+            <p className="mt-1 break-words text-ink-muted">{alt}</p>
           </li>
-        ))}
-      </ul>
-      <Dialog open={Boolean(open)} onOpenChange={(next) => !next && setOpen(null)}>
-        {open && (
-          <DialogContent
-            className="max-h-[95vh] w-[calc(100%-1rem)] max-w-4xl overflow-y-auto"
-            onCloseAutoFocus={(e) => { e.preventDefault(); thumbnail.current?.focus(); }}
-          >
-            <DialogTitle className="pr-6">{altOf(open)}</DialogTitle>
-            <DialogDescription className="whitespace-pre-line break-words">{open.watermark || altOf(open)}</DialogDescription>
-            <RemoteImage src={open.url} alt={altOf(open)} fallback={<PhotoMissing className="min-h-40" />} className="mx-auto max-h-[75vh] w-auto max-w-full rounded-md object-contain" />
-          </DialogContent>
-        )}
-      </Dialog>
-    </>
+        );
+      })}
+    </ul>
   );
 };
 

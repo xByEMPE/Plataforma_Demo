@@ -142,6 +142,11 @@ const run = (over = {}) => ({
   attempt: 1, quality_comment: null, quality_reviewed_at: null, process: { name: 'Evaluación' }, ...over,
 });
 
+const consumption = (id, over = {}) => ({
+  id, material_id: 'm1', quantity: '1', unit: 'kg', lot_serial: 'L-1', comment: 'ok', photo_storage_path: null, photo_captured_at: null,
+  recorded_by: 'c1', recorded_at: '2026-12-30T14:00:00Z', material: { code: 'M1', name: 'Resina' }, process: { name: 'Evaluación', sort_order: 1 }, zone: null, ...over,
+});
+
 const setupDetail = (runs, extra = {}) => {
   state.responses.repair_damages = ok([damageRow('d1')]);
   state.responses.process_runs = ok(runs);
@@ -227,21 +232,62 @@ describe('getDamageReview', () => {
     expect(d.processes[0].values[0].correction.by).toBe('Revisor Uno');
   });
 
-  it('suma materiales por código sin anulados', async () => {
+  it('una entrada por consumo no anulado, con lote, comentario, proceso, zona, técnico y foto firmada', async () => {
     setupDetail([run()], {
+      collaborators: ok([{ id: 'c1', full_name: 'Ana' }, { id: 'c2', full_name: 'Beto' }]),
       repair_material_consumptions: ok([
-        { quantity: '1.5', unit: 'kg', material: { code: 'M1', name: 'Resina' } },
-        { quantity: '2', unit: 'kg', material: { code: 'M1', name: 'Resina' } },
-        { quantity: '3', unit: 'm', material: { code: 'M2', name: 'Fibra' } },
+        consumption('k2', { process: { name: 'Laminación', sort_order: 6 }, zone: { location: { code: 'Tip-LE' } }, recorded_by: 'c2', recorded_at: '2026-12-30T10:00:00Z' }),
+        consumption('k1', { quantity: '0.25', lot_serial: ' NA ', comment: '  ', photo_storage_path: 'field-photos/p1/d1/materiales/k1.jpg', photo_captured_at: '2026-12-30T14:00:07Z' }),
       ]),
     });
     const d = await repo.getDamageReview('d1');
     expect(d.materials).toEqual([
-      { code: 'M1', name: 'Resina', unit: 'kg', quantity: 3.5 },
-      { code: 'M2', name: 'Fibra', unit: 'm', quantity: 3 },
+      { id: 'k1', code: 'M1', name: 'Resina', quantity: 0.25, unit: 'kg', lot: 'NA', comment: null, process: { number: 1, name: 'Evaluación' }, zone: null,
+        technician: 'Ana', at: '2026-12-30T14:00:00Z', photo: { url: 'https://x/p1/d1/materiales/k1.jpg', capturedAt: '2026-12-30T14:00:07Z' } },
+      { id: 'k2', code: 'M1', name: 'Resina', quantity: 1, unit: 'kg', lot: 'L-1', comment: 'ok', process: { number: 6, name: 'Laminación' }, zone: 'Tip-LE',
+        technician: 'Beto', at: '2026-12-30T10:00:00Z', photo: null },
     ]);
+    expect(state.signed).toHaveBeenCalledWith('field-photos', 'p1/d1/materiales/k1.jpg', 3600);
     const call = callsOf('repair_material_consumptions')[0];
     expect(call.ops).toContainEqual(['eq', 'voided', false]);
+  });
+
+  it('un consumo sin proceso, sin material en el catálogo o con foto que no se puede firmar no rompe', async () => {
+    setupDetail([run()], {
+      repair_material_consumptions: ok([consumption('k1', { material: null, process: null, recorded_by: 'otro', photo_storage_path: 'field-photos/x.jpg' })]),
+    });
+    state.signed.mockResolvedValue({ data: null, error: { message: '400' } });
+    const d = await repo.getDamageReview('d1');
+    expect(d.materials[0]).toMatchObject({ code: null, name: null, process: null, technician: null, photo: { url: null } });
+  });
+
+  it('total solo de los materiales con dos o más consumos en la misma unidad', async () => {
+    setupDetail([run()], {
+      repair_material_consumptions: ok([
+        consumption('k1', { quantity: '1.5' }), consumption('k2', { quantity: '2' }), consumption('k3', { unit: 'lts' }),
+        consumption('k4', { material_id: 'm2', material: { code: 'M2', name: 'Fibra' } }),
+      ]),
+    });
+    expect((await repo.getDamageReview('d1')).materialTotals).toEqual([{ code: 'M1', name: 'Resina', unit: 'kg', quantity: 3.5 }]);
+  });
+
+  it('da la zona horaria del proyecto', async () => {
+    setupDetail([run()]);
+    state.responses.repair_damages = ok([damageRow('d1', { project: { code: 'PE', time_zone: 'America/Tijuana' } })]);
+    expect((await repo.getDamageReview('d1')).damage.timeZone).toBe('America/Tijuana');
+    expect(callsOf('repair_damages')[0].ops.find((o) => o[0] === 'select')[1]).toContain('time_zone');
+  });
+
+  it('la unidad sale del catálogo aunque la app mande la clave en mayúsculas; etiqueta y tipo no cambian', async () => {
+    setupDetail([run({ params: { PROFUNDIDAD: '100', POSICION: '4 m' } })]);
+    state.responses.repair_parameters = (call) => ok([
+      { parameter_code: 'profundidad', unit: 'mm', description: 'Profundidad del daño', value_type: 'numeric' },
+    ].filter((p) => call.ops.find((o) => o[0] === 'in')[2].includes(p.parameter_code)));
+    const d = await repo.getDamageReview('d1');
+    expect(d.processes[0].values).toEqual([
+      { key: 'PROFUNDIDAD', label: 'PROFUNDIDAD', unit: 'mm', valueType: null, value: '100', correction: null },
+      { key: 'POSICION', label: 'POSICION', unit: null, valueType: null, value: '4 m', correction: null },
+    ]);
   });
 
   it('firma las fotos 1 hora, o deja url null si falla', async () => {
@@ -274,6 +320,51 @@ describe('getDamageReview', () => {
     const d = await repo.getDamageReview('d1');
     expect(d.damage.released).toBe(true);
     expect(d.damage.releasedAt).toBe('2026-12-10T10:00:00Z');
+  });
+});
+
+describe('herramientas del daño', () => {
+  const tool = (id, over = {}) => ({ id, category: 'Varios', name: `H${id}`, brand_model: null, serial_number: null, sort_order: id, is_active: true, ...over });
+  const mark = (toolId, isUsed = true) => ({ tool_id: toolId, is_used: isUsed });
+
+  it('trae el kit con quién y cuándo, y separa usadas de no usadas en el orden del catálogo', async () => {
+    setupDetail([run()], {
+      repair_damage_tool_kits: ok([{ kit_code: 'C', includes_optional: true, confirmed_by: 'c1', confirmed_at: '2026-12-30T14:02:00Z' }]),
+      repair_damage_tools: ok([mark(3), mark(1), mark(2, false)]),
+      tools: ok([tool(1, { sort_order: 9, brand_model: 'Bosch', serial_number: 'S-1' }), tool(2), tool(3)]),
+    });
+    const { tools } = await repo.getDamageReview('d1');
+    expect(tools).toEqual({
+      failed: false,
+      kit: { code: 'C', includesOptional: true, confirmedBy: 'Ana', confirmedAt: '2026-12-30T14:02:00Z' },
+      used: [
+        { id: 3, category: 'Varios', name: 'H3', brandModel: null, serialNumber: null, isActive: true },
+        { id: 1, category: 'Varios', name: 'H1', brandModel: 'Bosch', serialNumber: 'S-1', isActive: true },
+      ],
+      unused: [{ id: 2, category: 'Varios', name: 'H2', brandModel: null, serialNumber: null, isActive: true }],
+    });
+    expect(callsOf('repair_damage_tools')[0].ops).toContainEqual(['eq', 'damage_id', 'd1']);
+    expect(callsOf('tools')[0].ops).toContainEqual(['in', 'id', [3, 1, 2]]);
+  });
+
+  it('una herramienta de baja sigue saliendo y una que falta en el catálogo va al final sin nombre', async () => {
+    setupDetail([run()], { repair_damage_tools: ok([mark(8), mark(1)]), tools: ok([tool(1, { is_active: false })]) });
+    const { tools } = await repo.getDamageReview('d1');
+    expect(tools.kit).toBeNull();
+    expect(tools.used.map((t) => [t.id, t.name, t.category, t.isActive])).toEqual([[1, 'H1', 'Varios', false], [8, null, null, true]]);
+  });
+
+  it('sin kit ni marcas queda vacío y no consulta el catálogo', async () => {
+    setupDetail([run()]);
+    expect((await repo.getDamageReview('d1')).tools).toEqual({ failed: false, kit: null, used: [], unused: [] });
+    expect(callsOf('tools')).toHaveLength(0);
+  });
+
+  it.each(['repair_damage_tool_kits', 'repair_damage_tools', 'tools'])('si falla %s, el resto del detalle llega', async (table) => {
+    setupDetail([run()], { repair_damage_tools: ok([mark(1)]), tools: ok([tool(1)]), [table]: { data: null, error: { message: 'sin permiso' } } });
+    const d = await repo.getDamageReview('d1');
+    expect(d.tools).toEqual({ failed: true, kit: null, used: [], unused: [] });
+    expect(d.processes).toHaveLength(1);
   });
 });
 
@@ -372,6 +463,7 @@ describe('correcciones del repaso 1', () => {
     setupDetail([run()], {
       repair_material_consumptions: ok([
         { material_id: 'm1', quantity: 1, unit: 'kg', material: { code: null, name: 'Sin código A' } },
+        { material_id: 'm1', quantity: 1, unit: 'kg', material: { code: null, name: 'Sin código A' } },
         { material_id: 'm2', quantity: 2, unit: 'kg', material: { code: null, name: 'Sin código B' } },
         { material_id: 'm3', quantity: 3, unit: 'kg', material: { code: 'M3', name: 'Resina' } },
         { material_id: 'm3', quantity: 4, unit: 'lts', material: { code: 'M3', name: 'Resina' } },
@@ -379,11 +471,10 @@ describe('correcciones del repaso 1', () => {
       ]),
     });
     const d = await repo.getDamageReview('d1');
-    expect(d.materials).toEqual([
-      { code: null, name: 'Sin código A', unit: 'kg', quantity: 1 },
-      { code: null, name: 'Sin código B', unit: 'kg', quantity: 2 },
+    expect(d.materials).toHaveLength(6);
+    expect(d.materialTotals).toEqual([
+      { code: null, name: 'Sin código A', unit: 'kg', quantity: 2 },
       { code: 'M3', name: 'Resina', unit: 'kg', quantity: 8 },
-      { code: 'M3', name: 'Resina', unit: 'lts', quantity: 4 },
     ]);
   });
 

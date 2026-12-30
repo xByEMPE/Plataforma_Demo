@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ImageOff, Lock } from 'lucide-react';
-import { tx, dateLocale } from '@/i18n/tx';
+import { tx } from '@/i18n/tx';
 import { toast } from '@/components/ui/use-toast';
 import BentoCard from '@/components/ui/BentoCard';
 import ApprovalBar from '@/components/ui/ApprovalBar';
@@ -9,6 +9,9 @@ import RejectReasonDialog from '@/components/ui/RejectReasonDialog';
 import PageState from '@/components/feedback/PageState';
 import Skeleton from '@/components/feedback/Skeleton';
 import { getRepairReviewRepository } from '@/data/repositories/repairReviewRepository';
+import DamageMaterials from './DamageMaterials';
+import DamageTools from './DamageTools';
+import { fmtDate, show } from './reviewFormat';
 import { paramLabel } from './parameterLabels';
 import { parseCorrection } from './parseCorrection';
 import { BTN_INFO, BTN_SECONDARY, INPUT } from '@/lib/classes';
@@ -21,10 +24,6 @@ const STATUS = {
   RECHAZADO: () => tx('Rechazado'),
   BORRADOR: () => tx('Borrador'),
 };
-
-// Se redondea para mostrar (evita 0.30000000000000004); los textos pasan tal cual.
-const show = (v) => (typeof v === 'number' ? String(Math.round(v * 1000) / 1000) : String(v ?? '—'));
-const fmtDate = (iso) => (iso ? new Date(iso).toLocaleDateString(dateLocale(), { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
 
 const Photos = ({ photos }) =>
   photos.length === 0 ? (
@@ -116,7 +115,7 @@ const ProcessCard = ({ run, actionable, busy, onApprove, onReject, onCorrect }) 
 };
 
 /**
- * Detalle de un daño para revisión: procesos (valores, fotos, correcciones) y materiales. Liberar el daño ya no se hace aquí: lo libera Calidad al aceptar el informe.
+ * Detalle de un daño para revisión: procesos (valores, fotos, correcciones), materiales y herramientas. Liberar el daño ya no se hace aquí: lo libera Calidad al aceptar el informe.
  * Las acciones solo salen con `canReview` y sin `readOnly`; tras cada una se recarga el detalle y se avisa con `onChanged`.
  * @param {{ damageId: string, canReview?: boolean, readOnly?: boolean, onChanged?: () => void }} props
  */
@@ -175,14 +174,8 @@ const DamageReviewDetail = ({ damageId, canReview = false, readOnly = false, onC
               onReject={(id) => setRejectingRun(id)}
               onCorrect={(id, key, value) => act((r) => r.correctValue(id, key, value), tx('Valor corregido'))} />
           ))}
-          <div>
-            <h3 className="text-sm font-bold">{tx('Materiales del daño')}</h3>
-            {data.materials.length === 0 ? <p className="text-sm text-ink-muted">{tx('Sin materiales registrados')}</p> : (
-              <ul className="text-sm">
-                {data.materials.map((m) => <li key={`${m.code}|${m.unit}`}>{m.code} · {m.name} · {show(m.quantity)} {m.unit}</li>)}
-              </ul>
-            )}
-          </div>
+          <DamageMaterials materials={data.materials} totals={data.materialTotals} timeZone={d.timeZone} />
+          <DamageTools tools={data.tools} timeZone={d.timeZone} />
           <RejectReasonDialog open={rejectingRun !== null} minLength={MIN_REASON} onOpenChange={(o) => !o && setRejectingRun(null)}
             onConfirm={(reason) => act((r) => r.reject(rejectingRun, reason), tx('Proceso rechazado'))} />
         </section>

@@ -34,6 +34,8 @@ const REVIEW = {
   damage: { id: 'd1', projectCode: 'PRJ-1', turbine: 'WTG-01', blade: 'A', location: 'LE', damageType: 'Erosión', status: 'finalizado', released: true, releasedAt: '2026-12-22T15:00:00Z' },
   processes: [{ runId: 'r1', processId: 1, processName: 'Laminación', status: 'APROBADO', attempt: 1, submittedAt: null, technician: 'Ana', qualityComment: null, reviewedAt: null, values: [], photos: [] }],
   materials: [],
+  materialTotals: [],
+  tools: { failed: false, kit: null, used: [], unused: [] },
 };
 
 beforeEach(() => {

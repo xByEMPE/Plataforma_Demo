@@ -19,10 +19,18 @@ const run = (over = {}) => ({
   photos: [{ id: 'p1', photoTypeId: 1, url: 'https://x/p1.jpg' }, { id: 'p2', photoTypeId: 2, url: null }],
   ...over,
 });
+const material = (over = {}) => ({
+  id: 'k1', code: 'M1', name: 'Resina epóxica', unit: 'kg', quantity: 2.5, lot: null, comment: null, process: { number: 1, name: 'Evaluación' }, zone: null,
+  technician: 'Beto Ruiz', at: '2026-12-30T14:00:00Z', photo: null, ...over,
+});
+const tool = (id, over = {}) => ({ id, category: 'Varios', name: `Herramienta-${id}`, brandModel: null, serialNumber: null, isActive: true, ...over });
+const tools = (over = {}) => ({ failed: false, kit: null, used: [], unused: [], ...over });
 const review = (over = {}) => ({
   damage: { id: 'd1', projectCode: 'PRJ-1', turbine: 'WTG-01', blade: 'A', location: 'LE', damageType: 'Erosión', status: 'finalizado', released: false, releasedAt: null },
   processes: [run()],
-  materials: [{ code: 'M1', name: 'Resina epóxica', unit: 'kg', quantity: 2.5 }],
+  materials: [material()],
+  materialTotals: [],
+  tools: tools(),
   ...over,
 });
 
@@ -65,6 +73,125 @@ describe('DamageReviewDetail', () => {
     expect(within(card).getByText('Descripción de respaldo')).toBeInTheDocument();
     fireEvent.click(within(card).getByRole('button', { name: 'Corregir Extensión máx. en cuerda (CW)' }));
     expect(within(card).getByLabelText('Nuevo valor de Extensión máx. en cuerda (CW)')).toBeInTheDocument();
+  });
+
+  describe('materiales', () => {
+    const entries = async () => within(await screen.findByRole('list', { name: 'Materiales del daño' })).getAllByRole('listitem');
+
+    it('cada consumo con cantidad, lote, comentario, proceso, zona, técnico y hora del proyecto', async () => {
+      setup(review({
+        damage: { ...review().damage, timeZone: 'America/Tijuana' },
+        materials: [material({ lot: 'NA', comment: 'Tela sin número', zone: 'Tip-LE' }), material({ id: 'k2' })],
+      }));
+      const [first, second] = await entries();
+      expect(first).toHaveTextContent('M1 · Resina epóxica');
+      expect(first).toHaveTextContent('2.5 kg');
+      expect(first).toHaveTextContent('Lote: NA');
+      expect(first).toHaveTextContent('Comentario: Tela sin número');
+      expect(first).toHaveTextContent('Proceso 1 · Evaluación · Zona Tip-LE');
+      expect(first).toHaveTextContent(/Beto Ruiz · 30 .*2026, 06:00/);
+      expect(first).toHaveTextContent('Sin foto');
+      expect(second).not.toHaveTextContent(/Lote|Comentario|Zona/);
+    });
+
+    it('sin zona horaria usa la Ciudad de México; sin proceso, técnico ni código no deja huecos', async () => {
+      setup(review({ materials: [material({ code: null, process: null, technician: null })] }));
+      const [entry] = await entries();
+      expect(entry).toHaveTextContent(/08:00/);
+      expect(entry).not.toHaveTextContent(/null|undefined|Proceso|· ·/);
+    });
+
+    it('la foto se amplía y al cerrarla el foco vuelve a la miniatura', async () => {
+      setup(review({ materials: [material({ photo: { url: 'https://x/k1.jpg', capturedAt: '2026-12-30T14:00:07Z' } })] }), { readOnly: true });
+      const thumb = await screen.findByRole('button', { name: 'Ampliar foto: M1 · Resina epóxica' });
+      fireEvent.click(thumb);
+      const dialog = await screen.findByRole('dialog');
+      expect(within(dialog).getByRole('img', { name: 'M1 · Resina epóxica' })).toHaveAttribute('src', 'https://x/k1.jpg');
+      fireEvent.keyDown(document.activeElement, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      await waitFor(() => expect(thumb).toHaveFocus());
+    });
+
+    it('foto que no se puede firmar o no carga: «Foto no disponible»', async () => {
+      setup(review({ materials: [
+        material({ photo: { url: null, capturedAt: null } }),
+        material({ id: 'k2', photo: { url: 'https://x/k2.jpg', capturedAt: null } }),
+      ] }));
+      const [first, second] = await entries();
+      expect(first).toHaveTextContent('Foto no disponible');
+      fireEvent.error(within(second).getByRole('img'));
+      expect(second).toHaveTextContent('Foto no disponible');
+    });
+
+    it('muestra los totales que manda el repositorio, y nada si no hay', async () => {
+      setup(review({ materialTotals: [{ code: 'M1', name: 'Resina epóxica', unit: 'kg', quantity: 0.30000000000000004 }] }));
+      const totals = await screen.findByRole('list', { name: 'Total por material' });
+      expect(totals).toHaveTextContent('M1 · Resina epóxica: 0.3 kg');
+    });
+
+    it('sin totales no hay encabezado vacío', async () => {
+      setup(review());
+      await entries();
+      expect(screen.queryByText('Total por material')).not.toBeInTheDocument();
+    });
+  });
+
+  describe('herramientas usadas', () => {
+    const section = () => screen.findByRole('region', { name: 'Herramientas usadas' });
+    const kit = { code: 'C', includesOptional: true, confirmedBy: 'Beto Ruiz', confirmedAt: '2026-12-30T14:02:00Z' };
+
+    it('kit, quién y cuándo; la lista empieza cerrada con el conteo a la vista y se abre por categoría', async () => {
+      setup(review({ tools: tools({ kit, used: [
+        tool(1, { category: 'Mantas', brandModel: 'Bosch', serialNumber: 'S-1' }), tool(2), tool(3, { category: 'Mantas', isActive: false }), tool(9, { name: null, category: null }),
+      ] }) }));
+      const s = await section();
+      expect(s).toHaveTextContent('Kit C · incluye opcionales');
+      expect(s).toHaveTextContent(/Confirmado por Beto Ruiz · 30 .*2026, 08:02/);
+      const summary = within(s).getByText('4 herramientas');
+      expect(summary).toBeVisible();
+      expect(within(s).getByText(/Herramienta-1/)).not.toBeVisible();
+      summary.closest('details').open = true;
+      expect(within(s).getByText(/Herramienta-1/)).toBeVisible();
+      const groups = within(s).getAllByRole('list').map((l) => [l.getAttribute('aria-label'), within(l).getAllByRole('listitem').map((li) => li.textContent)]);
+      expect(groups).toEqual([
+        ['Mantas', ['Herramienta-1 · Bosch · Serie: S-1', 'Herramienta-3 · Dada de baja']],
+        ['Varios', ['Herramienta-2']],
+        ['Fuera del catálogo', ['Herramienta 9']],
+      ]);
+      expect(within(s).queryByText(/No usadas/)).not.toBeInTheDocument();
+    });
+
+    it('las no usadas van aparte y no cuentan', async () => {
+      setup(review({ tools: tools({ kit: { ...kit, includesOptional: false }, used: [tool(1)], unused: [tool(2)] }) }));
+      const s = await section();
+      expect(within(s).getByText('1 herramienta')).toBeInTheDocument();
+      expect(within(within(s).getByText('No usadas (1)').closest('details')).getByText('Herramienta-2')).toBeInTheDocument();
+      expect(s).not.toHaveTextContent('incluye opcionales');
+    });
+
+    it('sin kit ni marcas, y kit sin herramientas marcadas', async () => {
+      setup(review());
+      expect(await section()).toHaveTextContent('Sin herramientas registradas');
+    });
+
+    it('kit confirmado sin herramientas marcadas lo dice', async () => {
+      setup(review({ tools: tools({ kit }) }));
+      expect(await section()).toHaveTextContent('Ninguna herramienta marcada como usada');
+    });
+
+    it('marcas sin kit confirmado', async () => {
+      setup(review({ tools: tools({ used: [tool(1)] }) }));
+      expect(await section()).toHaveTextContent('Sin kit confirmado');
+    });
+
+    it('si falla la lectura avisa solo ahí y se puede aprobar', async () => {
+      setup(review({ tools: tools({ failed: true }) }));
+      const s = await section();
+      expect(within(s).getByRole('alert')).toHaveTextContent('No se pudieron cargar las herramientas.');
+      expect(s).not.toHaveTextContent('Sin herramientas registradas');
+      fireEvent.click(screen.getByRole('button', { name: 'Aprobar' }));
+      await waitFor(() => expect(mocks.repo.approve).toHaveBeenCalledWith('r1'));
+    });
   });
 
   it('sin materiales muestra «Sin materiales registrados»', async () => {

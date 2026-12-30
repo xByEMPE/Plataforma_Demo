@@ -22,7 +22,7 @@ const DAMAGE_SELECT = `id, status, blade_position, is_archived, legacy_turbine_n
   turbine:wind_turbines(name),
   location:repair_locations(code),
   damage_type:repair_damage_types(name),
-  project:projects_backoffice(code, name, client:companies!projects_backoffice_client_id_fkey(name))`;
+  project:projects_backoffice(code, name, time_zone, client:companies!projects_backoffice_client_id_fkey(name))`;
 
 // Misma regla que `client_released_damages` (per_11): nombre del aerogenerador o, en datos heredados, el nombre legado.
 const turbineName = (d) => d.turbine?.name ?? d.legacy_turbine_name ?? null;
@@ -89,16 +89,86 @@ const byCatalogOrder = (a, b) => {
   return sa - sb || a.process_id - b.process_id;
 };
 
+const blankToNull = (s) => (typeof s === 'string' && s.trim() ? s.trim() : null);
+
+// Total de los materiales con dos o más consumos en la misma unidad (con uno solo, el total ya es el consumo).
 const sumMaterials = (rows) => {
   const acc = new Map();
   rows.forEach((r) => {
     // Se agrupa por material (el código puede faltar) y unidad: unidades distintas no se suman.
     const key = `${r.material_id}|${r.unit}`;
-    const prev = acc.get(key) ?? { code: r.material?.code ?? null, name: r.material?.name ?? r.material?.code ?? null, unit: r.unit, quantity: 0 };
+    const prev = acc.get(key) ?? { code: r.material?.code ?? null, name: r.material?.name ?? r.material?.code ?? null, unit: r.unit, quantity: 0, count: 0 };
     prev.quantity += Number(r.quantity);
+    prev.count += 1;
     acc.set(key, prev);
   });
-  return [...acc.values()];
+  return [...acc.values()].filter((t) => t.count > 1).map(({ count, ...total }) => total);
+};
+
+const MATERIAL_SELECT = `id, material_id, quantity, unit, lot_serial, comment, photo_storage_path, photo_captured_at, recorded_by, recorded_at,
+  material:materials(code, name),
+  process:repair_processes(name, sort_order),
+  zone:repair_damage_zones(location:repair_locations(code))`;
+
+// Un consumo por entrada, en el orden de los procesos y luego por hora. `photo` nula = no se tomó; con `url` nula = no se pudo firmar.
+const toMaterials = (rows, collabs) => {
+  const order = (r) => r.process?.sort_order ?? Number.MAX_SAFE_INTEGER;
+  return Promise.all(
+    [...rows]
+      .sort((a, b) => order(a) - order(b) || String(a.recorded_at).localeCompare(String(b.recorded_at)))
+      .map(async (r) => ({
+        id: r.id,
+        code: r.material?.code ?? null,
+        name: r.material?.name ?? null,
+        quantity: Number(r.quantity),
+        unit: r.unit,
+        lot: blankToNull(r.lot_serial),
+        comment: blankToNull(r.comment),
+        process: r.process ? { number: r.process.sort_order, name: r.process.name } : null, // el mismo número que muestra la app
+        zone: r.zone?.location?.code ?? null,
+        technician: collabs.get(r.recorded_by)?.full_name ?? null,
+        at: r.recorded_at,
+        photo: r.photo_storage_path ? { url: await signUrl(r.photo_storage_path), capturedAt: r.photo_captured_at ?? null } : null,
+      })),
+  );
+};
+
+// Kit y herramientas marcadas del daño. Nunca lanza: si algo falla, `failed` y el resto del detalle sigue.
+const getDamageTools = async (damageId) => {
+  try {
+    const [kits, marks] = await Promise.all([
+      supabase.from('repair_damage_tool_kits').select('kit_code, includes_optional, confirmed_by, confirmed_at').eq('damage_id', damageId).then(unwrap),
+      supabase.from('repair_damage_tools').select('tool_id, is_used').eq('damage_id', damageId).then(unwrap),
+    ]);
+    const kit = kits?.[0] ?? null;
+    const [catalog, collabs] = await Promise.all([
+      fetchIn('tools', 'id, category, name, brand_model, serial_number, sort_order, is_active', 'id', uniq((marks ?? []).map((m) => m.tool_id))),
+      fetchCollaborators(uniq([kit?.confirmed_by])),
+    ]);
+    const toolMap = byId(catalog, 'id');
+    const order = (m) => toolMap.get(m.tool_id)?.sort_order ?? Number.MAX_SAFE_INTEGER;
+    const pick = (isUsed) => (marks ?? [])
+      .filter((m) => m.is_used === isUsed)
+      .sort((a, b) => order(a) - order(b) || a.tool_id - b.tool_id)
+      .map((m) => {
+        const t = toolMap.get(m.tool_id); // puede faltar en el catálogo: queda sin nombre ni categoría
+        return {
+          id: m.tool_id, category: t?.category ?? null, name: t?.name ?? null,
+          brandModel: blankToNull(t?.brand_model), serialNumber: blankToNull(t?.serial_number), isActive: t?.is_active !== false,
+        };
+      });
+    return {
+      failed: false,
+      kit: kit ? {
+        code: kit.kit_code, includesOptional: kit.includes_optional === true,
+        confirmedBy: collabs.get(kit.confirmed_by)?.full_name ?? null, confirmedAt: kit.confirmed_at,
+      } : null,
+      used: pick(true),
+      unused: pick(false),
+    };
+  } catch {
+    return { failed: true, kit: null, used: [], unused: [] };
+  }
 };
 
 // Daños «listos para liberar»: finalizados, no archivados, con al menos un proceso, todos (salvo NO_REALIZADO) APROBADO
@@ -196,20 +266,28 @@ const getDamageReview = async (damageId) => {
   const runIds = runs.map((r) => r.id);
   const keys = uniq(runs.flatMap((r) => Object.keys(r.params ?? {})));
 
-  const [collabs, parameters, corrections, photos, materialRows, signoffs] = await Promise.all([
-    fetchCollaborators(uniq(runs.map((r) => r.collaborator_id))),
-    fetchIn('repair_parameters', 'parameter_code, unit, description, value_type', 'parameter_code', keys),
+  const [parameters, corrections, photos, materialRows, signoffs, tools] = await Promise.all([
+    // La app manda sus claves en mayúsculas (PROFUNDIDAD) y el catálogo las guarda en minúsculas
+    fetchIn('repair_parameters', 'parameter_code, unit, description, value_type', 'parameter_code', uniq([...keys, ...keys.map((k) => k.toLowerCase())])),
     fetchIn('process_run_corrections', 'run_id, param_key, old_value, new_value, corrected_by, corrected_at', 'run_id', runIds),
     supabase.from('photos').select('id, process_id, photo_type_id, storage_path').eq('damage_id', damageId).eq('is_active', true).then(unwrap),
-    supabase.from('repair_material_consumptions').select('material_id, quantity, unit, material:materials(code, name)').eq('damage_id', damageId).eq('voided', false).then(unwrap),
+    supabase.from('repair_material_consumptions').select(MATERIAL_SELECT).eq('damage_id', damageId).eq('voided', false).then(unwrap),
     supabase.from('repair_damage_signoffs').select('signed_at').eq('damage_id', damageId).eq('signer_role', 'calidad').then(unwrap),
+    getDamageTools(damageId),
   ]);
-  const staff = byId(await fetchIn('staff_members', 'user_id, full_name', 'user_id', uniq(corrections.map((c) => c.corrected_by))), 'user_id');
+  const [collabs, staffRows] = await Promise.all([
+    fetchCollaborators(uniq([...runs.map((r) => r.collaborator_id), ...(materialRows ?? []).map((r) => r.recorded_by)])),
+    fetchIn('staff_members', 'user_id, full_name', 'user_id', uniq(corrections.map((c) => c.corrected_by))),
+  ]);
+  const staff = byId(staffRows, 'user_id');
   const paramMap = byId(parameters, 'parameter_code');
   const correctionMap = correctionsByKey(corrections, staff);
 
   const urls = new Map();
-  await Promise.all((photos ?? []).map(async (p) => urls.set(p.id, await signUrl(p.storage_path))));
+  const [materials] = await Promise.all([
+    toMaterials(materialRows ?? [], collabs),
+    ...(photos ?? []).map(async (p) => urls.set(p.id, await signUrl(p.storage_path))),
+  ]);
 
   const processes = runs.map((r) => ({
     runId: r.id,
@@ -224,7 +302,8 @@ const getDamageReview = async (damageId) => {
     values: Object.entries(r.params ?? {}).map(([key, value]) => ({
       key,
       label: paramMap.get(key)?.description || key,
-      unit: paramMap.get(key)?.unit ?? null,
+      // Solo la unidad se busca también en minúsculas: el tipo decide cómo se guarda una corrección y no debe cambiar
+      unit: paramMap.get(key)?.unit ?? paramMap.get(key.toLowerCase())?.unit ?? null,
       valueType: paramMap.get(key)?.value_type ?? null, // numeric | integer | text (repair_parameters); null si no está en el catálogo
       value,
       correction: currentCorrection(correctionMap.get(`${r.id}:${key}`), value),
@@ -238,9 +317,11 @@ const getDamageReview = async (damageId) => {
   const released = isReleased(damage, Boolean(signedAt));
   const releasedAt = released ? signedAt : null;
   return {
-    damage: { id: damage.id, ...damageHeader(damage), status: damage.status, released, releasedAt },
+    damage: { id: damage.id, ...damageHeader(damage), timeZone: damage.project?.time_zone ?? null, status: damage.status, released, releasedAt },
     processes,
-    materials: sumMaterials(materialRows ?? []),
+    materials,
+    materialTotals: sumMaterials(materialRows ?? []),
+    tools,
   };
 };
 

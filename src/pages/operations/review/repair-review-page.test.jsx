@@ -19,6 +19,8 @@ const detail = {
     technician: 'Ana Pérez', qualityComment: null, reviewedAt: null, values: [], photos: [],
   }],
   materials: [],
+  materialTotals: [],
+  tools: { failed: false, kit: null, used: [], unused: [] },
 };
 
 beforeEach(() => {
