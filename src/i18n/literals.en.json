@@ -1940,5 +1940,8 @@
   "Línea del día": "Day timeline",
   "Sin horas registradas": "No hours recorded",
   "Sin cuadrilla registrada": "No crew recorded",
-  "Foto de las {{hora}}": "Photo from {{hora}}"
+  "Foto de las {{hora}}": "Photo from {{hora}}",
+  "Todo al día.": "All caught up.",
+  "No hay reportes en esta semana.": "There are no reports this week.",
+  "Reportes de la semana": "Reports this week"
 }
