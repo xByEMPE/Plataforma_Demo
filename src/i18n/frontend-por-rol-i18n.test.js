@@ -11,6 +11,7 @@ import { SEVERITY_LABEL, STATUS_LABEL } from '../pages/ti/ticketView';
 import { PENDING_LABEL, STATUS_LABEL as STATUS_LABEL_DAILY, STANDBY_LABEL, MILESTONE_LABEL, ROLE_LABEL } from '../components/dailyReports/dailyReportLabels';
 import { WEEK_STATE_LABEL, GAP_LABEL, HOUR_CONCEPTS } from '../components/weeklyReports/weekLabels';
 import * as REPORT_LABELS from '../pages/operations/reports/reportLabels';
+import { EXPORT_TEXTS } from '../lib/reportExport/exportTexts';
 
 // Front-end por rol: todo texto fijo que pasa por tx() (literal en el archivo o dato de una constante)
 // debe tener su traducción al inglés en literals.en.json.
@@ -134,6 +135,8 @@ const FROM_CONSTANTS = [
   ...Object.values(PENDING_LABEL), ...Object.values(STATUS_LABEL_DAILY), ...Object.values(STANDBY_LABEL),
   ...Object.values(MILESTONE_LABEL), ...Object.values(ROLE_LABEL),
   ...Object.values(WEEK_STATE_LABEL), ...Object.values(GAP_LABEL),
+  // PDF y Excel de los reportes: textos fijos de los documentos (exportTexts.js) y 'Reporte semanal' del nombre de archivo
+  ...Object.values(EXPORT_TEXTS), 'Reporte semanal',
   // WeekHours / TechnicianBreakdown: conceptos que llegan a tx() como variable
   ...HOUR_CONCEPTS.map(([, label]) => label), 'Pendientes después de la firma', 'Horas extra',
   // DailyReportDetail: títulos de sección, conceptos y vacíos que llegan a tx() como variable
