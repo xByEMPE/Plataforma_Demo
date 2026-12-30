@@ -1,5 +1,6 @@
 import { supabase } from '@/lib/supabase';
 import { objectName } from '@/lib/photoPath';
+import { tx } from '@/i18n/tx';
 
 // Repositorio de la revisión de reparaciones (Calidad, coordinador, planner de palas). Solo datos: sin textos de UI.
 // La base es la autoridad (RLS, guard_process_run_review y las funciones cal_05).
@@ -404,36 +405,71 @@ const listArchive = async () => {
 const setPhotoMark = async (ids, value) => {
   if (!ids.length) return;
   const rows = unwrap(await supabase.from('photos').update({ quality_rejected: value }).in('id', ids).eq('is_active', true).select('id')) ?? [];
-  if (rows.length !== ids.length) throw new Error('No se actualizaron todas las fotos');
+  if (rows.length !== ids.length) throw new Error(tx('No se actualizaron todas las fotos'));
 };
 
+const readRun = async (runId) =>
+  (unwrap(await supabase.from('process_runs').select('damage_id, process_id, zone_id, status, attempt, submitted_at, quality_comment, quality_reviewed_at').eq('id', runId)) ?? [])[0] ?? null;
+
+// Qué rechazo es: la app sube el intento y cambia la fecha de envío en cada reenvío, y la base pone la fecha de revisión en cada rechazo.
+const reviewOf = (run) => ({ comment: run.quality_comment, attempt: run.attempt, submittedAt: run.submitted_at, reviewedAt: run.quality_reviewed_at });
+const sameSubmission = (run, review) => (review.attempt == null || run.attempt === review.attempt) && (review.submittedAt == null || run.submitted_at === review.submittedAt);
+const isSameReject = (run, review) => run?.status === 'RECHAZADO' && sameSubmission(run, review)
+  && (review.reviewedAt ? run.quality_reviewed_at === review.reviewedAt : run.quality_comment === review.comment);
+
 /**
- * Deja marcadas para repetir (`quality_rejected`) solo `photoIds` entre las fotos activas del proceso y la zona de `runId`, que debe seguir
- * RECHAZADO. Se puede repetir: solo cambia las que hagan falta. Marca antes de quitar, para que nunca falte una de las pedidas.
+ * Deja marcadas para repetir (`quality_rejected`) solo `photoIds` entre las fotos activas del proceso y la zona de `runId`. Se puede repetir:
+ * solo cambia las que hagan falta. Marca antes de quitar, para que nunca falte una de las pedidas. No toca nada si `review` ya no es el rechazo vigente.
+ * @returns {Promise<{ outcome: 'done', marked: number, missing: number } | { outcome: 'superseded' } | { outcome: 'notSaved' }>} `missing`: las
+ * elegidas que ya no están activas en esa tarjeta; `notSaved`: el envío sigue por revisar. Si falla, el error lleva en `review` el rechazo exacto que se leyó.
  */
-const markPhotos = async (runId, photoIds) => {
-  const run = (unwrap(await supabase.from('process_runs').select('damage_id, process_id, zone_id, status').eq('id', runId)) ?? [])[0];
-  if (run?.status !== 'RECHAZADO') throw new Error('El proceso ya no está rechazado');
-  const card = supabase.from('photos').select('id, quality_rejected').eq('damage_id', run.damage_id).eq('process_id', run.process_id).eq('is_active', true);
-  const photos = unwrap(await (run.zone_id ? card.eq('zone_id', run.zone_id) : card.is('zone_id', null))) ?? [];
-  const wanted = new Set(photoIds);
-  const chosen = photos.filter((p) => wanted.has(p.id));
-  if (chosen.length !== wanted.size) throw new Error('Alguna de las fotos elegidas ya no está en este proceso');
-  await setPhotoMark(chosen.filter((p) => !p.quality_rejected).map((p) => p.id), true);
-  await setPhotoMark(photos.filter((p) => p.quality_rejected && !wanted.has(p.id)).map((p) => p.id), false);
+const markPhotos = async (runId, photoIds, review) => {
+  const run = await readRun(runId);
+  if (!isSameReject(run, review)) {
+    const waiting = run?.status === 'ENVIADO_A_CALIDAD' && !review.reviewedAt && review.attempt != null && sameSubmission(run, review);
+    return { outcome: waiting ? 'notSaved' : 'superseded' };
+  }
+  try {
+    const card = supabase.from('photos').select('id, quality_rejected').eq('damage_id', run.damage_id).eq('process_id', run.process_id).eq('is_active', true);
+    const photos = unwrap(await (run.zone_id ? card.eq('zone_id', run.zone_id) : card.is('zone_id', null))) ?? [];
+    const wanted = new Set(photoIds);
+    const chosen = photos.filter((p) => wanted.has(p.id));
+    await setPhotoMark(chosen.filter((p) => !p.quality_rejected).map((p) => p.id), true);
+    await setPhotoMark(photos.filter((p) => p.quality_rejected && !wanted.has(p.id)).map((p) => p.id), false);
+    return { outcome: 'done', marked: chosen.length, missing: wanted.size - chosen.length };
+  } catch (e) {
+    throw Object.assign(new Error(e.message), { review: reviewOf(run) });
+  }
 };
 
 /**
  * Rechaza y después marca las fotos por repetir: el rechazo reabre un daño finalizado, y antes de eso la base no deja tocar sus fotos.
- * Si el rechazo se guardó pero la marca falla dos veces, el error lleva `rejected: true`: se reintenta con `markPhotos`, no con `reject`.
+ * `sent` es el envío que se revisó ({ attempt, submittedAt }): si el rechazo da error, sirve para saber si aun así se guardó (respuesta perdida).
+ * Devuelve lo mismo que `markPhotos`. Un error con `rejected: true` se reintenta con `markPhotos(runId, photoIds, error.review)`, no con `reject`:
+ * el rechazo se guardó y falló la marca (dos veces) o, con `unconfirmed: true`, no se pudo comprobar si se guardó.
  */
-const reject = async (runId, comment, photoIds = []) => {
-  await rpc('review_process_run', { p_run: runId, p_approve: false, p_comment: comment });
+const reject = async (runId, comment, photoIds = [], sent = {}) => {
+  const fallback = { ...sent, comment };
+  let review = { comment }; // recién confirmado por la base: basta el motivo
   try {
-    await markPhotos(runId, photoIds).catch(() => markPhotos(runId, photoIds));
+    await rpc('review_process_run', { p_run: runId, p_approve: false, p_comment: comment });
   } catch (e) {
-    throw Object.assign(new Error(e.message), { rejected: true });
+    const run = await readRun(runId).catch(() => {
+      throw Object.assign(new Error(e.message), { rejected: true, unconfirmed: true, review: fallback });
+    });
+    if (!isSameReject(run, fallback)) throw e;
+    review = reviewOf(run);
   }
+  let failure;
+  for (let i = 0; i < 2; i += 1) {
+    try {
+      return await markPhotos(runId, photoIds, review);
+    } catch (e) {
+      failure = e;
+      review = e.review ?? review;
+    }
+  }
+  throw Object.assign(new Error(failure.message), { rejected: true, unconfirmed: false, review: review.reviewedAt ? review : fallback });
 };
 
 const repository = {

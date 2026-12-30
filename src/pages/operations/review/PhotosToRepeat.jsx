@@ -1,15 +1,14 @@
-import React, { useEffect, useId, useRef } from 'react';
+import React, { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { tx } from '@/i18n/tx';
 import { PhotoMissing, RemoteImage } from '@/components/photos/ZoomablePhoto';
-import { BTN_SECONDARY } from '@/lib/classes';
-import { joinParts, photoLabels } from './reviewFormat';
+import { photoLabels } from './reviewFormat';
 
 /**
  * Casillas para elegir qué fotos del proceso debe repetir el técnico (opcional). Va dentro del diálogo de rechazo.
  * @param {{ photos: { id: string, typeName: string|null, url: string|null }[], selected: string[], onChange: (ids: string[]) => void }} props
  */
-export const PhotosToRepeat = ({ photos, selected, onChange }) => {
+const PhotosToRepeat = ({ photos, selected, onChange }) => {
   useTranslation();
   const id = useId();
   const labels = photoLabels(photos);
@@ -36,26 +35,4 @@ export const PhotosToRepeat = ({ photos, selected, onChange }) => {
   );
 };
 
-/** Aviso fijo: el rechazo se guardó, pero no la marca de las fotos. Recibe el foco al salir, porque el botón «Rechazar» ya no está. */
-export const UnmarkedPhotosAlert = ({ run, zone, photoIds, busy, onRetry, onClose }) => {
-  useTranslation();
-  const box = useRef(null);
-  useEffect(() => {
-    box.current?.focus({ preventScroll: true });
-    box.current?.scrollIntoView?.({ block: 'center' });
-  }, []);
-  return (
-    <div ref={box} role="alert" tabIndex={-1} className="mb-4 space-y-2 rounded-lg border border-error-border bg-error-bg p-4 text-sm text-error-text focus:outline-none">
-      <p className="font-semibold">{joinParts(run?.processName, zone)}</p>
-      <p>
-        {photoIds.length > 0
-          ? tx('El proceso se rechazó, pero no se marcaron las fotos. Reintenta para que el técnico sepa cuáles repetir.')
-          : tx('El proceso se rechazó, pero puede que queden fotos marcadas de un rechazo anterior. Reintenta para quitarlas.')}
-      </p>
-      <div className="flex flex-wrap gap-2">
-        <button type="button" disabled={busy} onClick={onRetry} className={BTN_SECONDARY}>{tx('Reintentar')}</button>
-        <button type="button" disabled={busy} onClick={onClose} className={BTN_SECONDARY}>{tx('Cerrar')}</button>
-      </div>
-    </div>
-  );
-};
+export default PhotosToRepeat;

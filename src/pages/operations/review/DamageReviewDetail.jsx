@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Lock, RotateCcw } from 'lucide-react';
 import { tx } from '@/i18n/tx';
@@ -12,7 +12,8 @@ import Skeleton from '@/components/feedback/Skeleton';
 import { getRepairReviewRepository } from '@/data/repositories/repairReviewRepository';
 import DamageMaterials from './DamageMaterials';
 import DamageTools from './DamageTools';
-import { PhotosToRepeat, UnmarkedPhotosAlert } from './PhotosToRepeat';
+import PhotosToRepeat from './PhotosToRepeat';
+import { rejectNote } from './markMessages';
 import { fmtDate, fmtDateTime, joinParts, photoLabels, show } from './reviewFormat';
 import { paramLabel } from './parameterLabels';
 import { parseCorrection } from './parseCorrection';
@@ -136,13 +137,14 @@ const ProcessCard = ({ run, hasZones, timeZone, actionable, busy, onApprove, onR
  * Detalle de un daño para revisión: procesos (valores, fotos, correcciones), materiales y herramientas. Liberar el daño ya no se hace aquí: lo libera Calidad al aceptar el informe.
  * Las acciones solo salen con `canReview` y sin `readOnly`; tras cada una se recarga el detalle y se avisa con `onChanged`.
  * Con `focusTitle` (se llegó por un enlace) el foco va al título al abrir: en pantallas chicas el detalle queda debajo de la lista.
- * @param {{ damageId: string, canReview?: boolean, readOnly?: boolean, focusTitle?: boolean, onChanged?: () => void }} props
+ * `onPhotoMark(runId, pending)` avisa cómo quedó la marca de las fotos de un rechazo guardado: `pending` es nulo si terminó, o lo que hace falta para
+ * reintentarla. Lo guarda la página, porque este detalle se desmonta al abrir otro daño. Por `ref`: `reload()` y `focusTitle()`.
+ * @param {{ damageId: string, canReview?: boolean, readOnly?: boolean, focusTitle?: boolean, onChanged?: () => void, onPhotoMark?: (runId: string, pending: object|null) => void }} props
  */
-const DamageReviewDetail = ({ damageId, canReview = false, readOnly = false, focusTitle = false, onChanged }) => {
+const DamageReviewDetail = forwardRef(({ damageId, canReview = false, readOnly = false, focusTitle = false, onChanged, onPhotoMark }, ref) => {
   useTranslation();
   const [state, setState] = useState({ status: 'loading', data: null, error: '' });
   const [rejecting, setRejecting] = useState(null); // { run, photoIds }: el proceso que se rechaza y las fotos elegidas
-  const [unmarked, setUnmarked] = useState([]); // rechazos guardados cuyas fotos no se pudieron marcar
   const [busy, setBusy] = useState(false);
   const lock = useRef(false); // candado síncrono: el segundo clic no alcanza a ver `busy`
 
@@ -165,18 +167,25 @@ const DamageReviewDetail = ({ damageId, canReview = false, readOnly = false, foc
     title.current?.scrollIntoView?.({ block: 'center' });
   }, [focusTitle, ready]);
 
-  // `fn` devuelve `false` si se guardó pero no todo salió bien: se recarga igual, sin decir que quedó
-  const act = async (fn, okMessage) => {
+  useImperativeHandle(ref, () => ({ reload: () => load(true), focusTitle: () => title.current?.focus({ preventScroll: true }) }), [load]);
+
+  // `fn` puede devolver el toast que toca; con `null` no se dice nada (algo quedó pendiente y se avisa aparte)
+  const act = async (fn, okMessage, { reloadOnError = false } = {}) => {
     if (lock.current) return false;
     lock.current = true;
     setBusy(true);
     try {
-      if ((await fn(getRepairReviewRepository())) !== false) toast({ title: okMessage });
+      const { note = { title: okMessage } } = (await fn(getRepairReviewRepository())) ?? {};
+      if (note) toast(note);
       await load(true);
       onChanged?.();
       return true;
     } catch (e) {
       toast({ variant: 'destructive', title: tx('No se pudo guardar.'), description: e?.message || '' });
+      if (reloadOnError) {
+        await load(true);
+        onChanged?.();
+      }
       return false;
     } finally {
       lock.current = false;
@@ -184,62 +193,51 @@ const DamageReviewDetail = ({ damageId, canReview = false, readOnly = false, foc
     }
   };
 
-  const settle = (runId) => setUnmarked((list) => list.filter((u) => u.run.runId !== runId));
-  const reject = ({ run, photoIds }, reason) => act(async (r) => {
-    try {
-      await r.reject(run.runId, reason, photoIds);
-      settle(run.runId);
-      return true;
-    } catch (e) {
-      if (!e?.rejected) throw e;
-      setUnmarked((list) => [...list.filter((u) => u.run.runId !== run.runId), { run, photoIds }]);
-      return false;
-    }
-  }, tx('Proceso rechazado'));
-  const closeUnmarked = (runId) => {
-    settle(runId);
-    title.current?.focus({ preventScroll: true }); // el aviso que tenía el foco desaparece
-  };
-  const retryMark = async ({ run, photoIds }) => {
-    const done = await act((r) => r.markPhotos(run.runId, photoIds), photoIds.length ? tx('Fotos marcadas para repetir') : tx('Marcas anteriores quitadas'));
-    if (done) closeUnmarked(run.runId);
-  };
-
   const { data } = state;
   const enabled = canReview && !readOnly && data && !data.damage.released;
   const d = data?.damage;
+  const damageTitle = d ? joinParts(d.projectCode, d.turbine, d.blade ? `${tx('Pala')} ${d.blade}` : null, d.location, d.damageType) : '';
+
+  const reject = ({ run, photoIds }, reason) => act(async (r) => {
+    try {
+      const result = await r.reject(run.runId, reason, photoIds, { attempt: run.attempt, submittedAt: run.submittedAt });
+      onPhotoMark?.(run.runId, null);
+      return { note: rejectNote(result) };
+    } catch (e) {
+      if (!e?.rejected) throw e;
+      onPhotoMark?.(run.runId, {
+        runId: run.runId, damageId, damage: damageTitle, process: joinParts(run.processName, zoneLabel(run, d.hasZones)), photoIds, review: e.review, unconfirmed: e.unconfirmed === true,
+      });
+      return { note: null };
+    }
+  }, tx('Proceso rechazado'), { reloadOnError: true }); // con error, el proceso pudo cambiar: se vuelve a leer
 
   return (
-    <>
-      {unmarked.map((u) => (
-        <UnmarkedPhotosAlert key={u.run.runId} run={u.run} zone={zoneLabel(u.run, d?.hasZones)} photoIds={u.photoIds} busy={busy}
-          onRetry={() => retryMark(u)} onClose={() => closeUnmarked(u.run.runId)} />
-      ))}
-      <PageState status={state.status} error={state.error} onRetry={() => load()} skeleton={<Skeleton lines={5} className="p-4" />} empty={null}>
-        {data ? (
-          <section aria-label={tx('Detalle del daño')} className="space-y-4">
-            <div>
-              <h2 ref={title} tabIndex={-1} className="text-lg font-semibold focus:outline-none">{[d.projectCode, d.turbine, d.blade ? `${tx('Pala')} ${d.blade}` : null, d.location, d.damageType].filter(Boolean).join(' · ')}</h2>
-              {d.released ? <p className="text-sm font-semibold text-status-done">{tx('Liberado el {{fecha}}', { fecha: fmtDate(d.releasedAt) })}</p> : null}
-            </div>
-            {data.processes.map((run) => (
-              <ProcessCard key={run.runId} run={run} hasZones={d.hasZones} timeZone={d.timeZone} busy={busy} actionable={Boolean(enabled) && run.status === 'ENVIADO_A_CALIDAD'}
-                onApprove={(id) => act((r) => r.approve(id), tx('Proceso aprobado'))}
-                onReject={() => setRejecting({ run, photoIds: [] })}
-                onCorrect={(id, key, value) => act((r) => r.correctValue(id, key, value), tx('Valor corregido'))} />
-            ))}
-            <DamageMaterials materials={data.materials} totals={data.materialTotals} timeZone={d.timeZone} />
-            <DamageTools tools={data.tools} timeZone={d.timeZone} />
-            <RejectReasonDialog open={rejecting !== null} minLength={MIN_REASON} onOpenChange={(o) => !o && setRejecting(null)} onConfirm={(reason) => reject(rejecting, reason)}>
-              {rejecting?.run.photos.length ? (
-                <PhotosToRepeat photos={rejecting.run.photos} selected={rejecting.photoIds} onChange={(photoIds) => setRejecting({ ...rejecting, photoIds })} />
-              ) : null}
-            </RejectReasonDialog>
-          </section>
-        ) : null}
-      </PageState>
-    </>
+    <PageState status={state.status} error={state.error} onRetry={() => load()} skeleton={<Skeleton lines={5} className="p-4" />} empty={null}>
+      {data ? (
+        <section aria-label={tx('Detalle del daño')} className="space-y-4">
+          <div>
+            <h2 ref={title} tabIndex={-1} className="text-lg font-semibold focus:outline-none">{damageTitle}</h2>
+            {d.released ? <p className="text-sm font-semibold text-status-done">{tx('Liberado el {{fecha}}', { fecha: fmtDate(d.releasedAt) })}</p> : null}
+          </div>
+          {data.processes.map((run) => (
+            <ProcessCard key={run.runId} run={run} hasZones={d.hasZones} timeZone={d.timeZone} busy={busy} actionable={Boolean(enabled) && run.status === 'ENVIADO_A_CALIDAD'}
+              onApprove={(id) => act((r) => r.approve(id), tx('Proceso aprobado'))}
+              onReject={() => setRejecting({ run, photoIds: [] })}
+              onCorrect={(id, key, value) => act((r) => r.correctValue(id, key, value), tx('Valor corregido'))} />
+          ))}
+          <DamageMaterials materials={data.materials} totals={data.materialTotals} timeZone={d.timeZone} />
+          <DamageTools tools={data.tools} timeZone={d.timeZone} />
+          <RejectReasonDialog open={rejecting !== null} minLength={MIN_REASON} onOpenChange={(o) => !o && setRejecting(null)} onConfirm={(reason) => reject(rejecting, reason)}>
+            {rejecting?.run.photos.length ? (
+              <PhotosToRepeat photos={rejecting.run.photos} selected={rejecting.photoIds} onChange={(photoIds) => setRejecting({ ...rejecting, photoIds })} />
+            ) : null}
+          </RejectReasonDialog>
+        </section>
+      ) : null}
+    </PageState>
   );
-};
+});
+DamageReviewDetail.displayName = 'DamageReviewDetail';
 
 export default DamageReviewDetail;

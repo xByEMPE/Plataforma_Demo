@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, screen, fireEvent, within, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, within, waitFor } from '@testing-library/react';
 import '@/i18n/i18n';
 import RepairReviewPage from './RepairReviewPage';
 
@@ -154,6 +154,166 @@ describe('Revisión de reparaciones (datos reales)', () => {
       await waitFor(() => expect(mocks.repo.listQueue).toHaveBeenCalledTimes(2));
       expect(await screen.findByRole('article', { name: /Laminación/ })).toBeInTheDocument();
       expect(screen.queryByText(GONE)).not.toBeInTheDocument();
+    });
+  });
+
+  describe('rechazo guardado con la marca de las fotos fallida', () => {
+    const REVIEW = { comment: 'Falta foto del lijado', attempt: 1, submittedAt: '2026-12-20T10:00:00Z', reviewedAt: 'v1' };
+    const NOT_MARKED = /El proceso se rechazó, pero no se marcaron las fotos/;
+    const damage = (id) => ({
+      ...detail,
+      damage: { ...detail.damage, id, turbine: id === 'd1' ? 'WTG-01' : 'WTG-02' },
+      processes: [{ ...detail.processes[0], runId: `run-${id}`, photos: [{ id: `${id}-a`, typeName: 'Lijado', url: null, qualityRejected: false }, { id: `${id}-b`, typeName: 'Final', url: null, qualityRejected: false }] }],
+    });
+    const markError = (over = {}) => Object.assign(new Error('red'), { rejected: true, unconfirmed: false, review: REVIEW, ...over });
+    const open = (i) => fireEvent.click(screen.getAllByRole('button', { name: 'Revisar' })[i]);
+    const rejectOpen = async (turbine, choose = true) => {
+      await screen.findByRole('heading', { level: 2, name: new RegExp(turbine) });
+      fireEvent.click(screen.getByRole('button', { name: 'Rechazar' }));
+      const dialog = within(await screen.findByRole('dialog'));
+      if (choose) fireEvent.click(dialog.getByRole('checkbox', { name: 'Final' }));
+      fireEvent.change(dialog.getByLabelText('Motivo del rechazo'), { target: { value: 'Falta foto del lijado' } });
+      fireEvent.click(dialog.getByRole('button', { name: 'Rechazar' }));
+    };
+    const notices = () => screen.queryAllByRole('alert').filter((a) => within(a).queryByRole('button', { name: 'Descartar' }));
+    const notice = async () => { await waitFor(() => expect(notices()).toHaveLength(1)); return notices()[0]; };
+    const retry = async () => fireEvent.click(within(await notice()).getByRole('button', { name: 'Reintentar' }));
+    const start = async () => {
+      const view = render(<RepairReviewPage canReview />);
+      await screen.findByText(/WTG-01/);
+      open(0);
+      return view;
+    };
+
+    beforeEach(() => {
+      mocks.repo.getDamageReview = vi.fn(async (id) => damage(id));
+      mocks.repo.reject = vi.fn().mockRejectedValue(markError());
+      mocks.repo.markPhotos = vi.fn().mockResolvedValue({ outcome: 'done', marked: 1, missing: 0 });
+    });
+
+    it('dice daño y proceso, recibe el foco, no dice que quedó, y Reintentar solo marca', async () => {
+      await start();
+      await rejectOpen('WTG-01');
+      const alert = await notice();
+      expect(alert).toHaveTextContent(NOT_MARKED);
+      expect(alert).toHaveTextContent(/WTG-01.*Laminación/);
+      expect(alert).toHaveFocus();
+      expect(mocks.toast).not.toHaveBeenCalled();
+      await waitFor(() => expect(mocks.repo.listQueue).toHaveBeenCalledTimes(2));
+      const before = mocks.repo.getDamageReview.mock.calls.length;
+      const button = within(alert).getByRole('button', { name: 'Reintentar' });
+      act(() => { button.click(); button.click(); });
+      await waitFor(() => expect(notices()).toHaveLength(0));
+      expect(mocks.repo.markPhotos.mock.calls).toEqual([['run-d1', ['d1-b'], REVIEW]]);
+      expect(mocks.toast).toHaveBeenCalledWith({ title: 'Fotos marcadas para repetir' });
+      expect(mocks.repo.reject).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(mocks.repo.getDamageReview.mock.calls.length).toBe(before + 1)); // para ver «Repetir»
+      expect(screen.getByRole('heading', { level: 2, name: /WTG-01/ })).toHaveFocus();
+    });
+
+    it('si también falla la cola, el aviso sigue y el detalle no se vuelve a montar', async () => {
+      mocks.repo.listQueue = vi.fn().mockResolvedValueOnce([item()]).mockRejectedValue(new Error('sin cola'));
+      await start();
+      const title = await screen.findByRole('heading', { level: 2, name: /WTG-01/ });
+      await rejectOpen('WTG-01');
+      expect(await screen.findByText('sin cola')).toBeInTheDocument();
+      expect(await notice()).toHaveTextContent(NOT_MARKED);
+      expect(title).toBeInTheDocument();
+    });
+
+    it('si se abre otro daño antes de que termine, el aviso sale igual y no quita el foco', async () => {
+      let fail;
+      mocks.repo.reject = vi.fn(() => new Promise((_, no) => { fail = no; }));
+      await start();
+      await rejectOpen('WTG-01');
+      open(1);
+      await screen.findByRole('heading', { level: 2, name: /WTG-02/ });
+      await act(async () => fail(markError()));
+      const alert = await notice();
+      expect(alert).toHaveTextContent(/WTG-01.*Laminación/);
+      expect(alert).not.toHaveFocus();
+    });
+
+    it('admite varios pendientes; Descartar quita solo el suyo', async () => {
+      await start();
+      await rejectOpen('WTG-01');
+      await notice();
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Rechazar' })).toBeEnabled());
+      open(1);
+      await rejectOpen('WTG-02', false);
+      await waitFor(() => expect(notices()).toHaveLength(2));
+      expect(notices()[1]).toHaveTextContent('puede que queden fotos marcadas de un rechazo anterior');
+      fireEvent.click(within(notices()[0]).getByRole('button', { name: 'Descartar' }));
+      expect(await notice()).toHaveTextContent(/WTG-02/);
+      expect(mocks.repo.markPhotos).not.toHaveBeenCalled();
+    });
+
+    it('si ya se salió de la página, avisa con un toast de error', async () => {
+      let fail;
+      mocks.repo.reject = vi.fn(() => new Promise((_, no) => { fail = no; }));
+      const { unmount } = await start();
+      await rejectOpen('WTG-01');
+      unmount();
+      await act(async () => fail(markError()));
+      expect(mocks.toast).toHaveBeenCalledWith({ variant: 'destructive', title: expect.stringMatching(/WTG-01.*Laminación/), description: 'El proceso se rechazó, pero no se marcaron las fotos.' });
+    });
+
+    it.each([
+      ['otro rechazo o reenvío', { outcome: 'superseded' }, { title: 'No se marcó ninguna foto', description: 'El proceso cambió después de ese rechazo: se reenvió o se volvió a revisar.' }],
+      ['una ya reemplazada', { outcome: 'done', marked: 1, missing: 1 }, { title: 'Fotos marcadas para repetir', description: 'Se marcaron 1 de 2 fotos; las demás ya no están activas en este proceso.' }],
+      ['todas reemplazadas', { outcome: 'done', marked: 0, missing: 1 }, { title: 'No se marcó ninguna foto', description: 'Las que elegiste ya no están activas en este proceso.' }],
+    ])('Reintentar con %s: lo explica y quita el aviso', async (_name, result, message) => {
+      mocks.repo.markPhotos = vi.fn().mockResolvedValue(result);
+      await start();
+      await rejectOpen('WTG-01');
+      await retry();
+      await waitFor(() => expect(notices()).toHaveLength(0));
+      expect(mocks.toast).toHaveBeenCalledWith(message);
+    });
+
+    it('si Reintentar falla, el aviso sigue y el siguiente intento usa el rechazo ya identificado', async () => {
+      const partial = { comment: REVIEW.comment, attempt: 1, submittedAt: REVIEW.submittedAt };
+      mocks.repo.reject = vi.fn().mockRejectedValue(markError({ review: partial }));
+      mocks.repo.markPhotos = vi.fn().mockRejectedValueOnce(Object.assign(new Error('red otra vez'), { review: REVIEW })).mockResolvedValue({ outcome: 'done', marked: 1, missing: 0 });
+      await start();
+      await rejectOpen('WTG-01');
+      await retry();
+      await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'destructive', description: 'red otra vez' })));
+      await waitFor(() => expect(within(notices()[0]).getByRole('button', { name: 'Reintentar' })).toBeEnabled());
+      await retry();
+      await waitFor(() => expect(notices()).toHaveLength(0));
+      expect(mocks.repo.markPhotos.mock.calls.map((c) => c[2])).toEqual([partial, REVIEW]);
+    });
+
+    it('respuesta perdida sin poder comprobar: lo dice; si no se guardó, pide volver a rechazar', async () => {
+      mocks.repo.reject = vi.fn().mockRejectedValue(markError({ unconfirmed: true }));
+      mocks.repo.markPhotos = vi.fn().mockResolvedValue({ outcome: 'notSaved' });
+      await start();
+      await rejectOpen('WTG-01');
+      expect(await notice()).toHaveTextContent('No se pudo confirmar si el rechazo se guardó');
+      await retry();
+      await waitFor(() => expect(mocks.toast).toHaveBeenCalledWith({ variant: 'destructive', title: 'El rechazo no se guardó', description: 'El proceso sigue por revisar: vuelve a rechazarlo.' }));
+      await waitFor(() => expect(notices()).toHaveLength(0));
+    });
+
+    it('un rechazo que no se guardó: error, sin aviso de fotos, y recarga detalle y cola', async () => {
+      mocks.repo.reject = vi.fn().mockRejectedValue(new Error('El proceso no está enviado a Calidad'));
+      await start();
+      await rejectOpen('WTG-01');
+      await waitFor(() => expect(mocks.repo.listQueue).toHaveBeenCalledTimes(2));
+      expect(mocks.repo.getDamageReview).toHaveBeenCalledTimes(2);
+      expect(mocks.toast).toHaveBeenCalledWith(expect.objectContaining({ variant: 'destructive', description: 'El proceso no está enviado a Calidad' }));
+      expect(notices()).toHaveLength(0);
+    });
+
+    it('un rechazo posterior del mismo proceso que sale bien quita el aviso viejo', async () => {
+      mocks.repo.reject = vi.fn().mockRejectedValueOnce(markError()).mockResolvedValue({ outcome: 'done', marked: 1, missing: 0 });
+      await start();
+      await rejectOpen('WTG-01');
+      await notice();
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Rechazar' })).toBeEnabled());
+      await rejectOpen('WTG-01');
+      await waitFor(() => expect(notices()).toHaveLength(0));
     });
   });
 

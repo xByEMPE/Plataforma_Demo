@@ -466,7 +466,7 @@ describe('herramientas del daño', () => {
 describe('acciones', () => {
   it('approve, reject, correctValue llaman su RPC con los argumentos exactos', async () => {
     state.rpc.mockResolvedValue({ data: null, error: null });
-    state.responses.process_runs = ok([{ damage_id: 'd1', process_id: 1, zone_id: null, status: 'RECHAZADO' }]);
+    state.responses.process_runs = ok([{ damage_id: 'd1', process_id: 1, zone_id: null, status: 'RECHAZADO', quality_comment: 'Falta la foto final' }]);
     await repo.approve('r1');
     await repo.reject('r1', 'Falta la foto final');
     await repo.correctValue('r1', 'temp', 22);
@@ -478,21 +478,33 @@ describe('acciones', () => {
   });
 
   describe('rechazar marcando las fotos que hay que repetir', () => {
-    // Tabla `photos` en memoria: aplica los filtros de cada consulta y guarda lo que se actualiza
+    // `process_runs` y `photos` en memoria: cada consulta aplica sus filtros y lo que se actualiza se guarda
+    const REASON = 'Falta la foto final';
+    const SENT = { attempt: 1, submittedAt: 's1' };
+    const REVIEW = { comment: REASON, attempt: 1, submittedAt: 's1', reviewedAt: 'v1' };
+    const DOWN = { data: null, error: { message: 'red' } };
+    let runs;
     let photos;
     let log;
     let onUpdate;
+    let onRead;
     const card = (id, over = {}) => ({ id, damage_id: 'd1', process_id: 2, zone_id: null, is_active: true, quality_rejected: false, ...over });
     const matches = (row, ops) => ops.every(([op, col, v]) => (op === 'eq' || op === 'is' ? row[col] === v : op === 'in' ? v.includes(row[col]) : true));
     const marked = () => photos.filter((p) => p.quality_rejected).map((p) => p.id);
     const updates = () => callsOf('photos').map((c) => c.ops.find((o) => o[0] === 'update')).filter(Boolean).map((o) => o[1]);
+    const r1 = () => runs.find((r) => r.id === 'r1');
+    const landReject = (args) => Object.assign(runs.find((r) => r.id === args.p_run), { status: 'RECHAZADO', quality_comment: args.p_comment, quality_reviewed_at: 'v1' });
+    const resend = () => Object.assign(r1(), { status: 'ENVIADO_A_CALIDAD', attempt: 2, submitted_at: 's2' });
 
     beforeEach(() => {
+      const row = { damage_id: 'd1', process_id: 2, zone_id: null, status: 'ENVIADO_A_CALIDAD', attempt: 1, submitted_at: 's1', quality_comment: null, quality_reviewed_at: null };
+      runs = [{ ...row, id: 'r0', process_id: 3 }, { ...row, id: 'r1' }];
       photos = [card('f1'), card('f2'), card('f3')];
       log = [];
       onUpdate = null;
-      state.rpc.mockImplementation(async (fn) => { log.push(fn); return { data: null, error: null }; });
-      state.responses.process_runs = ok([{ damage_id: 'd1', process_id: 2, zone_id: null, status: 'RECHAZADO' }]);
+      onRead = null;
+      state.rpc.mockImplementation(async (fn, args) => { log.push(fn); landReject(args); return { data: null, error: null }; });
+      state.responses.process_runs = (call) => { log.push('process_runs'); return onRead?.() ?? ok(runs.filter((r) => matches(r, call.ops)).map((r) => ({ ...r }))); };
       state.responses.photos = (call) => {
         const update = call.ops.find((o) => o[0] === 'update');
         log.push(update ? 'update' : 'select');
@@ -505,23 +517,23 @@ describe('acciones', () => {
     });
 
     it('sin fotos: rechaza y no actualiza ninguna', async () => {
-      await repo.reject('r1', 'Falta la foto final');
-      expect(state.rpc.mock.calls).toEqual([['review_process_run', { p_run: 'r1', p_approve: false, p_comment: 'Falta la foto final' }]]);
+      expect(await repo.reject('r1', REASON)).toEqual({ outcome: 'done', marked: 0, missing: 0 });
+      expect(state.rpc.mock.calls).toEqual([['review_process_run', { p_run: 'r1', p_approve: false, p_comment: REASON }]]);
       expect(updates()).toEqual([]);
     });
 
     it('con dos fotos: primero rechaza y después marca solo esas, y solo esa columna', async () => {
-      await repo.reject('r1', 'Falta la foto final', ['f1', 'f3']);
+      expect(await repo.reject('r1', REASON, ['f1', 'f3'], SENT)).toEqual({ outcome: 'done', marked: 2, missing: 0 });
       expect(marked()).toEqual(['f1', 'f3']);
       expect(updates()).toEqual([{ quality_rejected: true }]);
-      expect(log).toEqual(['review_process_run', 'select', 'update']);
+      expect(log).toEqual(['review_process_run', 'process_runs', 'select', 'update']);
     });
 
     it('quita la marca de un rechazo anterior, con o sin fotos nuevas', async () => {
       photos[1].quality_rejected = true;
-      await repo.reject('r1', 'Falta la foto final', ['f1']);
+      await repo.reject('r1', REASON, ['f1'], SENT);
       expect(marked()).toEqual(['f1']);
-      await repo.reject('r1', 'Falta la foto final', []);
+      await repo.reject('r1', REASON, [], SENT);
       expect(marked()).toEqual([]);
     });
 
@@ -529,58 +541,122 @@ describe('acciones', () => {
       const others = [card('z', { zone_id: 'zA' }), card('p', { process_id: 3 }), card('d', { damage_id: 'd2' }), card('i', { is_active: false })];
       others.forEach((p) => { p.quality_rejected = true; });
       photos.push(...others);
-      await repo.reject('r1', 'Falta la foto final', ['f1']);
+      await repo.reject('r1', REASON, ['f1'], SENT);
       expect(marked()).toEqual(['f1', 'z', 'p', 'd', 'i']);
     });
 
     it('en una zona acota a las fotos de esa zona', async () => {
-      state.responses.process_runs = ok([{ damage_id: 'd1', process_id: 2, zone_id: 'zA', status: 'RECHAZADO' }]);
+      r1().zone_id = 'zA';
       photos.push(card('z1', { zone_id: 'zA' }), card('z2', { zone_id: 'zA', quality_rejected: true }), card('zB', { zone_id: 'zB', quality_rejected: true }));
-      await repo.reject('r1', 'Falta la foto final', ['z1']);
+      await repo.reject('r1', REASON, ['z1'], SENT);
       expect(marked()).toEqual(['z1', 'zB']);
     });
 
-    it('una foto que no es de esa tarjeta no se marca y se avisa', async () => {
+    it('una foto que no es de esa tarjeta no se marca, y se cuenta como faltante', async () => {
       photos.push(card('z', { zone_id: 'zA' }));
-      await expect(repo.reject('r1', 'Falta la foto final', ['f1', 'z'])).rejects.toMatchObject({ rejected: true });
-      expect(marked()).toEqual([]);
-    });
-
-    it('si falla el rechazo no lee ni marca fotos, y el error no dice que se rechazó', async () => {
-      state.rpc.mockResolvedValue({ data: null, error: { message: 'Sin permiso' } });
-      const error = await repo.reject('r1', 'Falta la foto final', ['f1']).catch((e) => e);
-      expect(error.message).toBe('Sin permiso');
-      expect(error.rejected).toBeUndefined();
-      expect(callsOf('photos')).toHaveLength(0);
+      expect(await repo.reject('r1', REASON, ['f1', 'z'], SENT)).toEqual({ outcome: 'done', marked: 1, missing: 1 });
+      expect(marked()).toEqual(['f1']);
     });
 
     it('si falla la marca reintenta una vez, sin volver a rechazar', async () => {
       let n = 0;
-      onUpdate = () => (n++ === 0 ? { data: null, error: { message: 'red' } } : null);
-      await repo.reject('r1', 'Falta la foto final', ['f1']);
+      onUpdate = () => (n++ === 0 ? DOWN : null);
+      await repo.reject('r1', REASON, ['f1'], SENT);
       expect(marked()).toEqual(['f1']);
       expect(state.rpc).toHaveBeenCalledTimes(1);
     });
 
-    it('si la marca falla dos veces, el error dice que el proceso sí se rechazó', async () => {
-      onUpdate = () => ({ data: null, error: { message: 'red' } });
-      await expect(repo.reject('r1', 'Falta la foto final', ['f1'])).rejects.toMatchObject({ rejected: true, message: 'red' });
+    it('si la marca falla dos veces, el error dice que sí se rechazó y qué rechazo fue', async () => {
+      onUpdate = () => DOWN;
+      await expect(repo.reject('r1', REASON, ['f1'], SENT)).rejects.toMatchObject({ rejected: true, unconfirmed: false, message: 'red', review: REVIEW });
       expect(updates()).toHaveLength(2);
       expect(state.rpc).toHaveBeenCalledTimes(1);
     });
 
-    it('si las reglas filtran filas sin dar error, también es un fallo', async () => {
-      onUpdate = () => ok([{ id: 'f1' }]);
-      await expect(repo.reject('r1', 'Falta la foto final', ['f1', 'f2'])).rejects.toMatchObject({ rejected: true });
+    it('rechazado, pero sin poder leer el proceso: identifica el rechazo por el envío y el motivo', async () => {
+      onRead = () => DOWN;
+      await expect(repo.reject('r1', REASON, ['f1'], SENT)).rejects.toMatchObject({ rejected: true, unconfirmed: false, review: { ...SENT, comment: REASON } });
     });
 
-    it('markPhotos solo marca; si el técnico ya reenvió el proceso, no toca nada', async () => {
-      await repo.markPhotos('r1', ['f2']);
-      expect(marked()).toEqual(['f2']);
-      state.responses.process_runs = ok([{ damage_id: 'd1', process_id: 2, zone_id: null, status: 'ENVIADO_A_CALIDAD' }]);
-      await expect(repo.markPhotos('r1', ['f1'])).rejects.toThrow('ya no está rechazado');
-      expect(marked()).toEqual(['f2']);
-      expect(state.rpc).not.toHaveBeenCalled();
+    it('si las reglas filtran filas sin dar error, también es un fallo', async () => {
+      onUpdate = () => ok([{ id: 'f1' }]);
+      await expect(repo.reject('r1', REASON, ['f1', 'f2'], SENT)).rejects.toMatchObject({ rejected: true, message: 'No se actualizaron todas las fotos' });
+    });
+
+    describe('el rechazo da error', () => {
+      const lost = (landed) => state.rpc.mockImplementation(async (_fn, args) => { if (landed) landReject(args); return { data: null, error: { message: 'Failed to fetch' } }; });
+
+      it('y no se guardó: no toca fotos y sale el mensaje original', async () => {
+        lost(false);
+        const error = await repo.reject('r1', REASON, ['f1'], SENT).catch((e) => e);
+        expect(error.message).toBe('Failed to fetch');
+        expect(error.rejected).toBeUndefined();
+        expect(callsOf('photos')).toHaveLength(0);
+      });
+
+      it('pero sí se guardó (se perdió la respuesta): sigue con la marca', async () => {
+        lost(true);
+        expect(await repo.reject('r1', REASON, ['f1'], SENT)).toEqual({ outcome: 'done', marked: 1, missing: 0 });
+        expect(marked()).toEqual(['f1']);
+        expect(state.rpc).toHaveBeenCalledTimes(1);
+      });
+
+      it.each([
+        ['otro motivo', { quality_comment: 'Otro motivo distinto' }], ['otro intento', { attempt: 2 }], ['otro envío', { submitted_at: 's2' }], ['aprobado', { status: 'APROBADO' }],
+      ])('y el proceso tiene %s: no es este rechazo, no marca nada', async (_name, over) => {
+        state.rpc.mockImplementation(async (_fn, args) => { Object.assign(landReject(args), over); return { data: null, error: { message: 'El proceso no está enviado a Calidad' } }; });
+        await expect(repo.reject('r1', REASON, ['f1'], SENT)).rejects.toThrow('El proceso no está enviado a Calidad');
+        expect(callsOf('photos')).toHaveLength(0);
+      });
+
+      it('y tampoco se puede comprobar: queda sin confirmar, con lo necesario para comprobarlo después', async () => {
+        lost(true);
+        onRead = () => DOWN;
+        await expect(repo.reject('r1', REASON, ['f1'], SENT)).rejects.toMatchObject({ rejected: true, unconfirmed: true, review: { ...SENT, comment: REASON } });
+      });
+    });
+
+    describe('markPhotos (Reintentar)', () => {
+      beforeEach(() => { landReject({ p_run: 'r1', p_comment: REASON }); });
+
+      it('solo marca, sin rechazar', async () => {
+        expect(await repo.markPhotos('r1', ['f2'], REVIEW)).toEqual({ outcome: 'done', marked: 1, missing: 0 });
+        expect(marked()).toEqual(['f2']);
+        expect(state.rpc).not.toHaveBeenCalled();
+      });
+
+      it('no pisa nada si el proceso se reenvió o se volvió a rechazar, aunque sea con el mismo motivo', async () => {
+        resend();
+        expect(await repo.markPhotos('r1', ['f1'], REVIEW)).toEqual({ outcome: 'superseded' });
+        Object.assign(r1(), { status: 'RECHAZADO', quality_reviewed_at: 'v2' });
+        expect(await repo.markPhotos('r1', ['f1'], REVIEW)).toEqual({ outcome: 'superseded' });
+        expect(await repo.markPhotos('r1', ['f1'], { ...SENT, comment: REASON })).toEqual({ outcome: 'superseded' });
+        expect(callsOf('photos')).toHaveLength(0);
+      });
+
+      it('mismo intento, otra fecha de revisión: también es otro rechazo', async () => {
+        r1().quality_reviewed_at = 'v2';
+        expect(await repo.markPhotos('r1', ['f1'], REVIEW)).toEqual({ outcome: 'superseded' });
+      });
+
+      it('marca las que siguen activas y cuenta las que el técnico ya reemplazó', async () => {
+        photos[0].is_active = false;
+        expect(await repo.markPhotos('r1', ['f1', 'f2'], REVIEW)).toEqual({ outcome: 'done', marked: 1, missing: 1 });
+        expect(marked()).toEqual(['f2']);
+        photos[1].is_active = false;
+        expect(await repo.markPhotos('r1', ['f1', 'f2'], REVIEW)).toEqual({ outcome: 'done', marked: 0, missing: 2 });
+      });
+
+      it('sin confirmar: si el rechazo nunca se guardó, lo dice y no marca', async () => {
+        Object.assign(r1(), { status: 'ENVIADO_A_CALIDAD', quality_comment: null, quality_reviewed_at: null });
+        expect(await repo.markPhotos('r1', ['f1'], { ...SENT, comment: REASON })).toEqual({ outcome: 'notSaved' });
+        expect(marked()).toEqual([]);
+      });
+
+      it('si vuelve a fallar después de leer el proceso, el error lleva el rechazo exacto', async () => {
+        onUpdate = () => DOWN;
+        await expect(repo.markPhotos('r1', ['f1'], { ...SENT, comment: REASON })).rejects.toMatchObject({ review: REVIEW });
+      });
     });
   });
 
