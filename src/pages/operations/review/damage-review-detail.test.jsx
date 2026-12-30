@@ -9,14 +9,14 @@ vi.mock('@/data/repositories/repairReviewRepository', () => ({ getRepairReviewRe
 vi.mock('@/components/ui/use-toast', () => ({ toast: (...a) => mocks.toast(...a) }));
 
 const run = (over = {}) => ({
-  runId: 'r1', processId: 1, processName: 'Laminación', status: 'ENVIADO_A_CALIDAD', attempt: 2,
+  runId: 'r1', processId: 1, processName: 'Laminación', zone: null, status: 'ENVIADO_A_CALIDAD', attempt: 2,
   submittedAt: '2026-12-20T10:00:00Z', technician: 'Ana Pérez', qualityComment: null, reviewedAt: null,
   values: [
     { key: 'espesor', label: 'Espesor', unit: 'mm', value: 4.5, correction: null },
     { key: 'resina', label: 'Resina', unit: 'kg', value: 0.30000000000000004, correction: { oldValue: 3, by: 'Luis Calidad', at: '2026-12-21T09:00:00Z' } },
     { key: 'nota', label: 'Nota', unit: null, value: 'ok', correction: null },
   ],
-  photos: [{ id: 'p1', photoTypeId: 1, url: 'https://x/p1.jpg' }, { id: 'p2', photoTypeId: 2, url: null }],
+  photos: [{ id: 'p1', typeName: 'Antes', url: 'https://x/p1.jpg' }, { id: 'p2', typeName: 'Después', url: null }],
   ...over,
 });
 const material = (over = {}) => ({
@@ -57,7 +57,8 @@ describe('DamageReviewDetail', () => {
     expect(within(card).getByText(/0\.3 kg/)).toBeInTheDocument(); // sin 0.30000000000000004
     expect(within(card).getByText(/Corregido por Calidad \(antes: 3\)/)).toBeInTheDocument();
     expect(within(card).getByRole('list', { name: 'Fotos del proceso' }).querySelectorAll('li')).toHaveLength(2);
-    expect(card.querySelectorAll('img')).toHaveLength(1); // la de url null es un recuadro neutro
+    expect(within(card).getAllByRole('img')).toHaveLength(1);
+    expect(within(card).getByText('Foto no disponible')).toBeInTheDocument(); // la de url null
     expect(screen.getByText(/Resina epóxica/)).toBeInTheDocument();
     expect(screen.getByText(/2\.5 kg/)).toBeInTheDocument();
   });
@@ -99,6 +100,35 @@ describe('DamageReviewDetail', () => {
       const [entry] = await entries();
       expect(entry).toHaveTextContent(/08:00/);
       expect(entry).not.toHaveTextContent(/null|undefined|Proceso|· ·/);
+      expect(entry).toHaveTextContent('General');
+    });
+
+    it('un proceso que falta en el catálogo no se hace pasar por general', async () => {
+      setup(review({ materials: [material({ process: { number: null, name: null } })] }));
+      const [entry] = await entries();
+      expect(entry).not.toHaveTextContent(/General|null/);
+    });
+
+    it('cantidades y totales con hasta 4 decimales', async () => {
+      setup(review({ materials: [material({ quantity: 0.0625 })], materialTotals: [{ code: 'M1', name: 'Resina', unit: 'kg', quantity: 0.1250000000001 + 0.0004 }] }));
+      const [entry] = await entries();
+      expect(entry).toHaveTextContent('0.0625 kg');
+      expect(screen.getByRole('list', { name: 'Total por material' })).toHaveTextContent('0.1254 kg');
+    });
+
+    it('los botones de foto de consumos repetidos tienen nombres distintos', async () => {
+      const photo = { url: 'https://x/k.jpg', capturedAt: null };
+      setup(review({ processes: [], materials: [
+        material({ photo, lot: 'A1' }), material({ id: 'k2', photo, lot: 'A1', at: '2026-12-30T15:00:00Z' }), material({ id: 'k3', photo, lot: 'A1' }),
+        material({ id: 'k4', photo, code: 'M2', name: 'Fibra' }),
+      ] }));
+      await entries();
+      const names = screen.getAllByRole('button').map((b) => b.getAttribute('aria-label'));
+      expect(new Set(names).size).toBe(4);
+      expect(names[0]).toMatch(/^Ampliar foto: M1 · Resina epóxica · Lote: A1 · 30 .*08:00$/);
+      expect(names[1]).toMatch(/09:00$/);
+      expect(names[2]).toMatch(/08:00 \(2\)$/);
+      expect(names[3]).toBe('Ampliar foto: M2 · Fibra');
     });
 
     it('la foto se amplía y al cerrarla el foco vuelve a la miniatura', async () => {
@@ -277,10 +307,84 @@ describe('DamageReviewDetail', () => {
     await waitFor(() => expect(mocks.repo.correctValue).toHaveBeenCalledWith('r1', 'temp_curado', 38.5));
   });
 
-  it('Corregir numérico: rechaza texto con unidad y no llama a la base', async () => {
-    const card = await correct('Temp. de curado', '40 °C', [{ key: 'temp_curado', label: 'Temp', unit: '°C', valueType: 'numeric', value: 38, correction: null }]);
-    expect(within(card).getByRole('alert')).toHaveTextContent('El valor debe ser numérico.');
+  it('Corregir numérico: quita la misma unidad antes de guardar', async () => {
+    await correct('Temp. de curado', '40 °C', [{ key: 'temp_curado', label: 'Temp', unit: '°C', valueType: 'numeric', value: 38, correction: null }]);
+    await waitFor(() => expect(mocks.repo.correctValue).toHaveBeenCalledWith('r1', 'temp_curado', 40));
+  });
+
+  const DEPTH = [{ key: 'PROFUNDIDAD', label: 'PROFUNDIDAD', unit: 'mm', valueType: null, value: '100', correction: null }];
+
+  it('Corregir con unidad: la deja a la vista y ligada al campo', async () => {
+    const card = await correct('PROFUNDIDAD', '', DEPTH);
+    expect(within(card).getByLabelText('Nuevo valor de PROFUNDIDAD')).toHaveAccessibleDescription('mm');
+  });
+
+  it.each([['120 mm', '120'], ['120MM', '120'], ['12,5', '12,5']])('Corregir con unidad: «%s» se guarda como «%s» (texto, como lo manda la app)', async (typed, saved) => {
+    await correct('PROFUNDIDAD', typed, DEPTH);
+    await waitFor(() => expect(mocks.repo.correctValue).toHaveBeenCalledWith('r1', 'PROFUNDIDAD', saved));
+  });
+
+  it.each([
+    ['10 cm', 'Escribe el valor en mm, sin otra unidad.'], ['10 mm²', 'Escribe el valor en mm, sin otra unidad.'],
+    ['mm', 'Escribe el nuevo valor.'], ['diez', 'El valor debe ser numérico.'],
+  ])('Corregir con unidad: «%s» avisa y no guarda', async (typed, message) => {
+    const card = await correct('PROFUNDIDAD', typed, DEPTH);
+    expect(within(card).getByRole('alert')).toHaveTextContent(message);
     expect(mocks.repo.correctValue).not.toHaveBeenCalled();
+  });
+
+  it('Corregir sin unidad en el catálogo: el texto se guarda igual que antes', async () => {
+    await correct('POSICION', '10 cm', [{ key: 'POSICION', label: 'POSICION', unit: null, valueType: null, value: '4 m', correction: null }]);
+    await waitFor(() => expect(mocks.repo.correctValue).toHaveBeenCalledWith('r1', 'POSICION', '10 cm'));
+  });
+
+  describe('el mismo proceso en varias zonas', () => {
+    const zoned = () => review({
+      damage: { ...review().damage, hasZones: true },
+      processes: [run(), run({ runId: 'r2', zone: { code: 'Tip-LE' }, photos: [] }), run({ runId: 'r3', zone: { code: null }, photos: [] })],
+    });
+
+    it('cada tarjeta dice su zona', async () => {
+      setup(zoned());
+      expect(await screen.findByRole('article', { name: 'Laminación · Daño principal' })).toHaveTextContent('Daño principal');
+      expect(screen.getByRole('article', { name: 'Laminación · Zona Tip-LE' })).toHaveTextContent('Zona Tip-LE');
+      expect(screen.getByRole('article', { name: 'Laminación · Zona sin nombre' })).toBeInTheDocument();
+    });
+
+    it('sin zonas no dice nada', async () => {
+      setup(review());
+      expect(await screen.findByRole('article', { name: 'Laminación' })).not.toHaveTextContent(/Zona|principal/);
+    });
+
+    it('aprobar, rechazar y corregir actúan sobre la fila de esa tarjeta', async () => {
+      setup(zoned());
+      const card = () => within(screen.getByRole('article', { name: 'Laminación · Zona Tip-LE' }));
+      await screen.findByRole('article', { name: 'Laminación · Zona Tip-LE' });
+      fireEvent.click(card().getByRole('button', { name: 'Aprobar' }));
+      await waitFor(() => expect(mocks.repo.getDamageReview).toHaveBeenCalledTimes(2));
+      fireEvent.click(card().getByRole('button', { name: 'Corregir Nota' }));
+      expect(screen.getAllByLabelText('Nuevo valor de Nota')).toHaveLength(1);
+      fireEvent.change(card().getByLabelText('Nuevo valor de Nota'), { target: { value: 'bien' } });
+      fireEvent.click(card().getByRole('button', { name: 'Guardar' }));
+      await waitFor(() => expect(mocks.repo.getDamageReview).toHaveBeenCalledTimes(3));
+      fireEvent.click(card().getByRole('button', { name: 'Rechazar' }));
+      const dialog = await screen.findByRole('dialog');
+      fireEvent.change(within(dialog).getByLabelText('Motivo del rechazo'), { target: { value: 'Falta foto del lijado' } });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Rechazar' }));
+      await waitFor(() => expect(mocks.repo.reject.mock.calls).toEqual([['r2', 'Falta foto del lijado']]));
+      expect(mocks.repo.approve.mock.calls).toEqual([['r2']]);
+      expect(mocks.repo.correctValue.mock.calls).toEqual([['r2', 'nota', 'bien']]);
+    });
+  });
+
+  it('las fotos del proceso se amplían, con el tipo de foto como texto y número si se repite', async () => {
+    setup(review({ processes: [run({ photos: [
+      { id: 'a', typeName: 'Lijado', url: 'https://x/a' }, { id: 'b', typeName: 'Lijado', url: 'https://x/b' }, { id: 'c', typeName: null, url: 'https://x/c' },
+    ] })] }));
+    const card = await screen.findByRole('article', { name: 'Laminación' });
+    expect(within(card).getAllByRole('img').map((i) => i.getAttribute('alt'))).toEqual(['Lijado', 'Lijado (2)', 'Foto']);
+    fireEvent.click(within(card).getByRole('button', { name: 'Ampliar foto: Lijado (2)' }));
+    expect(within(await screen.findByRole('dialog')).getByRole('img')).toHaveAttribute('src', 'https://x/b');
   });
 
   it('Corregir numérico sin tipo de catálogo: manda el valor original (número) y rechaza texto', async () => {
@@ -327,13 +431,13 @@ describe('DamageReviewDetail', () => {
   it('sin permiso o en solo lectura no hay botones', async () => {
     setup(review(), { canReview: false });
     await screen.findByRole('article', { name: /Laminación/ });
-    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Aprobar|Rechazar|Corregir/ })).not.toBeInTheDocument();
   });
 
   it('modo solo lectura (archivo) no muestra acciones aunque haya permiso', async () => {
     setup(review(), { readOnly: true });
     await screen.findByRole('article', { name: /Laminación/ });
-    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Aprobar|Rechazar|Corregir/ })).not.toBeInTheDocument();
   });
 
   it('error al cargar: mensaje y Reintentar', async () => {

@@ -1,17 +1,18 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ImageOff, Lock } from 'lucide-react';
+import { Lock } from 'lucide-react';
 import { tx } from '@/i18n/tx';
 import { toast } from '@/components/ui/use-toast';
 import BentoCard from '@/components/ui/BentoCard';
 import ApprovalBar from '@/components/ui/ApprovalBar';
 import RejectReasonDialog from '@/components/ui/RejectReasonDialog';
+import ZoomablePhoto from '@/components/photos/ZoomablePhoto';
 import PageState from '@/components/feedback/PageState';
 import Skeleton from '@/components/feedback/Skeleton';
 import { getRepairReviewRepository } from '@/data/repositories/repairReviewRepository';
 import DamageMaterials from './DamageMaterials';
 import DamageTools from './DamageTools';
-import { fmtDate, show } from './reviewFormat';
+import { fmtDate, joinParts, numberRepeats, show } from './reviewFormat';
 import { paramLabel } from './parameterLabels';
 import { parseCorrection } from './parseCorrection';
 import { BTN_INFO, BTN_SECONDARY, INPUT } from '@/lib/classes';
@@ -25,18 +26,21 @@ const STATUS = {
   BORRADOR: () => tx('Borrador'),
 };
 
-const Photos = ({ photos }) =>
-  photos.length === 0 ? (
-    <p className="text-sm text-ink-muted">{tx('Sin fotos')}</p>
-  ) : (
+const Photos = ({ photos }) => {
+  if (photos.length === 0) return <p className="text-sm text-ink-muted">{tx('Sin fotos')}</p>;
+  const labels = numberRepeats(photos.map((p) => p.typeName ?? tx('Foto')));
+  return (
     <ul aria-label={tx('Fotos del proceso')} className="grid grid-cols-3 gap-2 sm:grid-cols-5">
-      {photos.map((p) => (
-        <li key={p.id} className="flex aspect-square items-center justify-center overflow-hidden rounded border border-line-subtle bg-surface-card">
-          {p.url ? <img src={p.url} alt="" loading="lazy" className="h-full w-full object-cover" /> : <ImageOff size={20} aria-hidden="true" className="text-ink-muted" />}
-        </li>
-      ))}
+      {photos.map((p, i) => <li key={p.id} className="min-w-0"><ZoomablePhoto src={p.url} alt={labels[i]} /></li>)}
     </ul>
   );
+};
+
+/** Zona de la tarjeta; solo se dice cuando el daño tiene zonas (el mismo proceso puede repetirse en cada una). */
+const zoneLabel = (run, hasZones) => {
+  if (run.zone) return run.zone.code ? tx('Zona {{zona}}', { zona: run.zone.code }) : tx('Zona sin nombre');
+  return hasZones ? tx('Daño principal') : null;
+};
 
 const ValueRow = ({ run, value: rawValue, canEdit, editing, busy, onEdit, onSave, onCancel }) => {
   const value = { ...rawValue, label: paramLabel(rawValue.key, rawValue.label) };
@@ -45,7 +49,7 @@ const ValueRow = ({ run, value: rawValue, canEdit, editing, busy, onEdit, onSave
   const inputId = `valor-${run.runId}-${value.key}`;
   const submit = (e) => {
     e.preventDefault();
-    const parsed = parseCorrection(text, value.value, value.valueType);
+    const parsed = parseCorrection(text, value.value, value.valueType, value.unit);
     if (parsed.error) {
       setError(parsed.error);
       return;
@@ -68,7 +72,9 @@ const ValueRow = ({ run, value: rawValue, canEdit, editing, busy, onEdit, onSave
       {editing ? (
         <form onSubmit={submit} className="mt-1 flex flex-wrap items-center gap-2">
           <label htmlFor={inputId} className="sr-only">{`${tx('Nuevo valor de')} ${value.label}`}</label>
-          <input id={inputId} value={text} aria-invalid={error ? 'true' : undefined} onChange={(e) => { setText(e.target.value); setError(''); }} className={`${INPUT} h-9 w-40`} />
+          <input id={inputId} value={text} aria-invalid={error ? 'true' : undefined} aria-describedby={value.unit ? `${inputId}-unidad` : undefined}
+            onChange={(e) => { setText(e.target.value); setError(''); }} className={`${INPUT} h-9 w-40`} />
+          {value.unit ? <span id={`${inputId}-unidad`}>{value.unit}</span> : null}
           <button type="submit" disabled={busy} className={`${BTN_INFO} h-9 px-3 text-xs sm:h-9`}>{tx('Guardar')}</button>
           <button type="button" onClick={onCancel} className={`${BTN_SECONDARY} h-9 px-3 text-xs sm:h-9`}>{tx('Cancelar')}</button>
           {error ? <p role="alert" className="w-full text-xs text-error-text">{error}</p> : null}
@@ -78,13 +84,17 @@ const ValueRow = ({ run, value: rawValue, canEdit, editing, busy, onEdit, onSave
   );
 };
 
-const ProcessCard = ({ run, actionable, busy, onApprove, onReject, onCorrect }) => {
+const ProcessCard = ({ run, hasZones, actionable, busy, onApprove, onReject, onCorrect }) => {
   const [editingKey, setEditingKey] = useState(null);
+  const zone = zoneLabel(run, hasZones);
   return (
     <BentoCard flat>
-      <article aria-label={run.processName ?? ''} className="space-y-3">
+      <article aria-label={joinParts(run.processName, zone)} className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="font-bold">{run.processName}</h3>
+          <div className="min-w-0">
+            <h3 className="font-bold">{run.processName}</h3>
+            {zone ? <p className="text-sm font-medium">{zone}</p> : null}
+          </div>
           <span className="inline-flex items-center rounded-full border border-line-subtle px-2 py-0.5 text-xs font-semibold">
             {run.status === 'APROBADO' ? <Lock size={12} aria-hidden="true" className="mr-1" /> : null}
             {(STATUS[run.status] ?? (() => run.status))()}
@@ -169,7 +179,7 @@ const DamageReviewDetail = ({ damageId, canReview = false, readOnly = false, onC
             {d.released ? <p className="text-sm font-semibold text-status-done">{tx('Liberado el {{fecha}}', { fecha: fmtDate(d.releasedAt) })}</p> : null}
           </div>
           {data.processes.map((run) => (
-            <ProcessCard key={run.runId} run={run} busy={busy} actionable={Boolean(enabled) && run.status === 'ENVIADO_A_CALIDAD'}
+            <ProcessCard key={run.runId} run={run} hasZones={d.hasZones} busy={busy} actionable={Boolean(enabled) && run.status === 'ENVIADO_A_CALIDAD'}
               onApprove={(id) => act((r) => r.approve(id), tx('Proceso aprobado'))}
               onReject={(id) => setRejectingRun(id)}
               onCorrect={(id, key, value) => act((r) => r.correctValue(id, key, value), tx('Valor corregido'))} />

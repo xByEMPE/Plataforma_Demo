@@ -144,7 +144,7 @@ const run = (over = {}) => ({
 
 const consumption = (id, over = {}) => ({
   id, material_id: 'm1', quantity: '1', unit: 'kg', lot_serial: 'L-1', comment: 'ok', photo_storage_path: null, photo_captured_at: null,
-  recorded_by: 'c1', recorded_at: '2026-12-30T14:00:00Z', material: { code: 'M1', name: 'Resina' }, process: { name: 'Evaluación', sort_order: 1 }, zone: null, ...over,
+  recorded_by: 'c1', recorded_at: '2026-12-30T14:00:00Z', process_id: 1, material: { code: 'M1', name: 'Resina' }, process: { name: 'Evaluación', sort_order: 1 }, zone: null, ...over,
 });
 
 const setupDetail = (runs, extra = {}) => {
@@ -254,11 +254,32 @@ describe('getDamageReview', () => {
 
   it('un consumo sin proceso, sin material en el catálogo o con foto que no se puede firmar no rompe', async () => {
     setupDetail([run()], {
-      repair_material_consumptions: ok([consumption('k1', { material: null, process: null, recorded_by: 'otro', photo_storage_path: 'field-photos/x.jpg' })]),
+      repair_material_consumptions: ok([consumption('k1', { material: null, process_id: null, process: null, recorded_by: 'otro', photo_storage_path: 'field-photos/x.jpg' })]),
     });
     state.signed.mockResolvedValue({ data: null, error: { message: '400' } });
     const d = await repo.getDamageReview('d1');
     expect(d.materials[0]).toMatchObject({ code: null, name: null, process: null, technician: null, photo: { url: null } });
+  });
+
+  it('distingue el consumo general (sin proceso) del que tiene un proceso que falta en el catálogo', async () => {
+    setupDetail([run()], { repair_material_consumptions: ok([consumption('k1', { process_id: null, process: null }), consumption('k2', { process_id: 99, process: null })]) });
+    const { materials } = await repo.getDamageReview('d1');
+    expect(materials.map((m) => m.process)).toEqual([null, { number: null, name: null }]);
+  });
+
+  it('pide exactamente las columnas que usa de materiales, fotos y herramientas', async () => {
+    setupDetail([run()], { repair_damage_tools: ok([{ tool_id: 1, is_used: true }]) });
+    await repo.getDamageReview('d1');
+    const selectOf = (table) => callsOf(table)[0].ops.find((o) => o[0] === 'select')[1].replace(/\s+/g, ' ');
+    expect(selectOf('repair_material_consumptions')).toBe(
+      'id, material_id, quantity, unit, lot_serial, comment, photo_storage_path, photo_captured_at, recorded_by, recorded_at, process_id, '
+      + 'material:materials(code, name), process:repair_processes(name, sort_order), zone:repair_damage_zones(location:repair_locations(code))');
+    expect(selectOf('photos')).toBe('id, process_id, zone_id, photo_type_id, storage_path, captured_at, type:repair_photo_types(name, sort_order)');
+    expect(selectOf('repair_damage_zones')).toBe('id, is_active, location:repair_locations(code)');
+    expect(selectOf('repair_damage_tool_kits')).toBe('kit_code, includes_optional, confirmed_by, confirmed_at');
+    expect(selectOf('repair_damage_tools')).toBe('tool_id, is_used');
+    expect(selectOf('tools')).toBe('id, category, name, brand_model, serial_number, sort_order, is_active');
+    expect(selectOf('process_runs')).toContain('zone_id');
   });
 
   it('total solo de los materiales con dos o más consumos en la misma unidad', async () => {
@@ -290,6 +311,59 @@ describe('getDamageReview', () => {
     ]);
   });
 
+  it.each([
+    ['EXTRACCION_MAXIMA_CW', 'extraccion_max_cw'], ['EXTRACCION_MINIMA_SW', 'extraccion_min_sw'], ['TEMPERATURA_CURADO', 'temp_curado'],
+    ['INICIO_TEMPERATURA_CURADO', 'temp_inicio_curado'], ['TEMPERATURA_MEDIA_CURADO', 'temp_media_curado'], ['TEMPERATURA_FIN_CURADO', 'temp_fin_curado'],
+  ])('la unidad de %s es la de %s, sin cambiar etiqueta ni tipo', async (key, code) => {
+    setupDetail([run({ params: { [key]: '7' } })]);
+    state.responses.repair_parameters = (call) => ok([{ parameter_code: code, unit: 'u', description: 'Nota técnica', value_type: 'numeric' }]
+      .filter((p) => call.ops.find((o) => o[0] === 'in')[2].includes(p.parameter_code)));
+    const d = await repo.getDamageReview('d1');
+    expect(d.processes[0].values).toEqual([{ key, label: key, unit: 'u', valueType: null, value: '7', correction: null }]);
+  });
+
+  describe('el mismo proceso en varias zonas', () => {
+    const zones = ok([{ id: 'zB', is_active: true, location: { code: 'Tip-LE' } }, { id: 'zA', is_active: true, location: { code: 'Mid-TE' } }]);
+    const photo = (id, processId, zoneId, over = {}) => ({
+      id, process_id: processId, zone_id: zoneId, photo_type_id: 2, storage_path: `field-photos/${id}.jpg`, captured_at: '2026-12-21T10:00:00Z', type: { name: 'Lijado', sort_order: 2 }, ...over,
+    });
+
+    it('cada fila lleva su zona y solo las fotos de su proceso y su zona; primero el daño principal', async () => {
+      setupDetail([run({ id: 'rB', zone_id: 'zB' }), run({ id: 'rA', zone_id: 'zA' }), run({ id: 'r0', zone_id: null }), run({ id: 'r2', process_id: 2, zone_id: 'zB' })], {
+        repair_damage_zones: zones,
+        photos: ok([photo('f0', 1, null), photo('fB', 1, 'zB'), photo('f2', 2, 'zB')]),
+      });
+      const d = await repo.getDamageReview('d1');
+      expect(d.damage.hasZones).toBe(true);
+      expect(d.processes.map((p) => [p.runId, p.zone, p.photos.map((f) => f.id)])).toEqual([
+        ['r0', null, ['f0']], ['rA', { code: 'Mid-TE' }, []], ['rB', { code: 'Tip-LE' }, ['fB']], ['r2', { code: 'Tip-LE' }, ['f2']],
+      ]);
+      expect(callsOf('repair_damage_zones')[0].ops).toContainEqual(['eq', 'damage_id', 'd1']);
+    });
+
+    it('sin zonas, o solo con zonas quitadas que no se usaron, no hay que distinguir', async () => {
+      setupDetail([run()]);
+      expect((await repo.getDamageReview('d1')).damage.hasZones).toBe(false);
+      setupDetail([run()], { repair_damage_zones: ok([{ id: 'zA', is_active: false, location: { code: 'Mid-TE' } }]) });
+      expect((await repo.getDamageReview('d1')).damage.hasZones).toBe(false);
+    });
+
+    it('un proceso en una zona quitada conserva su zona', async () => {
+      setupDetail([run({ zone_id: 'zA' })], { repair_damage_zones: ok([{ id: 'zA', is_active: false, location: { code: 'Mid-TE' } }]) });
+      const d = await repo.getDamageReview('d1');
+      expect(d.damage.hasZones).toBe(true);
+      expect(d.processes[0].zone).toEqual({ code: 'Mid-TE' });
+    });
+
+    it('las fotos van por tipo y luego por hora, con el nombre del tipo', async () => {
+      setupDetail([run()], { photos: ok([
+        photo('f3', 1, null, { photo_type_id: 9, type: { name: 'Final', sort_order: 9 } }), photo('f2', 1, null, { captured_at: '2026-12-21T11:00:00Z' }), photo('f1', 1, null), photo('f4', 1, null, { type: null }),
+      ]) });
+      const d = await repo.getDamageReview('d1');
+      expect(d.processes[0].photos.map((p) => [p.id, p.typeName])).toEqual([['f1', 'Lijado'], ['f2', 'Lijado'], ['f3', 'Final'], ['f4', null]]);
+    });
+  });
+
   it('firma las fotos 1 hora, o deja url null si falla', async () => {
     setupDetail([run()], {
       photos: ok([
@@ -302,8 +376,8 @@ describe('getDamageReview', () => {
       : { data: { signedUrl: 'https://x/1' }, error: null }));
     const d = await repo.getDamageReview('d1');
     expect(d.processes[0].photos).toEqual([
-      { id: 'p1', photoTypeId: 4, url: 'https://x/1' },
-      { id: 'p2', photoTypeId: 5, url: null },
+      { id: 'p1', typeName: null, url: 'https://x/1' },
+      { id: 'p2', typeName: null, url: null },
     ]);
     expect(state.signed).toHaveBeenCalledWith('field-photos', 'a/1.jpg', 3600);
   });

@@ -82,6 +82,18 @@ const correctionsByKey = (rows, names) => {
 const sameJson = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const currentCorrection = (c, value) => (c && sameJson(c.newValue, value) ? { oldValue: c.oldValue, by: c.by, at: c.at } : null);
 
+// Claves de la app (RepairCatalog.kt) cuyo nombre en `repair_parameters` es otro. Las demás coinciden en minúsculas
+// (PROFUNDIDAD → profundidad). Solo sirven para la unidad que se muestra: el tipo decide cómo se guarda una corrección y no cambia.
+const UNIT_CODE = {
+  EXTRACCION_MAXIMA_CW: 'extraccion_max_cw',
+  EXTRACCION_MINIMA_SW: 'extraccion_min_sw',
+  TEMPERATURA_CURADO: 'temp_curado',
+  INICIO_TEMPERATURA_CURADO: 'temp_inicio_curado',
+  TEMPERATURA_MEDIA_CURADO: 'temp_media_curado',
+  TEMPERATURA_FIN_CURADO: 'temp_fin_curado',
+};
+const unitCode = (key) => UNIT_CODE[key] ?? key.toLowerCase();
+
 // Orden del catálogo (repair_processes.sort_order) y, a igualdad o sin dato, por id del proceso.
 const byCatalogOrder = (a, b) => {
   const sa = a.process?.sort_order ?? Number.MAX_SAFE_INTEGER;
@@ -105,7 +117,7 @@ const sumMaterials = (rows) => {
   return [...acc.values()].filter((t) => t.count > 1).map(({ count, ...total }) => total);
 };
 
-const MATERIAL_SELECT = `id, material_id, quantity, unit, lot_serial, comment, photo_storage_path, photo_captured_at, recorded_by, recorded_at,
+const MATERIAL_SELECT = `id, material_id, quantity, unit, lot_serial, comment, photo_storage_path, photo_captured_at, recorded_by, recorded_at, process_id,
   material:materials(code, name),
   process:repair_processes(name, sort_order),
   zone:repair_damage_zones(location:repair_locations(code))`;
@@ -124,7 +136,8 @@ const toMaterials = (rows, collabs) => {
         unit: r.unit,
         lot: blankToNull(r.lot_serial),
         comment: blankToNull(r.comment),
-        process: r.process ? { number: r.process.sort_order, name: r.process.name } : null, // el mismo número que muestra la app
+        // Nulo = consumo general del daño. El número es el que muestra la app; sin datos si el proceso falta en el catálogo
+        process: r.process_id == null ? null : { number: r.process?.sort_order ?? null, name: r.process?.name ?? null },
         zone: r.zone?.location?.code ?? null,
         technician: collabs.get(r.recorded_by)?.full_name ?? null,
         at: r.recorded_at,
@@ -259,18 +272,26 @@ const getDamageReview = async (damageId) => {
   const allRuns = unwrap(
     await supabase
       .from('process_runs')
-      .select('id, process_id, collaborator_id, status, params, submitted_at, attempt, quality_comment, quality_reviewed_at, process:repair_processes(name, sort_order)')
+      .select('id, process_id, zone_id, collaborator_id, status, params, submitted_at, attempt, quality_comment, quality_reviewed_at, process:repair_processes(name, sort_order)')
       .eq('damage_id', damageId),
   ) ?? [];
-  const runs = allRuns.filter((r) => r.status !== 'NO_REALIZADO').sort(byCatalogOrder);
+  const zoneRows = unwrap(
+    await supabase.from('repair_damage_zones').select('id, is_active, location:repair_locations(code)').eq('damage_id', damageId),
+  ) ?? [];
+  const zoneMap = byId(zoneRows, 'id');
+  const zoneOf = (r) => (r.zone_id ? { code: zoneMap.get(r.zone_id)?.location?.code ?? null } : null); // nula = daño principal
+  // El mismo proceso puede estar en varias zonas: primero el daño principal y luego por zona
+  const zoneOrder = (r) => (r.zone_id ? `1${zoneOf(r).code ?? ''}` : '0');
+  const runs = allRuns
+    .filter((r) => r.status !== 'NO_REALIZADO')
+    .sort((a, b) => byCatalogOrder(a, b) || zoneOrder(a).localeCompare(zoneOrder(b)));
   const runIds = runs.map((r) => r.id);
   const keys = uniq(runs.flatMap((r) => Object.keys(r.params ?? {})));
 
   const [parameters, corrections, photos, materialRows, signoffs, tools] = await Promise.all([
-    // La app manda sus claves en mayúsculas (PROFUNDIDAD) y el catálogo las guarda en minúsculas
-    fetchIn('repair_parameters', 'parameter_code, unit, description, value_type', 'parameter_code', uniq([...keys, ...keys.map((k) => k.toLowerCase())])),
+    fetchIn('repair_parameters', 'parameter_code, unit, description, value_type', 'parameter_code', uniq([...keys, ...keys.map(unitCode)])),
     fetchIn('process_run_corrections', 'run_id, param_key, old_value, new_value, corrected_by, corrected_at', 'run_id', runIds),
-    supabase.from('photos').select('id, process_id, photo_type_id, storage_path').eq('damage_id', damageId).eq('is_active', true).then(unwrap),
+    supabase.from('photos').select('id, process_id, zone_id, photo_type_id, storage_path, captured_at, type:repair_photo_types(name, sort_order)').eq('damage_id', damageId).eq('is_active', true).then(unwrap),
     supabase.from('repair_material_consumptions').select(MATERIAL_SELECT).eq('damage_id', damageId).eq('voided', false).then(unwrap),
     supabase.from('repair_damage_signoffs').select('signed_at').eq('damage_id', damageId).eq('signer_role', 'calidad').then(unwrap),
     getDamageTools(damageId),
@@ -283,16 +304,19 @@ const getDamageReview = async (damageId) => {
   const paramMap = byId(parameters, 'parameter_code');
   const correctionMap = correctionsByKey(corrections, staff);
 
+  const typeOrder = (p) => p.type?.sort_order ?? Number.MAX_SAFE_INTEGER;
+  const sortedPhotos = [...(photos ?? [])].sort((a, b) => typeOrder(a) - typeOrder(b) || String(a.captured_at).localeCompare(String(b.captured_at)));
   const urls = new Map();
   const [materials] = await Promise.all([
     toMaterials(materialRows ?? [], collabs),
-    ...(photos ?? []).map(async (p) => urls.set(p.id, await signUrl(p.storage_path))),
+    ...sortedPhotos.map(async (p) => urls.set(p.id, await signUrl(p.storage_path))),
   ]);
 
   const processes = runs.map((r) => ({
     runId: r.id,
     processId: r.process_id,
     processName: r.process?.name ?? null,
+    zone: zoneOf(r),
     status: r.status,
     attempt: r.attempt,
     submittedAt: r.submitted_at ?? null,
@@ -302,22 +326,24 @@ const getDamageReview = async (damageId) => {
     values: Object.entries(r.params ?? {}).map(([key, value]) => ({
       key,
       label: paramMap.get(key)?.description || key,
-      // Solo la unidad se busca también en minúsculas: el tipo decide cómo se guarda una corrección y no debe cambiar
-      unit: paramMap.get(key)?.unit ?? paramMap.get(key.toLowerCase())?.unit ?? null,
+      unit: paramMap.get(key)?.unit ?? paramMap.get(unitCode(key))?.unit ?? null,
       valueType: paramMap.get(key)?.value_type ?? null, // numeric | integer | text (repair_parameters); null si no está en el catálogo
       value,
       correction: currentCorrection(correctionMap.get(`${r.id}:${key}`), value),
     })),
-    photos: (photos ?? [])
-      .filter((p) => p.process_id === r.process_id)
-      .map((p) => ({ id: p.id, photoTypeId: p.photo_type_id, url: urls.get(p.id) ?? null })),
+    photos: sortedPhotos
+      .filter((p) => p.process_id === r.process_id && (p.zone_id ?? null) === (r.zone_id ?? null))
+      .map((p) => ({ id: p.id, typeName: p.type?.name ?? null, url: urls.get(p.id) ?? null })),
   }));
 
   const signedAt = signoffs?.[0]?.signed_at ?? null;
   const released = isReleased(damage, Boolean(signedAt));
   const releasedAt = released ? signedAt : null;
   return {
-    damage: { id: damage.id, ...damageHeader(damage), timeZone: damage.project?.time_zone ?? null, status: damage.status, released, releasedAt },
+    damage: {
+      id: damage.id, ...damageHeader(damage), timeZone: damage.project?.time_zone ?? null, status: damage.status, released, releasedAt,
+      hasZones: zoneRows.some((z) => z.is_active) || allRuns.some((r) => r.zone_id),
+    },
     processes,
     materials,
     materialTotals: sumMaterials(materialRows ?? []),

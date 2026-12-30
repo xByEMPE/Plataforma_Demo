@@ -1967,5 +1967,8 @@
   "Sin herramientas registradas": "No tools recorded",
   "Sin kit confirmado": "No confirmed kit",
   "Total por material": "Total per material",
-  "Zona {{zona}}": "Zone {{zona}}"
+  "Zona {{zona}}": "Zone {{zona}}",
+  "Daño principal": "Main damage",
+  "Zona sin nombre": "Unnamed zone",
+  "Escribe el valor en {{unidad}}, sin otra unidad.": "Enter the value in {{unidad}}, with no other unit."
 }
