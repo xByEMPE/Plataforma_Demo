@@ -49,6 +49,17 @@ describe('DailyReportList', () => {
     expect(links[0]).toHaveTextContent('9.6 h');
   });
 
+  it('el conteo de técnicos va en singular con 1 y en plural con 0 o más de 1', () => {
+    const { unmount } = renderList([row({ technicianCount: 1 })]);
+    expect(screen.getByRole('link')).toHaveTextContent(/1 técnico(?!s)/);
+    unmount();
+    const { unmount: u2 } = renderList([row({ technicianCount: 0 })]);
+    expect(screen.getByRole('link')).toHaveTextContent('0 técnicos');
+    u2();
+    renderList([row({ technicianCount: 2 })]);
+    expect(screen.getByRole('link')).toHaveTextContent('2 técnicos');
+  });
+
   it('sin totales muestra «—» y sin tabla', () => {
     renderList([row({ totalMinutes: null })]);
     expect(screen.getByRole('link')).toHaveTextContent('—');

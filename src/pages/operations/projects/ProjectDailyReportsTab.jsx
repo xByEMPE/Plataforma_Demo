@@ -25,7 +25,7 @@ const minusDays = (date, n) => {
 
 const backHref = (project) => `/operaciones/proyectos/${project.id}/diarios`;
 
-/** Aviso «Faltan n reportes: lun 28, mar 29» a partir de los pendientes del proyecto; nada si no falta ninguno. */
+/** Aviso «n reportes pendientes: lun 28, mar 29» a partir de los pendientes del proyecto; nada si no falta ninguno. */
 const PendingNotice = ({ project }) => {
   const [info, setInfo] = useState(null);
   useEffect(() => {
@@ -49,7 +49,7 @@ const PendingNotice = ({ project }) => {
   if (!info) return null;
   return (
     <p role="status" className="rounded-lg border border-line-medium px-4 py-3 text-sm font-medium text-ink">
-      {info.n === 1 ? tx('Falta 1 reporte: {{dias}}', { dias: info.dias }) : tx('Faltan {{n}} reportes: {{dias}}', info)}
+      {info.n === 1 ? tx('1 reporte pendiente: {{dias}}', { dias: info.dias }) : tx('{{n}} reportes pendientes: {{dias}}', info)}
     </p>
   );
 };

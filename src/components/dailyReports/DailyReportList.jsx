@@ -46,7 +46,7 @@ const DailyReportList = ({ rows, showProject = false, hrefFor }) => {
                     <StatusTag status={r.status} />
                   </span>
                   <span className="flex flex-wrap gap-x-3 text-sm text-ink-muted">
-                    <span>{tx('{{n}} técnicos', { n: r.technicianCount })}</span>
+                    <span>{r.technicianCount === 1 ? tx('1 técnico') : tx('{{n}} técnicos', { n: r.technicianCount })}</span>
                     <span className="tabular-nums">{hours(r.totalMinutes)}</span>
                   </span>
                 </Link>
