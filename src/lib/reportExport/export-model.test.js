@@ -192,6 +192,65 @@ describe('buildDailyExport · inglés', () => {
   });
 });
 
+describe('buildDailyExport · clasificación de horas como la base (hour_component)', () => {
+  const closed = (segments) => ({ ...sampleReport(), crew: [crew3[0]], technicianCount: 1, segments, photos: [] });
+  const model = buildDailyExport({
+    report: closed([
+      seg(1, 'TRASLADO', '08:00:00', '08:10:00', { bucket: 'HORAS_EXTRAS' }), // 600 s: traslado en extra -> extra
+      seg(2, 'COMIDA', '08:10:00', '08:30:00'), // 1200 s: en ningún lado
+      seg(3, 'TRABAJO', '08:30:00', '08:38:20', { bucket: 'NO_COMPUTABLE', activity: 'X', turbine: '1' }), // 500 s: en ningún lado
+      seg(4, 'STANDBY', '08:38:20', '08:43:20', { bucket: 'STANDBY_FUERA_JORNADA', standbyReason: 'CLIMA' }), // 300 s
+      seg(5, 'STANDBY', '08:43:20', '08:46:40', { bucket: 'ORDINARIA', standbyReason: 'CLIENTE' }), // 200 s
+      seg(6, 'TRASLADO', '08:46:40', '08:56:40', { bucket: 'ORDINARIA' }), // 600 s traslado
+    ]),
+    sheet,
+  });
+
+  it('traslado en extra cuenta como extra; comida y no computable no cuentan', () => {
+    expect(model.totals).toEqual({ travelSec: 600, workSec: 0, overtimeSec: 600 });
+    expect(model.chronology[0]).toMatchObject({ travelSec: null, overtimeSec: 600 });
+    expect(model.chronology[1]).toMatchObject({ travelSec: null, workSec: null, overtimeSec: null });
+    expect(model.chronology[2]).toMatchObject({ workSec: 0, overtimeSec: 0 });
+    expect(model.chronology.at(-1)).toMatchObject({ travelSec: 600, overtimeSec: null });
+  });
+
+  it('el standby fuera de jornada con motivo CLIMA cae en la columna de clima', () => {
+    expect(model.standbySec).toEqual({ clientSec: 200, weatherSec: 300, otherSec: 0 });
+  });
+});
+
+describe('buildDailyExport · reporte abierto con tramos', () => {
+  const report = { ...sampleReport(), status: 'OPEN', totals: null };
+  const model = buildDailyExport({ report, sheet });
+
+  it('muestra la cronología pero deja las horas nulas («—») y marca las banderas', () => {
+    expect(model.chronology.length).toBe(5);
+    expect(model.chronology[0].start).toBe('08:18:39');
+    expect(model.totals).toEqual({ travelSec: null, workSec: null, overtimeSec: null });
+    expect(model.grandTotals.workSec).toBeNull();
+    expect(model.concepts.workSec).toBeNull();
+    model.members.forEach((m) => expect(m).toMatchObject({ travelSec: null, workSec: null, overtimeSec: null, totalSec: null }));
+    expect(model.flags).toEqual({ open: true, noTotals: true });
+    noNaN(model);
+  });
+
+  it('un reporte cerrado pero sin totales tampoco muestra horas', () => {
+    const m = buildDailyExport({ report: { ...sampleReport(), totals: null }, sheet });
+    expect(m.grandTotals.workSec).toBeNull();
+    expect(m.flags).toEqual({ open: false, noTotals: true });
+  });
+});
+
+describe('buildDailyExport · avance incompleto', () => {
+  it('con datos faltantes imprime 0 y nunca NaN%', () => {
+    const value = (progress) => Object.fromEntries(buildDailyExport({ report: sampleReport(), sheet: { ...sheet, progress } }).sheetRows)['% de avance'];
+    expect(value({ done: 3 })).toBe('0.00% (3 finalizados de 0 asignados; 0 trabajados)');
+    expect(value({ done: 0, total: 0, worked: 0 })).toBe('0.00% (0 finalizados de 0 asignados; 0 trabajados)');
+    expect(value({})).not.toMatch(/NaN|undefined/);
+    expect(value({ done: 1, total: 4, worked: undefined })).toBe('25.00% (1 finalizados de 4 asignados; 0 trabajados)');
+  });
+});
+
 // ---------- semanal ----------
 const dayReport = ({ date, teamId, teamName, crew, segments }) => ({
   ...sampleReport(), id: `r-${teamId}-${date}`, date, teamId, teamName, totals: { travel: 0, work: 0, overtime: 0 },
@@ -287,5 +346,55 @@ describe('buildWeeklyExport', () => {
     expect(m.teams).toHaveLength(3);
     noNaN(model);
     noNaN(m);
+  });
+  it('redondeo: cada celda es minutos del equipo redondeados × integrantes y los integrantes suman el total del equipo', () => {
+    const one = buildDailyExport({ report: sampleReport(), sheet }); // 33082 s = 551.4 min; 3 técnicos
+    const m = buildWeeklyExport({ week, dailies: [one], sheet });
+    const [team] = m.teams;
+    expect(team.rows[0]).toMatchObject({ workMin: 1653, travelMin: 132, overtimeMin: 165 });
+    team.members.forEach((p) => expect(p).toMatchObject({ workMin: 551, travelMin: 44, overtimeMin: 55, totalMin: 650 }));
+    expect(team.members.reduce((s, p) => s + p.totalMin, 0)).toBe(team.totals.totalMin);
+    expect(team.totals).toMatchObject({ workMin: 1653, totalMin: 1950 });
+  });
+
+  it('dos personas con el mismo nombre pero distinto id no se mezclan', () => {
+    const twinA = { ...person('h1', 'Juan Pérez', true) };
+    const twinB = { ...person('h2', 'Juan Pérez') };
+    const reports2 = [
+      dayReport({ date: '2026-12-07', teamId: 'H', teamName: 'Equipo H', crew: [twinA] }),
+      dayReport({ date: '2026-12-08', teamId: 'H', teamName: 'Equipo H', crew: [twinB] }),
+    ];
+    const m = buildWeeklyExport({ week, dailies: reports2.map((report) => buildDailyExport({ report, sheet })), sheet });
+    expect(m.teams[0].members).toHaveLength(2);
+    expect(m.teams[0].members.map((p) => p.days.length)).toEqual([1, 1]);
+  });
+
+  it('un día abierto (con tramos) muestra «—» en sus horas, suma 0 y cuenta en pendingDays', () => {
+    const openDay = { ...dayReport({ date: '2026-12-11', teamId: 'A', teamName: 'Equipo A', crew: [X, Z] }), status: 'OPEN', totals: null };
+    const ds = [
+      buildDailyExport({ report: dayReport({ date: '2026-12-10', teamId: 'A', teamName: 'Equipo A', crew: [X, Z] }), sheet }),
+      buildDailyExport({ report: openDay, sheet }),
+    ];
+    const m = buildWeeklyExport({ week, dailies: ds, sheet });
+    const [team] = m.teams;
+    expect(team.pendingDays).toBe(1);
+    expect(team.rows[1]).toMatchObject({ date: '11/12/2026', travelMin: null, workMin: null, overtimeMin: null, standbyClientMin: null });
+    expect(hhmm(team.rows[1].workMin)).toBe('—');
+    expect(team.totals.workMin).toBe(480);
+    expect(team.members[0].days).toHaveLength(2);
+    expect(team.members[0].workMin).toBe(240);
+    noNaN(m);
+  });
+
+  it('en inglés los encabezados y rótulos pasan por el traductor', async () => {
+    await act(async () => { await i18n.changeLanguage('en'); });
+    try {
+      const en = buildWeeklyExport({ week, dailies: reports.map((report) => buildDailyExport({ report, sheet })), sheet });
+      expect(en.sheetRows.map(([label]) => label)).toEqual(['Project', 'Client', 'Supervisor', 'Wind farm', 'Service', 'Team leader']);
+      expect(en.fileBase.startsWith('Weekly report PE-0004-26')).toBe(true);
+      expect(en.dailies[0].sheetRows[0][0]).toBe('Project name');
+    } finally {
+      await act(async () => { await i18n.changeLanguage('es'); });
+    }
   });
 });
