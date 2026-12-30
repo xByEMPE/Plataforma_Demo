@@ -224,7 +224,12 @@ se omite la fila).
    y evidencias.»
 4. **Concentrado:** tabla Fecha · WTGs · Técnicos · Traslados · Trabajo efectivo · Tiempo extra · Standby por cliente ·
    Standby por clima, una fila por día con reporte, y «Totales semanales».
-5. **Detalle de cada jornada:** a continuación, el reporte diario completo de cada día (secciones 2 y 5–7 del diario).
+5. **Detalle de cada jornada:** a continuación, el reporte diario de cada día (secciones 2, 5 y 7 del diario).
+   **Sin fotos** (decidido por el usuario el 30-dic: las fotos van solo en el PDF del diario; el semanal y el Excel no
+   las llevan).
+
+**Idioma (decidido por el usuario el 30-dic):** el PDF y el Excel se generan en español o en inglés según el idioma
+activo en la plataforma; los textos de arriba son la versión en español.
 
 Decisiones mías sobre lo que el ejemplo no resuelve:
 

@@ -36,8 +36,13 @@ esta máquina no tiene `pdftoppm`; la sección de la spec es su transcripción.
 - Dependencias: se puede agregar **una** librería de Excel y, si es compatible con `jspdf` 4, `jspdf-autotable`. Tras
   instalar, `npm audit --audit-level=high` sin hallazgos nuevos; si la librería elegida los trae, elegir otra. No usar el
   paquete `xlsx` del registro de npm (versión sin mantenimiento con vulnerabilidades conocidas).
-- Todo texto de **pantalla** pasa por `tx()`; los textos **dentro** del PDF y del Excel van en español fijo (son
-  documentos operativos con formato propio) y viven en un solo archivo de constantes.
+- **Idioma (decidido por el usuario, 30-dic): el PDF y el Excel salen en español o en inglés según el idioma activo.**
+  Todo texto, de pantalla y de documento, pasa por `tx()` en el momento de generar; los textos de documento viven como
+  literales en español en `exportTexts.js`, con su traducción en `src/i18n/literals.en.json` y registrados en
+  `FROM_CONSTANTS` de `src/i18n/frontend-por-rol-i18n.test.js`. Fechas y nombres de día/mes con el locale activo
+  (`dateLocale()`). Las funciones puras reciben un traductor `t` (por omisión `tx`) para poder probarse en ambos idiomas.
+- **Fotos (decidido por el usuario, 30-dic): solo en el PDF del reporte diario.** El PDF semanal incluye el detalle de
+  cada jornada **sin** la sección de evidencias fotográficas, y el Excel no lleva fotos.
 - Hook del repo: no usar `cat`, `grep -r` ni `find` en la terminal. Archivos con las herramientas de escritura, no con
   heredocs.
 - Verificación final de cada tarea: `npm run lint && npm run test -- --run && npm run build` (2900 pruebas antes de este
@@ -47,8 +52,9 @@ esta máquina no tiene `pdftoppm`; la sección de la spec es su transcripción.
 
 1. **Reporte abierto o sin totales:** el PDF/Excel se genera igual, con «—» en horas y la marca «Reporte abierto» /
    «Sin totales»; nunca `NaN` ni `undefined` impresos. (Tareas 1 y 3.)
-2. **Fotos que no se pueden descargar** (URL firmada vencida, CORS, archivo inexistente): el PDF se genera sin esa foto
-   y deja el pie «Foto no disponible»; no falla toda la descarga. (Tareas 2 y 4.)
+2. **Fotos que no se pueden descargar** (URL firmada vencida, CORS, archivo inexistente): el PDF **diario** se genera
+   sin esa foto y deja el pie «Foto no disponible»; no falla toda la descarga. El semanal ni siquiera las pide.
+   (Tareas 2 y 4.)
 3. **Semana con varios equipos y con relevo de integrante:** una hoja/concentrado por equipo, total del proyecto, y cada
    técnico con sus días; la suma de los integrantes de un equipo es igual al total del equipo. (Tareas 1 y 3.)
 4. **Nombres con caracteres problemáticos** en proyecto o equipo (`/`, `:`, comillas, más de 31 caracteres para el nombre
@@ -209,7 +215,8 @@ esta máquina no tiene `pdftoppm`; la sección de la spec es su transcripción.
 
 **Interfaces:**
 - Produces:
-  - `renderDaily(doc, model: DailyExport, assets)` — pinta un diario a partir de la posición actual del documento, en el
+  - `renderDaily(doc, model: DailyExport, assets, { photos = true } = {})` — con `photos: false` omite la sección de
+    evidencias fotográficas (así lo usa el semanal). Pinta un diario a partir de la posición actual del documento, en el
     orden de la spec: encabezado («BITÁCORA OPERATIVA | {fecha}», «Reporte diario», proyecto; logo y «Operación en
     parque eólico»); «JORNADA POR CONCEPTO» y «DATOS DE OPERACIÓN»; leyenda de confidencialidad; ficha del proyecto;
     «CRONOLOGÍA Y TRAZABILIDAD» con su pie (# técnicos, nombres, Total, Total Gral.); «EVIDENCIAS FOTOGRÁFICAS»
@@ -219,14 +226,16 @@ esta máquina no tiene `pdftoppm`; la sección de la spec es su transcripción.
     OPERATIVO», «Reporte semanal · {rango}», «Consolidado semanal y detalle de jornadas»), ficha, leyenda de
     horas‑persona, y por equipo su concentrado y «Totales semanales» (con 2+ equipos, antes el total del proyecto);
     «Horas por técnico»; marca «Sin firma del cliente» o el bloque de firma; después, una página nueva por cada diario
-    con `renderDaily`.
-  - `loadAssets(model)` → `{ logo, photos: Map<url, dataUrl|null>, signature }`: descarga logo
+    con `renderDaily(…, { photos: false })` (el semanal no lleva fotos).
+  - `loadAssets(model, { photos = true } = {})` → `{ logo, photos: Map<url, dataUrl|null>, signature }` (el semanal lo
+    llama con `photos: false` y no descarga ninguna): descarga logo
     (`/icons/vindReport.png`; si no sirve como logo, el que use el encabezado de la app), fotos y firma como data‑URL; una
     que falle queda en `null` (Review Focus 2). Las fotos se reducen a un lado máximo de 600 px antes de insertarse.
   - `savePdf(doc, fileName)`.
 - [ ] **Step 1: Pruebas que fallan** (jsPDF corre en Vitest; crear el documento con `compress: false` en pruebas y
   buscar texto en `doc.output()`): el diario contiene «Reporte diario», «CRONOLOGÍA Y TRAZABILIDAD», «27:34:06» y los
-  tres nombres de técnicos; con `photos` cuya data‑URL es `null` contiene «Foto no disponible» y no lanza; reporte
+  tres nombres de técnicos; con el idioma en inglés contiene «Daily report» y no «Reporte diario»; el semanal no
+  contiene «EVIDENCIAS FOTOGRÁFICAS» aunque sus diarios tengan fotos; con `photos` cuya data‑URL es `null` contiene «Foto no disponible» y no lanza; reporte
   abierto contiene «Reporte abierto» y ningún «NaN»; el semanal contiene «Reporte semanal · 07/12/2026», «Totales
   semanales», «Sin firma del cliente» cuando `signed` es nulo, y tiene `1 + (páginas de los diarios)` páginas o más; con
   40 tramos la cronología salta de página sin encimar el pie (el número de páginas aumenta).
