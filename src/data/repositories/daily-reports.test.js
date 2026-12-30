@@ -171,10 +171,18 @@ describe('getReport', () => {
     expect(await repo.getReport(RID)).toBeNull();
   });
 
+  it('devuelve la zona horaria del proyecto, o la de México si falta', async () => {
+    fill();
+    state.responses.daily_reports = { data: dbReport({ project: { code: 'A', name: 'B', time_zone: 'America/Hermosillo' } }), error: null };
+    expect((await repo.getReport(RID)).report.timeZone).toBe('America/Hermosillo');
+    state.responses.daily_reports = { data: dbReport({ project: { code: 'A', name: 'B', time_zone: null } }), error: null };
+    expect((await repo.getReport(RID)).report.timeZone).toBe('America/Mexico_City');
+  });
+
   it('arma reporte, totales, equipo (líder primero), hitos y fotos firmadas', async () => {
     fill();
     const out = await repo.getReport(RID);
-    expect(out.report).toMatchObject({ id: RID, teamName: 'Equipo 1', closedOffline: false, openedAt: '2026-12-29T14:00:00Z', closedAt: '2026-12-29T23:00:00Z', totalMinutes: 360 });
+    expect(out.report).toMatchObject({ id: RID, teamName: 'Equipo 1', timeZone: 'America/Mexico_City', closedOffline: false, openedAt: '2026-12-29T14:00:00Z', closedAt: '2026-12-29T23:00:00Z', totalMinutes: 360 });
     expect(out.totals).toEqual({ travel: 30, work: 300, standby: 20, overtime: 10, total: 360 });
     expect(out.crew).toEqual([
       { name: 'Ana', position: 'Líder', dayRole: 'PRINCIPAL', isLeader: true },

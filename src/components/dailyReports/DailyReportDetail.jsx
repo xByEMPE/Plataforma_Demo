@@ -4,11 +4,8 @@ import { useTranslation } from 'react-i18next';
 import { tx } from '@/i18n/tx';
 import { FOCUS_RING } from '@/lib/classes';
 import { cn } from '@/lib/utils';
-import { dayHeading, hours, MILESTONE_LABEL, ROLE_LABEL, STANDBY_LABEL } from './dailyReportLabels';
+import { dayHeading, hours, timeIn, MILESTONE_LABEL, ROLE_LABEL, STANDBY_LABEL } from './dailyReportLabels';
 import StatusTag from './StatusTag';
-
-// Hora local contenida en la cadena ISO con desfase ('2026-12-29T07:45:00-07:00' → '07:45').
-const hhmm = (iso) => (iso ? iso.slice(11, 16) : '—');
 
 const TOTAL_ROWS = [
   ['Traslado', 'travel'], ['Trabajo', 'work'], ['Standby', 'standby'], ['Horas extra', 'overtime'], ['Total', 'total'],
@@ -29,7 +26,9 @@ const Empty = ({ children }) => <p className="text-sm text-ink-muted">{tx(childr
  */
 const DailyReportDetail = ({ data, backTo }) => {
   useTranslation();
-  const { report, totals, crew, milestones, photos } = data;
+  const { report, totals, crew = [], milestones = [] } = data;
+  const photos = (data.photos ?? []).filter((p) => p.url);
+  const hhmm = (iso) => timeIn(iso, report.timeZone); // hora local del parque, no la UTC de la base
   return (
     <article className="flex flex-col gap-5">
       <Link to={backTo} className={cn('inline-flex min-h-11 items-center text-sm font-medium text-info', FOCUS_RING)}>
@@ -61,8 +60,8 @@ const DailyReportDetail = ({ data, backTo }) => {
       <Section title="Cuadrilla">
         {crew.length === 0 ? <Empty>Sin cuadrilla registrada</Empty> : (
           <ul className="flex flex-col gap-1.5">
-            {crew.map((c) => (
-              <li key={`${c.name}-${c.position}`} className="flex min-w-0 flex-col text-sm">
+            {crew.map((c, i) => (
+              <li key={`${i}-${c.name}-${c.position}`} className="flex min-w-0 flex-col text-sm">
                 <span className="break-words font-medium text-ink">{c.name}</span>
                 <span className="text-ink-muted">
                   {[c.position, ROLE_LABEL[c.dayRole] ? tx(ROLE_LABEL[c.dayRole]) : null].filter(Boolean).join(' · ')}

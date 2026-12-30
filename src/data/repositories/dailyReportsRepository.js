@@ -1,6 +1,7 @@
 import { supabase } from '@/lib/supabase';
 import { getProjectsRepository } from './projectsRepository';
 import { computePending, todayIn } from './dailyPending';
+import { DEFAULT_TIME_ZONE } from './projectWorkday';
 
 // Reportes diarios del campo (solo lectura, con la RLS existente). Las horas salen de las vistas `*_effective`
 // (con los ajustes del planner), nunca de las tablas crudas.
@@ -17,7 +18,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 const REPORT_SELECT = `
   id, project_id, team_id, report_date, status, technician_count, is_non_working_day, closed_offline, opened_at, closed_at,
-  project:projects_backoffice!daily_reports_project_id_fkey(code, name),
+  project:projects_backoffice!daily_reports_project_id_fkey(code, name, time_zone),
   team:project_teams!daily_reports_team_id_fkey(name)`;
 
 const unwrap = ({ data, error }) => {
@@ -140,6 +141,7 @@ const repository = {
     return {
       report: {
         ...toRow(head, totalsRow?.total_minutes),
+        timeZone: head.project?.time_zone || DEFAULT_TIME_ZONE,
         closedOffline: Boolean(head.closed_offline),
         openedAt: head.opened_at ?? null,
         closedAt: head.closed_at ?? null,

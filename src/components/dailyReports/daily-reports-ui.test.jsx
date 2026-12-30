@@ -1,10 +1,24 @@
 import React from 'react';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import '@/i18n/i18n';
 import DailyReportList from './DailyReportList';
 import DailyReportDetail from './DailyReportDetail';
+import { timeIn } from './dailyReportLabels';
+
+describe('timeIn', () => {
+  it('convierte un instante UTC a la hora local de la zona del proyecto', () => {
+    expect(timeIn('2026-12-29T14:05:00+00:00', 'America/Mexico_City')).toBe('08:05');
+    expect(timeIn('2026-12-29T14:05:00+00:00', 'America/Hermosillo')).toBe('07:05');
+  });
+  it('sin dato → «—»; zona inválida o vacía → México', () => {
+    expect(timeIn(null, 'America/Mexico_City')).toBe('—');
+    expect(timeIn('no-es-fecha', 'America/Mexico_City')).toBe('—');
+    expect(timeIn('2026-12-29T14:05:00+00:00', 'Nada/Zona')).toBe('08:05');
+    expect(timeIn('2026-12-29T14:05:00+00:00', null)).toBe('08:05');
+  });
+});
 
 const row = (over = {}) => ({
   id: 'r1', projectId: 'p1', projectCode: 'PE-162-26', projectName: 'Supervisión P.E. PER I', teamId: 't1',
@@ -52,19 +66,19 @@ describe('DailyReportList', () => {
 });
 
 const DATA = (over = {}) => ({
-  report: { ...row(), closedOffline: false, openedAt: '2026-12-29T07:00:00-07:00', closedAt: '2026-12-29T17:00:00-07:00' },
+  report: { ...row(), timeZone: 'America/Hermosillo', closedOffline: false, openedAt: '2026-12-29T07:00:00-07:00', closedAt: '2026-12-29T17:00:00-07:00' },
   totals: { travel: 60, work: 360, standby: 90, overtime: 30, total: 576 },
   crew: [
     { name: 'Ana Pérez', position: 'Técnico líder', dayRole: 'PRINCIPAL', isLeader: true },
     { name: 'Luis Gómez', position: 'Técnico', dayRole: 'AYUDANTE', isLeader: false },
   ],
   milestones: [
-    { seq: 1, milestone: 'LLEGADA_PARQUE', occurredAt: '2026-12-29T07:45:00-07:00', turbineName: null, standbyReason: null, photoUrl: null },
-    { seq: 2, milestone: 'INICIO_STANDBY', occurredAt: '2026-12-29T10:05:00-07:00', turbineName: 'WTG-12', standbyReason: 'CLIMA', photoUrl: null },
+    { seq: 1, milestone: 'LLEGADA_PARQUE', occurredAt: '2026-12-29T14:45:00+00:00', turbineName: null, standbyReason: null, photoUrl: null },
+    { seq: 2, milestone: 'INICIO_STANDBY', occurredAt: '2026-12-29T17:05:00+00:00', turbineName: 'WTG-12', standbyReason: 'CLIMA', photoUrl: null },
   ],
   photos: [
-    { id: 'f1', url: 'https://x/f1.jpg', capturedAt: '2026-12-29T08:30:00-07:00', comment: null },
-    { id: 'f2', url: 'https://x/f2.jpg', capturedAt: '2026-12-29T09:10:00-07:00', comment: 'Borde' },
+    { id: 'f1', url: 'https://x/f1.jpg', capturedAt: '2026-12-29T15:30:00+00:00', comment: null },
+    { id: 'f2', url: 'https://x/f2.jpg', capturedAt: '2026-12-29T16:10:00+00:00', comment: 'Borde' },
   ],
   ...over,
 });
@@ -107,6 +121,30 @@ describe('DailyReportDetail', () => {
     expect(text).toContain('10:05');
     expect(text).toContain('WTG-12');
     expect(text).toContain('Clima');
+  });
+
+  it('con horas en UTC muestra la hora local de la zona del reporte (línea del día y alt de fotos)', () => {
+    renderDetail();
+    expect(screen.getByText('07:45')).toBeInTheDocument(); // 14:45Z en Hermosillo
+    expect(screen.queryByText('14:45')).toBeNull();
+    expect(screen.getByAltText('Foto de las 08:30')).toBeInTheDocument(); // 15:30Z
+  });
+
+  it('tolera crew, hitos y fotos ausentes, y omite fotos sin url; sin llaves repetidas con técnicos homónimos', () => {
+    const { report } = DATA();
+    renderDetail({ report, totals: null, crew: undefined, milestones: undefined, photos: undefined });
+    expect(screen.getByText('Sin cuadrilla registrada')).toBeInTheDocument();
+    expect(screen.getByText('Sin fotos')).toBeInTheDocument();
+  });
+
+  it('una foto sin url no se lista y los técnicos homónimos no repiten llave', () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const twin = { name: 'Luis', position: 'Técnico', dayRole: 'AYUDANTE', isLeader: false };
+    renderDetail(DATA({ crew: [twin, twin], photos: [{ id: 'x', url: null, capturedAt: null, comment: null }] }));
+    expect(screen.getAllByText('Luis')).toHaveLength(2);
+    expect(screen.getByText('Sin fotos')).toBeInTheDocument();
+    expect(err).not.toHaveBeenCalled();
+    err.mockRestore();
   });
 
   it('cuadrilla con rol del día y líder', () => {

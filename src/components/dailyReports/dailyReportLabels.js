@@ -1,5 +1,6 @@
 // Etiquetas (en español; se traducen con tx() al mostrarlas) y formatos de los reportes diarios.
 import { dateLocale } from '@/i18n/tx';
+import { DEFAULT_TIME_ZONE } from '@/data/repositories/projectWorkday';
 
 export const STATUS_LABEL = Object.freeze({ OPEN: 'Abierto', CLOSED: 'Cerrado', INCOMPLETE: 'Incompleto' });
 export const PENDING_LABEL = Object.freeze({ FALTA: 'Falta', ABIERTO: 'Abierto', INCOMPLETO: 'Incompleto' });
@@ -24,6 +25,20 @@ export const dayHeading = (date) => {
   const [y, m, d] = String(date).split('-').map(Number);
   const month = new Date(Date.UTC(y, m - 1, d)).toLocaleDateString(dateLocale(), { month: 'long', timeZone: 'UTC' });
   return `${shortDay(date)} ${month}`;
+};
+
+const hhmmIn = (date, timeZone) =>
+  new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hour12: false }).format(date);
+
+/** Instante ISO (normalmente en UTC) → 'HH:mm' en la zona IANA del proyecto; zona inválida → México; sin dato → '—'. */
+export const timeIn = (iso, timeZone) => {
+  const date = iso ? new Date(iso) : null;
+  if (!date || Number.isNaN(date.getTime())) return '—';
+  try {
+    return hhmmIn(date, timeZone || DEFAULT_TIME_ZONE);
+  } catch {
+    return hhmmIn(date, DEFAULT_TIME_ZONE);
+  }
 };
 
 /** Minutos → '9.6 h'; sin dato → '—'. */
