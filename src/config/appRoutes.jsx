@@ -42,7 +42,10 @@ export const APP_ROUTES = Object.freeze([
   // Ruta estática: React Router la prefiere sobre /:id/:tab.
   route('/operaciones/proyectos/:id/editar', 'projects:write', 'Editar proyecto', 'Asistente lleno con los datos del proyecto; conserva código y aprobaciones.',
     page(() => import('@/pages/operations/projects/ProjectWizardPage'), { mode: 'edit' })),
-  route('/operaciones/proyectos/:id/:tab', SECTION_PERMISSIONS.proyectos, 'Detalle de proyecto', 'Información, reportes, documentación y planeación del proyecto.',
+  // Declarada antes de /:id/:tab; la prop `tab` gana al parámetro de la URL para mantener resaltada la pestaña.
+  route('/operaciones/proyectos/:id/diarios/:reportId', SECTION_PERMISSIONS.proyectos, 'Reporte diario', 'Horas, cuadrilla, hitos y fotos de un reporte diario.',
+    page(() => import('@/pages/operations/projects/ProjectDetailPage'), { tab: 'diarios' })),
+  route('/operaciones/proyectos/:id/:tab',SECTION_PERMISSIONS.proyectos, 'Detalle de proyecto', 'Información, reportes, documentación y planeación del proyecto.',
     page(() => import('@/pages/operations/projects/ProjectDetailPage'))),
   route('/operaciones/planeacion', 'planning:read', 'Planeación (Gantt)', 'Barras por actividad y aerogenerador, con exportación a PDF.'),
   route('/operaciones/reportes', 'field_reports:read', 'Reportes diarios y semanales', 'Tabla de reportes con filtros por proyecto, fecha y línea, y descarga individual o por lote.',

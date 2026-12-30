@@ -64,7 +64,6 @@ export const ProjectInfoTab = ({ project }) => {
 
 // Pestañas que aún no tienen datos: qué mostrarán.
 const PENDING = Object.freeze({
-  diarios: ['Reportes diarios', 'Lista por fecha y el reporte con horas por concepto y técnico, fotos y comentarios para el PDF.'],
   semanal: ['Reporte semanal', 'Horas por concepto y día, total por técnico y estado Pendiente, Revisado o Compartido.'],
   docs: ['Documentación', 'Checklist por requisito con evidencia y confirmación de entrega al cliente.'],
   plan: ['Planeación', 'Barras por actividad y aerogenerador, planeado contra real.'],
@@ -73,7 +72,7 @@ const PENDING = Object.freeze({
 /** Contenido de las pestañas que no son Información: «En desarrollo». */
 export const ProjectPendingTab = ({ tab }) => {
   useTranslation();
-  const [title, description] = PENDING[tab] ?? PENDING.diarios;
+  const [title, description] = PENDING[tab] ?? PENDING.semanal;
   return <InDevelopment title={tx(title)} description={tx(description)} />;
 };
 

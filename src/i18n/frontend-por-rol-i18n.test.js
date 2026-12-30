@@ -71,6 +71,7 @@ const FILES = [
   'src/components/dailyReports/DailyReportList.jsx',
   'src/components/dailyReports/DailyReportDetail.jsx',
   'src/components/dailyReports/StatusTag.jsx',
+  'src/pages/operations/projects/ProjectDailyReportsTab.jsx',
   'src/pages/panel/sections/WarehouseWeekSection.jsx',
   'src/pages/panel/sections/WarehouseTeamsSection.jsx',
   'src/pages/panel/sections/AssignMaterialDialog.jsx',

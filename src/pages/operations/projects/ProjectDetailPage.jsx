@@ -26,6 +26,7 @@ import { BackLink, ProjectAside, ProjectInfoTab, ProjectPendingTab } from './Pro
 import ClientProjectDetail from './ClientProjectDetail';
 import { shortDate } from './projectView';
 import ProjectDamagesTab from './damages/ProjectDamagesTab';
+import ProjectDailyReportsTab from './ProjectDailyReportsTab';
 
 const TABS = Object.freeze([
   { id: 'info', label: 'Información' },
@@ -45,7 +46,7 @@ const FIELD_ROLES = new Set(['repairer', 'auxiliar']);
  * lateral con avance y equipo. Información y equipo salen de la base; Diarios, Semanal, Documentación y Planeación
  * quedan en «En desarrollo» hasta que existan sus datos.
  */
-const StaffProjectDetail = ({ id, tab }) => {
+const StaffProjectDetail = ({ id, tab, reportId }) => {
   useTranslation();
   const navigate = useNavigate();
   const { can, realRoleKey, isClient } = usePermissions();
@@ -204,7 +205,8 @@ const StaffProjectDetail = ({ id, tab }) => {
         >
           {active === 'info' ? <ProjectInfoTab project={project} /> : null}
           {active === 'danos' ? <ProjectDamagesTab project={project} readOnly={realRoleKey !== 'coord_palas'} /> : null}
-          {active !== 'info' && active !== 'danos' ? <ProjectPendingTab tab={active} /> : null}
+          {active === 'diarios' ? <ProjectDailyReportsTab project={project} reportId={reportId} /> : null}
+          {active !== 'info' && active !== 'danos' && active !== 'diarios' ? <ProjectPendingTab tab={active} /> : null}
         </DetailTemplate>
       ) : null}
     </PageState>
@@ -215,10 +217,11 @@ const StaffProjectDetail = ({ id, tab }) => {
  * Detalle de proyecto. El cliente ve su propio detalle (solo sus vistas: sin ciclo de vida, estado, pestañas ni
  * equipo) y nunca dispara la consulta del personal.
  */
-const ProjectDetailPage = () => {
-  const { id, tab } = useParams();
+const ProjectDetailPage = ({ tab: tabProp }) => {
+  const { id, tab: tabParam, reportId } = useParams();
   const { isClient } = usePermissions();
-  return isClient ? <ClientProjectDetail id={id} /> : <StaffProjectDetail id={id} tab={tab} />;
+  // La prop `tab` (rutas fijas como /diarios/:reportId) gana al parámetro de la URL.
+  return isClient ? <ClientProjectDetail id={id} /> : <StaffProjectDetail id={id} tab={tabProp ?? tabParam} reportId={reportId} />;
 };
 
 export default ProjectDetailPage;

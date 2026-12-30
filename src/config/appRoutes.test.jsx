@@ -55,6 +55,13 @@ describe('appRoutes', () => {
     expect(screen.getByText('ruta /operaciones/proyectos/:id/editar')).toBeInTheDocument();
   });
 
+  it('el detalle de un reporte diario existe, pide el permiso de proyectos y va antes de /:id/:tab', () => {
+    const paths = APP_ROUTES.map((r) => r.path);
+    const detail = APP_ROUTES.find((r) => r.path === '/operaciones/proyectos/:id/diarios/:reportId');
+    expect(detail?.permission).toBe('menu:projects');
+    expect(paths.indexOf('/operaciones/proyectos/:id/diarios/:reportId')).toBeLessThan(paths.indexOf('/operaciones/proyectos/:id/:tab'));
+  });
+
   it('«Pendientes de carga» ya no existe: su contenido vive en Mi panel del gestor documental', () => {
     expect(APP_ROUTES.map((r) => r.path)).not.toContain('/documentacion/pendientes');
     expect(APP_ROUTES.map((r) => r.title)).not.toContain('Pendientes de carga');
